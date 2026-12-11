@@ -1160,7 +1160,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     def round_end():
         """一局彻底结束（下一局开局、回到大厅，或停止记录）：先看一眼"保留全部截图"开关（设置页改了，从下一局开始生效），
         再删掉这次记录里不需要的截图（只留"待确认"的局要用的）。开着时什么都不删。"""
-        nonlocal keep
+        nonlocal keep, other
         if keep_now() != keep:
             keep = other.keep_all = not keep
             if keep:
@@ -1202,11 +1202,12 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     screen_rois = {}
 
     def refresh_summary_rois():
-        nonlocal refresh_rois
+        nonlocal refresh_rois, live_cal
         refresh_rois = True
         live_cal.refresh()
 
     def set_screen_roi(language, resolved, name):
+        nonlocal detector
         overrides = screen_rois.setdefault(language, {})
         box = resolved.field_rois.get(name)
         if box is None:
@@ -1216,6 +1217,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         detector.set_roi_overrides(overrides, language)
 
     def xp_regions(frame, environment, *, probe=False, exiting=False):
+        nonlocal live_cal
         if environment is None:
             return None
         language, ratio, bars = environment
@@ -1230,11 +1232,13 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         return resolved.field_rois or None
 
     def finish_hud_calibration():
+        nonlocal in_match, live_cal
         if not in_match.active and live_cal.maybe_calibrate_buffered_hud(
                 language=lang, replay=in_match.replay_hud_frame) is not None:
             refresh_summary_rois()
 
     def before_hud_hand_over():
+        nonlocal summary, in_match, live_cal
         summary.catch_up()
         if in_match.ending == "stop":
             live_cal.discard_hud_frames()
@@ -1242,6 +1246,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
             finish_hud_calibration()
 
     def sample_hud(frame, now, tick, ratio, bars):
+        nonlocal in_match, live_cal, hud
         if in_match.done:
             return False
         state = in_match.state if in_match.saw_game else None
@@ -1260,16 +1265,25 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     summary = SummaryWatcher(engine, load_config("summary.json", lang), conn, post, run_dir, log, summary_timeout,
                              PlayerNameReader(engine, name_cfg), on_read=cues.summary_read, roi_resolver=roi_resolver,
                              on_roi_fallback=refresh_summary_rois)
+
+    def screens_busy():
+        nonlocal summary, in_match
+        return summary.waiting or in_match.active
+
     other = ScreenWatcher(engine, detector.cfg, load_config("xp.json", lang), load_config("match_start.json", lang),
                           load_config("eliminated.json", lang), post, run_dir, log, keep_all=keep,
-                          busy=lambda: summary.waiting or in_match.active,
+                          busy=screens_busy,
                           on_read=cues.xp_read, xp_regions=xp_regions)
     def save_hud(frame, name):
         path = screenshots.path_for(run_dir, name)
         _shot(path, frame, log)
 
+    def keep_screens():
+        nonlocal other
+        return other.keep_all
+
     in_match = InMatchWatcher(hud, post, log, name_cfg, save=save_hud,
-                              keep_all=lambda: other.keep_all, before_hand_over=before_hud_hand_over)
+                              keep_all=keep_screens, before_hand_over=before_hud_hand_over)
     lobby = LobbyWatcher(LobbyReader(engine, load_config("lobby.json", lang)), post, conn, log)
     seasons = SeasonWatcher(engine, conn, post, log)  # 录入历史赛季数据（设置页的按钮）
     packs = PackWatcher(engine, conn, log, roi_resolver=roi_resolver, auto_calibrator=live_cal)
@@ -1277,12 +1291,14 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     recording = match_recording.MatchRecorder(log, mode=lambda: post.info.get("mode"))
 
     def season_languages():
+        nonlocal detector
         preferred = detector.lang
         if detector.locked:
             return (preferred,)
         return (preferred, *(lang for lang in detector.detectors if lang != preferred))
 
     def probe_unknown_page(frame, ratio, bars, tick):
+        nonlocal live_cal
         for page, probe, field in (("lobby", live_cal.maybe_calibrate_lobby, "lobby_screen"),
                                    ("xp", live_cal.maybe_calibrate_xp, "xp_screen")):
             for candidate in season_languages():
@@ -1294,6 +1310,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
 
     def aspect_sources():
         """看游戏画面认比例时比哪些画面：认定了游戏语言就只比这种语言的；录入模式里加上数据页。"""
+        nonlocal detector, seasons
         found = [detector.detectors[detector.lang]] if detector.locked else list(detector.detectors.values())
         if seasons.on:
             found.extend(seasons.pages[lang].detector for lang in season_languages() if lang in seasons.pages)
@@ -1310,6 +1327,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     watched_geometry = None
 
     def apply_fitted_geometry(size):
+        nonlocal aspect, live_cal
         if aspect.fixed or aspect.manual:
             return False
         target = live_cal.target_aspect
@@ -1333,6 +1351,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
 
     def use_language(lang):
         """认定了游戏语言（或认出画面的语言变了，见 screens.GameScreens）：各部分换成这种语言的识别规则。"""
+        nonlocal summary, other, detector, hud, in_match, lobby
         names = load_config("player_name.json", lang)
         summary.cfg, summary.names.cfg = load_config("summary.json", lang), names
         other.screens = detector.cfg
@@ -1363,6 +1382,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         return not (stop is not None and stop.is_set()) and (deadline is None or time.monotonic() < deadline)
 
     def total():
+        nonlocal summary
         return summary.saved + post.inserted
 
     frames, last_seen, warned = 0, time.monotonic(), False  # 截了几帧；最近一次认出画面的时刻
@@ -1583,7 +1603,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         # 以后和 main 一样存下 1 局。录像多录这零点几秒不影响什么（多录的尾巴本来就会被剪掉）
         step("收总结页", summary.finish)
         step("补读总结页", summary.catch_up)
-        step("收对局中那一局", lambda: in_match.stop(now))
+        step("收对局中那一局", partial(in_match.stop, now))
         step("收大厅、经验值页", other.leave)
         step("交这一局的数据", post.finish)
         step("提示剩余校准步骤", live_cal.finish_match_calibration)
@@ -1592,7 +1612,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         step("停录像、拼 MP4", recording.close)  # 最慢的一步放在战绩之后：强杀时先保战绩
         step("收占用统计", lambda: meter.finish(total()))
         step("收游戏画面比例", aspect.reset)
-        step("收赛季", lambda: seasons.stop(now))
+        step("收赛季", partial(seasons.stop, now))
         step("收速度", speed.stop)
         step("关截屏", camera.release)
         step("摘掉 dxcam 的日志", dx_warnings.detach)

@@ -35,7 +35,7 @@ from legends import LegendDetector
 from ui_calibration import (HUD_FIELDS, LOBBY_FIELDS, SUMMARY_FIELDS, XP_FIELDS,
                             CalibrationProfile, FieldCalibration, ProfileStore, RoiResolver,
                             image_to_normalized, official_hud_boxes, official_lobby_boxes,
-                            official_summary_boxes, official_summary_fingerprint, official_xp_boxes,
+                            official_summary_boxes, official_xp_boxes,
                             packs_rule_fingerprint, roi_iou, state)
 from ui_calibration.models import PACK_FIELDS, SUMMARY_EDITABLE_FIELDS
 from ui_calibration.teammates_roi import TEAMMATE_FIELD_NAMES
@@ -755,7 +755,7 @@ assert.equal(calibrationHistory.redo().readings.get('damage'), 1250);
             self.assertEqual(self.post("/test-all", image_id=data["image_id"], field_rois='{"bad":[0,0,10,10]}')
                              .status_code, 400)
             executor.assert_called_once()
-            self.assertEqual(Path(executor.call_args.args[0]["image_path"]).parent, self.workspace)
+            self.assertTrue(Path(executor.call_args.args[0]["image_path"]).parent.samefile(self.workspace))
         with patch("panel_ui_calibration.run_worker", side_effect=subprocess.TimeoutExpired("worker", 60)):
             self.assertEqual(self.post("/test-field", **data).status_code, 504)
 
