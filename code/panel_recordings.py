@@ -861,7 +861,7 @@ def _clear_empty_favorite(full):
 @bp.post("/recordings/delete")
 def delete():
     """删除一个录像文件（播放页的"删除"）。只删电脑上的 MP4 和同名的 .json、.jpg：数据库里的那一局一行都不动
-    （见 RECORDING_GONE）。要删战绩得去战绩页那局点"删除这一局"（panel_matches.delete）。"""
+    （见 RECORDING_GONE）。要删战绩得去战绩页那局点"删除这一局"（panel_app.delete）。"""
     path = resolve(request.form.get("v"))
     if path is None:
         flash(RECORDING_GONE, "error")
