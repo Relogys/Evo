@@ -1,0 +1,260 @@
+      // ---- 剪辑轨拖拽（空白处拉框选段 / 选中段拖两头或平移） ----
+      function laneTimeAt(x) {
+        var r = lane.getBoundingClientRect();
+        return Math.max(0, Math.min(1, (x - r.left) / r.width)) * length();
+      }
+      lane.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0 || !length()) return;
+        stopPreview();
+        fail("");
+        var edgeEl = e.target.closest(".rec-cut-edge");
+        var cutEl = e.target.closest(".rec-cut");
+        var t0 = laneTimeAt(e.clientX);
+        if (edgeEl && cutEl) {
+          var idx = parseInt(cutEl.dataset.i, 10);
+          if (selected !== idx) { selected = idx; fitView(pieces[idx], false); render(); }
+          video.pause();
+          lane.setPointerCapture(e.pointerId);
+          activeDrag = { where: "lane", mode: edgeEl.dataset.edge, id: e.pointerId, i: idx, x: e.clientX, t0: t0, orig: pieces[idx].slice(), moved: true };
+          return;
+        }
+        if (cutEl) {
+          var ci = parseInt(cutEl.dataset.i, 10);
+          lane.setPointerCapture(e.pointerId);
+          activeDrag = { where: "lane", mode: "move", id: e.pointerId, i: ci, x: e.clientX, t0: t0, orig: pieces[ci].slice(), moved: false };
+          return;
+        }
+        // 空白处：按住拖拉创建新段
+        lane.setPointerCapture(e.pointerId);
+        activeDrag = { where: "lane", mode: "draw", id: e.pointerId, x: e.clientX, t0: t0, t1: t0, moved: false, draft: null };
+      });
+      lane.addEventListener("pointermove", function (e) {
+        if (!activeDrag || activeDrag.where !== "lane" || e.pointerId !== activeDrag.id) return;
+        var t = laneTimeAt(e.clientX), dur = length();
+        if (activeDrag.mode === "draw") {
+          if (!activeDrag.moved) {
+            if (Math.abs(e.clientX - activeDrag.x) < 6) return;
+            activeDrag.moved = true;
+            video.pause();
+            var d = document.createElement("span");
+            d.className = "rec-lane-draft";
+            lane.insertBefore(d, laneHead);
+            activeDrag.draft = d;
+          }
+          activeDrag.t1 = t;
+          var a = Math.min(activeDrag.t0, t), b = Math.max(activeDrag.t0, t);
+          activeDrag.draft.style.left = pct(a);
+          activeDrag.draft.style.width = "calc(" + pct(b) + " - " + pct(a) + ")";
+          say("正在选段：" + fine(a) + " – " + fine(b) + "（" + (b - a).toFixed(1) + " 秒）");
+          scrubVideo(t);
+          return;
+        }
+        var p = pieces[activeDrag.i];
+        if (!p) return;
+        if (activeDrag.mode === "move" && !activeDrag.moved) {
+          if (Math.abs(e.clientX - activeDrag.x) < 5) return;
+          activeDrag.moved = true;
+          if (selected !== activeDrag.i) { selected = activeDrag.i; fitView(p, false); render(); }
+          video.pause();
+        }
+        if (activeDrag.mode === "start") {
+          p[0] = round3(snapNearest(t, p[1] - minLen));
+          scrubVideo(p[0]);
+        } else if (activeDrag.mode === "end") {
+          p[1] = round3(Math.max(p[0] + minLen, Math.min(dur, t)));
+          scrubVideo(p[1]);
+        } else if (activeDrag.mode === "move") {
+          var len = activeDrag.orig[1] - activeDrag.orig[0];
+          var wantS = Math.max(0, Math.min(dur - len, activeDrag.orig[0] + (t - activeDrag.t0)));
+          p[0] = round3(snapNearest(wantS, Math.max(0, dur - minLen)));
+          p[1] = round3(Math.min(dur, p[0] + len));
+          scrubVideo(p[0]);
+        }
+        renderDuringDrag();
+      });
+      function endLaneDrag(e) {
+        if (!activeDrag || activeDrag.where !== "lane" || e.pointerId !== activeDrag.id) return;
+        var done = activeDrag;
+        activeDrag = null;
+        if (done.draft) done.draft.remove();
+        if (done.mode === "draw") {
+          endScrub();
+          if (!done.moved) { jump(done.t0, !video.paused); return; }
+          var a = Math.min(done.t0, done.t1), b = Math.max(done.t0, done.t1);
+          if (b - a < minLen) { say(""); fail("拖出的片段太短（至少 " + minLen + " 秒）"); return; }
+          if (addPiece(a, b)) {
+            var p = pieces[selected];
+            say("已添加第 " + pieces.length + " 段（" + fine(p[0]) + "–" + fine(p[1]) + "）");
+          }
+          return;
+        }
+        if (done.mode === "move" && !done.moved) { selectPiece(done.i, true); return; }
+        endScrub();
+        var cur = pieces[done.i];
+        if (cur) maybeRefit(cur);
+        keep();
+        render();
+      }
+      lane.addEventListener("pointerup", endLaneDrag);
+      lane.addEventListener("pointercancel", endLaneDrag);
+
+      // ---- 局部放大微调条拖拽（左右把手 + 平移整段 + 点击空白定位） ----
+      function zoomTimeAt(x) {
+        var r = zoomTrack.getBoundingClientRect();
+        return view.lo + Math.max(0, Math.min(1, (x - r.left) / r.width)) * (view.hi - view.lo);
+      }
+      function startZoomDrag(mode, el, e) {
+        if (e.button !== 0 || selected === null || !pieces[selected] || !length()) return;
+        e.stopPropagation();
+        stopPreview();
+        fail("");
+        el.setPointerCapture(e.pointerId);
+        activeDrag = {
+          where: "zoom", mode: mode, id: e.pointerId, el: el, x: e.clientX,
+          t0: zoomTimeAt(e.clientX), orig: pieces[selected].slice(), moved: mode !== "move"
+        };
+        if (mode !== "move") {
+          video.pause();
+          el.classList.add("active");
+          zoomSeg.classList.add("dragging");
+          scrubVideo(pieces[selected][mode === "start" ? 0 : 1]);
+        }
+      }
+      handleStart.addEventListener("pointerdown", function (e) { startZoomDrag("start", handleStart, e); });
+      handleEnd.addEventListener("pointerdown", function (e) { startZoomDrag("end", handleEnd, e); });
+      zoomBody.addEventListener("pointerdown", function (e) { startZoomDrag("move", zoomBody, e); });
+
+      function moveZoomDrag(e) {
+        if (!activeDrag || activeDrag.where !== "zoom" || e.pointerId !== activeDrag.id) return;
+        var p = selected !== null ? pieces[selected] : null;
+        if (!p) return;
+        var t = zoomTimeAt(e.clientX), dur = length();
+        if (activeDrag.mode === "move" && !activeDrag.moved) {
+          if (Math.abs(e.clientX - activeDrag.x) < 4) return;
+          activeDrag.moved = true;
+          video.pause();
+          zoomSeg.classList.add("dragging", "moving");
+        }
+        if (activeDrag.mode === "start") {
+          p[0] = round3(snapNearest(t, p[1] - minLen));
+          scrubVideo(p[0]);
+        } else if (activeDrag.mode === "end") {
+          p[1] = round3(Math.max(p[0] + minLen, Math.min(dur, Math.round(t * 10) / 10)));
+          scrubVideo(p[1]);
+        } else if (activeDrag.mode === "move") {
+          var len = activeDrag.orig[1] - activeDrag.orig[0];
+          var wantS = Math.max(0, Math.min(dur - len, activeDrag.orig[0] + (t - activeDrag.t0)));
+          p[0] = round3(snapNearest(wantS, Math.max(0, dur - minLen)));
+          p[1] = round3(Math.min(dur, p[0] + len));
+          scrubVideo(p[0]);
+        }
+        renderDuringDrag();
+      }
+      function endZoomDrag(e) {
+        if (!activeDrag || activeDrag.where !== "zoom" || e.pointerId !== activeDrag.id) return;
+        var done = activeDrag;
+        activeDrag = null;
+        done.el.classList.remove("active");
+        zoomSeg.classList.remove("dragging", "moving");
+        if (done.mode === "move" && !done.moved) { jump(done.t0, !video.paused); return; }
+        endScrub();
+        var p = selected !== null ? pieces[selected] : null;
+        if (p) maybeRefit(p);
+        keep();
+        render();
+      }
+      [handleStart, handleEnd, zoomBody].forEach(function (el) {
+        el.addEventListener("pointermove", moveZoomDrag);
+        el.addEventListener("pointerup", endZoomDrag);
+        el.addEventListener("pointercancel", endZoomDrag);
+      });
+      // 点击放大条空白处：把视频跳到那里，方便听声音 / 看前后画面
+      zoomTrack.addEventListener("click", function (e) {
+        if (e.target.closest(".rec-handle, .rec-zoom-body")) return;
+        stopPreview();
+        jump(zoomTimeAt(e.clientX), !video.paused);
+      });
+      // 把手键盘微调（WCAG 2.2 AA）
+      function handleKeyNudge(which, e) {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        var p = selected !== null ? pieces[selected] : null;
+        if (!p) return;
+        e.preventDefault();
+        stopPreview();
+        var dir = e.key === "ArrowLeft" ? -1 : 1, big = e.shiftKey;
+        if (which === "start") {
+          p[0] = round3(big ? snapNearest(p[0] + dir * 5, p[1] - minLen) : stepKey(p[0], dir, p[1] - minLen));
+          video.pause();
+          jump(p[0], false);
+        } else {
+          p[1] = round3(Math.max(p[0] + minLen, Math.min(length(), p[1] + dir * (big ? 5 : 0.5))));
+          video.pause();
+          jump(p[1], false);
+        }
+        maybeRefit(p);
+        keep();
+        render();
+      }
+      handleStart.addEventListener("keydown", function (e) { handleKeyNudge("start", e); });
+      handleEnd.addEventListener("keydown", function (e) { handleKeyNudge("end", e); });
+
+      // 视野放大 / 缩小 & 试看 & 单点微调按钮
+      zoomInBtn.addEventListener("click", function () {
+        if (selected === null || !pieces[selected]) return;
+        view.factor = Math.max(0.25, view.factor * 0.5);
+        fitView(pieces[selected], true);
+        renderZoom();
+      });
+      zoomOutBtn.addEventListener("click", function () {
+        if (selected === null || !pieces[selected]) return;
+        view.factor = Math.min(16, view.factor * 2);
+        fitView(pieces[selected], true);
+        renderZoom();
+      });
+      zoomPlayBtn.addEventListener("click", function () {
+        if (selected === null || !pieces[selected]) return;
+        if (preview && preview.single && preview.i === selected) { stopPreview(); video.pause(); }
+        else startPreview(selected, true);
+      });
+      function nudgeStart(dir) {
+        var p = selected !== null ? pieces[selected] : null;
+        if (!p) return;
+        stopPreview();
+        p[0] = round3(stepKey(p[0], dir, p[1] - minLen));
+        video.pause();
+        jump(p[0], false);
+        maybeRefit(p);
+        keep();
+        render();
+      }
+      function nudgeEnd(delta) {
+        var p = selected !== null ? pieces[selected] : null;
+        if (!p) return;
+        stopPreview();
+        p[1] = round3(Math.max(p[0] + minLen, Math.min(length(), p[1] + delta)));
+        video.pause();
+        jump(p[1], false);
+        maybeRefit(p);
+        keep();
+        render();
+      }
+      startPrevBtn.addEventListener("click", function () { nudgeStart(-1); });
+      startNextBtn.addEventListener("click", function () { nudgeStart(1); });
+      endPrevBtn.addEventListener("click", function () { nudgeEnd(-1); });
+      endNextBtn.addEventListener("click", function () { nudgeEnd(1); });
+
+      toggle.hidden = false;
+      toggle.addEventListener("click", function () {
+        var opening = panel.hidden;
+        open(opening);
+        if (opening) {
+          var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          panel.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+        }
+      });
+      addBtn.addEventListener("click", addAtPlayhead);
+      inBtn.addEventListener("click", setInAtPlayhead);
+      outBtn.addEventListener("click", setOutAtPlayhead);
+{#- 录像播放页的脚本（3/4，快速剪辑）：剪辑轨、放大条的拖拽，把手键盘微调，放大 / 缩小 / 试看 / 微调按钮，剪辑开关和加一段、I、O 按钮。
+   从 recordings_watch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_recordings_watch_edit_drag.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

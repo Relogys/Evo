@@ -1,0 +1,93 @@
+  {% if edit %}
+  {# 快速剪辑（2026-11-26）：只在整局录像上有，入口按钮在顶部标题栏右侧。独立剪辑轨按住拖拉选段 / 点"添加当前片段" / "把这局的高光加进来"；
+     选中任意一段后在剪辑轨和局部放大条上都能直接拖动左右把手微调（视频画面实时联动），同时提供点按微调按钮和 I / O 快捷键。
+     直接切不重新压缩，起点自动吸附到关键帧（highlights.save_edit）。挑好的几段记在 sessionStorage（刷新页面不丢） #}
+  <section class="rec-edit" id="rec-edit" aria-labelledby="h-edit" hidden
+           data-keys="{{ edit.keyframes | tojson | forceescape }}" data-suggested="{{ edit.suggested | tojson | forceescape }}"
+           data-max="{{ edit.max_pieces }}" data-min="{{ edit.min_seconds }}" data-v="{{ item.id }}"
+           data-action="{{ url_for('recordings.save_edit', **list_args) }}" data-token="{{ token }}">
+    <div class="rec-edit-head">
+      <div>
+        <h3 id="h-edit">快速剪辑</h3>
+        <p class="note rec-edit-help">在上方剪辑轨拖拉选段，选中后拖动左右把手微调（画面实时跟着动）；直接切、不重新压缩，起点会吸附到最近的关键帧。</p>
+      </div>
+      <div class="rec-edit-tools">
+        <button type="button" class="btn" id="rec-edit-add">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+          添加当前片段
+        </button>
+        {% if edit.suggested %}
+        <button type="button" class="btn-text rec-edit-suggest" id="rec-edit-suggest">把这局的高光加进来（<span class="num">{{ edit.suggested | length }}</span> 段）</button>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="rec-zoom" id="rec-zoom" hidden>
+      <div class="rec-zoom-head">
+        <div class="rec-zoom-title">
+          <span class="rec-edit-no num" id="rec-zoom-no" aria-hidden="true">1</span>
+          <span class="strong" id="rec-zoom-label">第 1 段</span>
+          <span class="rec-zoom-range num" id="rec-zoom-range"></span>
+          <span class="note num" id="rec-zoom-len"></span>
+        </div>
+        <div class="rec-zoom-view">
+          <button type="button" class="rec-zoom-step" id="rec-zoom-out" title="缩小视野（显示更长时间）" aria-label="缩小微调条视野">−</button>
+          <span class="note num rec-zoom-span" id="rec-zoom-span"></span>
+          <button type="button" class="rec-zoom-step" id="rec-zoom-in" title="放大视野（拖动更精细）" aria-label="放大微调条视野">+</button>
+          <button type="button" class="btn rec-zoom-play" id="rec-zoom-play">试看这段</button>
+        </div>
+      </div>
+
+      <div class="rec-zoom-stage">
+        <div class="rec-zoom-track" id="rec-zoom-track">
+          <div class="rec-zoom-kfs" id="rec-zoom-kfs" aria-hidden="true"></div>
+          <div class="rec-zoom-evs" id="rec-zoom-evs" aria-hidden="true"></div>
+          <div class="rec-zoom-seg" id="rec-zoom-seg">
+            <div class="rec-zoom-body" id="rec-zoom-body" title="按住拖动可平移整段"></div>
+            <button type="button" class="rec-handle start" id="rec-handle-start" role="slider" aria-label="拖动或按方向键调整起点" title="拖动调整起点（←/→ 键盘微调）">
+              <span class="rec-handle-grip" aria-hidden="true"></span>
+              <span class="rec-handle-tip num" id="rec-tip-start" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="rec-handle end" id="rec-handle-end" role="slider" aria-label="拖动或按方向键调整终点" title="拖动调整终点（←/→ 键盘微调）">
+              <span class="rec-handle-grip" aria-hidden="true"></span>
+              <span class="rec-handle-tip num" id="rec-tip-end" aria-hidden="true"></span>
+            </button>
+          </div>
+          <span class="rec-zoom-head-line" id="rec-zoom-head-line" aria-hidden="true"></span>
+        </div>
+        <div class="rec-zoom-ticks num" aria-hidden="true"><span id="rec-zoom-lo"></span><span id="rec-zoom-mid"></span><span id="rec-zoom-hi"></span></div>
+      </div>
+
+      <div class="rec-zoom-nudge">
+        <div class="rec-nudge-group">
+          <span class="note">起点</span>
+          <button type="button" class="rec-nudge-btn" id="rec-start-prev" title="起点提前一个关键帧" aria-label="起点提前一个关键帧">−2s</button>
+          <button type="button" class="rec-nudge-btn" id="rec-start-next" title="起点推后一个关键帧" aria-label="起点推后一个关键帧">+2s</button>
+          <button type="button" class="rec-nudge-btn" id="rec-edit-in" aria-keyshortcuts="I" title="把当前播放位置设为这段起点（快捷键 I）">设为当前 <kbd aria-hidden="true">I</kbd></button>
+        </div>
+        <div class="rec-nudge-group">
+          <span class="note">终点</span>
+          <button type="button" class="rec-nudge-btn" id="rec-end-prev" title="终点提前 1 秒" aria-label="终点提前 1 秒">−1s</button>
+          <button type="button" class="rec-nudge-btn" id="rec-end-next" title="终点推后 1 秒" aria-label="终点推后 1 秒">+1s</button>
+          <button type="button" class="rec-nudge-btn" id="rec-edit-out" aria-keyshortcuts="O" title="把当前播放位置设为这段终点（快捷键 O）">设为当前 <kbd aria-hidden="true">O</kbd></button>
+        </div>
+      </div>
+    </div>
+
+    <p class="note rec-edit-status" id="rec-edit-status" aria-live="polite"></p>
+    <ol class="rec-edit-list" id="rec-edit-list" aria-label="要剪的几段（按这个顺序接起来）"></ol>
+    <p class="note rec-edit-empty" id="rec-edit-empty">还没有挑要剪的段：在上方剪辑轨按住拖拉，或点“添加当前片段”。</p>
+    <p class="update-error rec-edit-error" id="rec-edit-error" role="alert" hidden></p>
+    <div class="rec-edit-foot">
+      <span class="note" id="rec-edit-total"></span>
+      <div class="rec-edit-actions">
+        <button type="button" class="btn-text" id="rec-edit-clear" disabled>清空</button>
+        <button type="button" class="btn" id="rec-edit-preview" disabled>全部预览</button>
+        <button type="button" class="btn btn-primary" id="rec-edit-export" disabled>导出</button>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+{#- 录像播放页：快速剪辑的面板（只在整局录像上有；脚本在 _recordings_watch_edit_*.html 那几片）。
+   从 recordings_watch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_recordings_watch_edit.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

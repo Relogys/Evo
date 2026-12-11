@@ -1,0 +1,144 @@
+      // 拖动中高频刷新：只更新几何位置和数字，不重建整张列表 DOM（避免卡顿与丢焦点）
+      function renderDuringDrag() {
+        var i = selected, p = i !== null ? pieces[i] : null;
+        if (!p) return;
+        var cut = lane.querySelector('.rec-cut[data-i="' + i + '"]');
+        if (cut) {
+          cut.style.left = pct(p[0]);
+          cut.style.width = "calc(" + pct(p[1]) + " - " + pct(p[0]) + ")";
+        }
+        var lo = view.lo, hi = view.hi, span = Math.max(0.1, hi - lo);
+        var leftPct = Math.max(0, Math.min(100, (p[0] - lo) / span * 100));
+        var rightPct = Math.max(0, Math.min(100, (p[1] - lo) / span * 100));
+        zoomSeg.style.left = leftPct + "%";
+        zoomSeg.style.width = Math.max(0.5, rightPct - leftPct) + "%";
+        zoomRange.textContent = fine(p[0]) + " – " + fine(p[1]);
+        zoomLen.textContent = (p[1] - p[0]).toFixed(1) + " 秒";
+        tipStart.textContent = fine(p[0]);
+        tipEnd.textContent = fine(p[1]);
+        var row = list.querySelector('li[data-i="' + i + '"]');
+        if (row) {
+          var rb = row.querySelector(".rec-edit-range"), lb = row.querySelector(".rec-edit-len");
+          if (rb) rb.textContent = fine(p[0]) + " – " + fine(p[1]);
+          if (lb) lb.textContent = (p[1] - p[0]).toFixed(1) + " 秒";
+        }
+        var sum = pieces.reduce(function (a, q) { return a + q[1] - q[0]; }, 0);
+        total.textContent = "共 " + pieces.length + " 段 · " + clock(sum);
+      }
+
+      function selectPiece(i, seek) {
+        if (i === null || !pieces[i]) { selected = null; render(); return; }
+        selected = i;
+        fitView(pieces[i], false);
+        render();
+        if (seek) { video.pause(); jump(pieces[i][0], false); }
+      }
+      function addPiece(start, end, msg) {
+        if (pieces.length >= maxPieces) { fail("最多 " + maxPieces + " 段"); return false; }
+        var dur = length();
+        var s = round3(snapFloor(Math.max(0, start)));
+        var e = round3(Math.min(dur || end, Math.max(s + minLen, end)));
+        if (e - s < minLen) { fail("每段至少 " + minLen + " 秒"); return false; }
+        pieces.push([s, e]);
+        selected = pieces.length - 1;
+        fitView(pieces[selected], false);
+        keep();
+        fail("");
+        if (msg) say(msg);
+        render();
+        return true;
+      }
+      function addAtPlayhead() {
+        stopPreview();
+        var dur = length();
+        if (!dur) return;
+        var t = video.currentTime;
+        var s = Math.max(0, t - 10), e = Math.min(dur, t + 10);
+        if (e - s < Math.min(dur, 12)) {
+          if (s <= 0.1) e = Math.min(dur, 20);
+          else s = Math.max(0, dur - 20);
+        }
+        if (addPiece(s, e)) {
+          var p = pieces[selected];
+          say("已添加第 " + pieces.length + " 段（" + fine(p[0]) + "–" + fine(p[1]) + "），拖动左右把手可微调");
+        }
+      }
+      function open(on) {
+        panel.hidden = !on;
+        laneWrap.hidden = !on;
+        toggle.setAttribute("aria-expanded", String(on));
+        toggle.classList.toggle("active", on);
+        if (!on) { stopPreview(); say(""); }
+        else if (pieces.length && selected === null) { selected = 0; fitView(pieces[0], false); }
+        render();
+      }
+      // 快捷键 I / O 及“设为当前”按钮：选中某段时直接把起点 / 终点拉到当前播放位置；还没有段时按 I 立即新建一段
+      function setInAtPlayhead() {
+        stopPreview();
+        fail("");
+        var t = video.currentTime, dur = length();
+        if (selected === null || !pieces[selected]) {
+          var end = Math.min(dur, Math.max(t + 15, t + minLen));
+          var start = end - t < minLen ? Math.max(0, end - minLen) : t;
+          if (addPiece(start, end)) {
+            var np = pieces[selected];
+            say("已按起点新建第 " + pieces.length + " 段（" + fine(np[0]) + "–" + fine(np[1]) + "），放到结束处按 O 或拖右把手");
+          }
+          return;
+        }
+        var p = pieces[selected], s = round3(snapFloor(t));
+        if (p[1] - s < minLen) { fail("起点要在终点前面（至少留 " + minLen + " 秒）"); return; }
+        p[0] = s;
+        maybeRefit(p);
+        keep();
+        say("第 " + (selected + 1) + " 段起点已调到 " + fine(s) + (t - s > 0.05 ? "（已吸附关键帧）" : ""));
+        render();
+      }
+      function setOutAtPlayhead() {
+        stopPreview();
+        fail("");
+        var t = video.currentTime;
+        if (selected === null || !pieces[selected]) { fail("先添加或选中一段，再设终点"); return; }
+        var p = pieces[selected], e = round3(Math.min(length(), t));
+        if (e - p[0] < minLen) { fail("终点要在起点后面（至少 " + minLen + " 秒）"); return; }
+        p[1] = e;
+        maybeRefit(p);
+        keep();
+        say("第 " + (selected + 1) + " 段终点已调到 " + fine(e));
+        render();
+      }
+
+      // 预览：single=true 只放这一段，single=false 从第 i 段起一段接一段放
+      function seekOurs(t) { ours = true; jump(t, true); }
+      function startPreview(i, single) {
+        if (!pieces[i]) return;
+        fail("");
+        selected = i;
+        fitView(pieces[i], false);
+        preview = { i: i, single: !!single };
+        say(single ? "正在试看第 " + (i + 1) + " 段" : "正在预览第 " + (i + 1) + " 段（共 " + pieces.length + " 段）");
+        seekOurs(pieces[i][0]);
+        render();
+      }
+      function stopPreview() {
+        if (!preview) return;
+        preview = null;
+        say("");
+        render();
+      }
+      video.addEventListener("seeked", function () { ours = false; });
+      video.addEventListener("timeupdate", function () {
+        if (!preview || ours) return;
+        var p = pieces[preview.i];
+        if (!p) { stopPreview(); return; }
+        if (video.currentTime >= p[1] - 0.03) {
+          if (!preview.single && preview.i + 1 < pieces.length) startPreview(preview.i + 1, false);
+          else { var wasSingle = preview.single; preview = null; video.pause(); say(wasSingle ? "试看完了" : "预览完了"); render(); }
+        }
+      });
+      video.addEventListener("pause", function () { if (preview && !ours && !video.ended) stopPreview(); });
+      track.addEventListener("pointerdown", stopPreview);
+      document.querySelectorAll(".rec-mark, .rec-event").forEach(function (b) { b.addEventListener("click", stopPreview); });
+{#- 录像播放页的脚本（2/4，快速剪辑）：拖动中的刷新、选中 / 加一段、打开剪辑、I / O 和"设为当前"、预览。接着 _recordings_watch_edit_render.html 写。
+   从 recordings_watch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_recordings_watch_edit_preview.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

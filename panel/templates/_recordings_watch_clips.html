@@ -1,0 +1,46 @@
+  {% if clips or can_save %}
+  <section class="rec-clips" aria-labelledby="h-clips">
+    <div class="rec-clips-head">
+      <h3 id="h-clips">{{ '高光和剪辑' if clips | selectattr('clip.edit') | list else '高光片段' }}{% if clips %} <span class="num muted">{{ clips | length }}</span>{% endif %}</h3>
+      {% if clips %}<span class="note">共 <span class="num">{{ clip_total }}</span> · <span class="num">{{ clip_size }}</span></span>{% endif %}
+      <div class="rec-clips-actions">
+        {% if item.clip and full_id %}<a class="btn" href="{{ url_for('recordings.watch', v=full_id, **list_args) }}">看整局</a>{% endif %}
+        {% if can_save %}
+        <form method="post" action="{{ url_for('recordings.save_clips') }}" id="rec-save-clips">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="v" value="{{ item.id }}">
+          {{ list_fields() }}
+          <button type="submit" class="btn" {{ 'disabled' if saved_auto }}>{{ '已保存高光' if saved_auto else '保存高光' }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% if clip_note %}<p class="rec-clip-note {{ 'update-error' if clip_note.error else 'rec-saved' }}" role="{{ 'alert' if clip_note.error else 'status' }}">{{ clip_note.text }}</p>{% endif %}
+    {% if clips %}
+    <ul class="rec-clip-grid" role="list">
+      {% for c in clips %}{% set now = c.id == item.id %}
+      <li>
+        <a class="rec-clip{{ ' current' if now }}" href="{{ url_for('recordings.watch', v=c.id, **list_args) }}"{% if now %} aria-current="page"{% endif %}>
+          <span class="rec-clip-thumb">
+            <img src="{{ url_for('recordings.thumb', v=c.id) }}" alt="" width="240" height="135" loading="lazy" onerror="this.classList.add('missing')">
+            <span class="rec-duration num">{{ c.clock }}</span>
+            {% if now %}<span class="rec-tag rec-clip-now">正在放</span>{% endif %}
+          </span>
+          <span class="rec-clip-body">
+            <span class="rec-clip-name">{{ c.clip.name }}</span>
+            <span class="rec-clip-range num" aria-hidden="true">{{ c.clip.range }} · {{ c.size_text }}</span>
+            <span class="rec-clip-icons" aria-hidden="true">{% for css in c.clip.kinds %}<span class="{{ css }}">{{ ev_icon(css, 14) }}</span>{% endfor %}</span>
+            <span class="sr-only">，整局的 {{ c.clip.range }}，{{ c.clock }}，{{ c.size_text }}，有{{ c.events | map(attribute='label') | unique | join('、') }}</span>
+          </span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% elif not item.clip %}
+    <p class="note rec-no-clips">还没有保存高光</p>
+    {% endif %}
+  </section>
+  {% endif %}
+{#- 录像播放页：「高光片段」一栏（这一局的每一段、保存高光的按钮）。
+   从 recordings_watch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_recordings_watch_clips.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

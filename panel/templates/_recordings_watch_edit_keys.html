@@ -1,0 +1,109 @@
+      // 键盘：剪辑开着时 I = 起点、O = 终点（在输入框里、按着 Ctrl / Alt 时不算）
+      document.addEventListener("keydown", function (e) {
+        if (panel.hidden || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+        var tag = (e.target.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable) return;
+        if (e.key === "i" || e.key === "I") { e.preventDefault(); setInAtPlayhead(); }
+        else if (e.key === "o" || e.key === "O") { e.preventDefault(); setOutAtPlayhead(); }
+      });
+      list.addEventListener("click", function (e) {
+        var rowEl = e.target.closest("li");
+        if (!rowEl) return;
+        var i = parseInt(rowEl.dataset.i, 10);
+        var b = e.target.closest("button");
+        var act = b ? b.dataset.act : "select";
+        if (act === "select") { stopPreview(); selectPiece(i, true); return; }
+        if (act === "play") { startPreview(i, false); return; }
+        stopPreview();
+        var focusAct = act;
+        if (act === "up" && i > 0) {
+          pieces.splice(i - 1, 0, pieces.splice(i, 1)[0]);
+          if (selected === i) selected = i - 1;
+          else if (selected === i - 1) selected = i;
+          i -= 1;
+        } else if (act === "down" && i < pieces.length - 1) {
+          pieces.splice(i + 1, 0, pieces.splice(i, 1)[0]);
+          if (selected === i) selected = i + 1;
+          else if (selected === i + 1) selected = i;
+          i += 1;
+        } else if (act === "del") {
+          pieces.splice(i, 1);
+          if (!pieces.length) selected = null;
+          else if (selected === i) { selected = Math.min(i, pieces.length - 1); fitView(pieces[selected], false); }
+          else if (selected !== null && selected > i) selected -= 1;
+          i = Math.min(i, pieces.length - 1);
+          focusAct = "del";
+        }
+        keep();
+        render();
+        // 挪完、删完焦点留在同一个按钮上（读屏、键盘接着操作）；挪到头了那个按钮变灰，焦点放到这一行的范围按钮上
+        var row = list.querySelector('li[data-i="' + i + '"]');
+        var next = row && (row.querySelector('[data-act="' + focusAct + '"]:not([disabled])') || row.querySelector('[data-act="select"]'));
+        if (next) next.focus(); else addBtn.focus();
+      });
+      if (suggestBtn) suggestBtn.addEventListener("click", function () {
+        stopPreview();
+        fail("");
+        var added = 0, firstNew = null;
+        suggested.forEach(function (p) {
+          var dup = pieces.some(function (q) { return Math.abs(q[0] - p[0]) < 0.01 && Math.abs(q[1] - p[1]) < 0.01; });
+          if (!dup && pieces.length < maxPieces) {
+            pieces.push([round3(snapFloor(p[0])), round3(p[1])]);
+            if (firstNew === null) firstNew = pieces.length - 1;
+            added += 1;
+          }
+        });
+        if (firstNew !== null) { selected = firstNew; fitView(pieces[selected], false); }
+        say(added ? "加了 " + added + " 段高光，点击任意一段拖动左右把手即可微调" : "这局的高光都在列表里了");
+        keep();
+        render();
+      });
+      previewBtn.addEventListener("click", function () { startPreview(0, false); });
+      clearBtn.addEventListener("click", function () {
+        if (pieces.length > 1 && !confirm("清空挑好的 " + pieces.length + " 段吗？")) return;
+        stopPreview();
+        pieces = [];
+        selected = null;
+        say("");
+        fail("");
+        keep();
+        render();
+      });
+      exportBtn.addEventListener("click", function () {
+        stopPreview();
+        fail("");
+        exportBtn.disabled = true;
+        exportBtn.textContent = "正在导出…";
+        panel.setAttribute("aria-busy", "true");
+        var body = new FormData();
+        body.append("token", panel.dataset.token);
+        body.append("v", panel.dataset.v);
+        body.append("pieces", JSON.stringify(pieces));
+        fetch(panel.dataset.action, { method: "POST", body: body, headers: { "X-Evo-Fetch": "1" } })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (data.ok) {
+              try { sessionStorage.removeItem(store); } catch (e) {}
+              location.href = data.url;
+              return;
+            }
+            throw new Error(data.error || "没剪成");
+          })
+          .catch(function (err) {
+            fail(err && err.message && err.message !== "Failed to fetch" ? err.message : "没剪成：Evo 没有回应，再试一次");
+            exportBtn.disabled = false;
+            exportBtn.textContent = "导出";
+            panel.removeAttribute("aria-busy");
+          });
+      });
+      video.addEventListener("loadedmetadata", function () {
+        if (selected !== null && pieces[selected]) fitView(pieces[selected], true);
+        render();
+      });
+      // 刷新页面、导出没成：挑好的几段还在（sessionStorage，只在这个窗口里）
+      try { pieces = (JSON.parse(sessionStorage.getItem(store) || "[]") || []).filter(valid).slice(0, maxPieces); } catch (e) { pieces = []; }
+      if (pieces.length) { selected = 0; fitView(pieces[0], false); open(true); } else render();
+    })();
+{#- 录像播放页的脚本（4/4，快速剪辑）：键盘 I / O、列表里每段的按钮、预览、清空、导出，刷新后接着上次挑好的几段；在这里合上快速剪辑的 (function () {。
+   从 recordings_watch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_recordings_watch_edit_keys.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

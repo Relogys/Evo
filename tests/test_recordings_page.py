@@ -29,6 +29,8 @@
   估一局多大；硬盘上限的范围；
   保存位置（不是完整路径、在程序文件夹里的不行，填的留在输入框里；换了以后说原来的录像还在哪；改回默认）；关掉
 
+- 模板拆成了这些片段（只改其中某个片段时，run_all --quick 靠这一行认出来要跑这组）：`_recordings_watch_edit.html`、`_recordings_watch_clips.html`、`_recordings_watch_edit_render.html`、`_recordings_watch_edit_preview.html`、`_recordings_watch_edit_drag.html`、`_recordings_watch_edit_keys.html`
+
 运行：python tests/test_recordings_page.py
 """
 
