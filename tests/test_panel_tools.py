@@ -27,6 +27,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_css
 
 import launch_options
 import panel_app
@@ -163,7 +164,7 @@ def checks():
 
     out["匿名统计：工具页和启动项页算页面时长"] = (
         telemetry.PAGES.get("tools.page") == "tools" and telemetry.PAGES.get("tools.launch") == "launch_options")
-    css = (ROOT / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+    css = panel_css()
     out["样式：要填数字的输入框没选上时藏起来（.lo-fields[hidden] 不被 display: flex 盖掉）"] = re.search(
         r"\.lo-fields\[hidden\]\s*\{\s*display:\s*none", css) is not None
     return out

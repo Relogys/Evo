@@ -48,6 +48,7 @@ from unittest import mock
 from urllib.parse import unquote, urlencode
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_css
 
 import app_settings
 import panel_app
@@ -1398,7 +1399,7 @@ def keep_settings_checks(client, token):
         and re.search(r'id="rec-keep-options"[^>]*hidden', form) is not None
         and re.search(r'id="rec-keep-form"[^>]*hidden', form) is None)
     # 勾选区的 class 有 .rec-hl-pick { display: block }，会盖过 hidden：样式表里要有 [hidden] 那一条，不然选"全部保留"时照样露着
-    css = (Path(panel_recordings.__file__).parent.parent / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+    css = panel_css()
     out["整局保留条件的勾选区藏着时真的看不见（样式表 .rec-hl-pick[hidden] 是 display: none）"] = (
         'class="setting rec-hl-pick" id="rec-keep-options"' in form
         and re.search(r"\.rec-hl-pick\[hidden\]\s*\{\s*display:\s*none", css) is not None)
@@ -1593,7 +1594,7 @@ def settings_checks(client, token, base):
         evo_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', evo_off_box, re.S) or [""])[0]
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
         on_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', box, re.S) or [""])[0]
-        css_raw = (Path(panel_app.app.static_folder) / "style.css").read_text(encoding="utf-8")
+        css_raw = panel_css()
         out[f"录下每一局开关忙碌态：evo 关→开标检测中、开→关标关闭中（三个字，和已开启、已关闭一样宽），圆点内嵌隐藏 <progress> 不走 data-busy，脚本跳过抢先翻状态、提交时换开关旁边的字且监听 pageshow 换回来"] = (
             'data-switch-busy="检测中"' in evo_toggle_form and 'data-busy=' not in evo_toggle_form
             and '<span class="switch-knob"><progress class="switch-spinner" aria-hidden="true" hidden></progress></span>' in evo_toggle_form
@@ -1743,7 +1744,7 @@ def settings_checks(client, token, base):
             and '<option value="" selected>' in row and "建议选择和你的游戏、语音软件一样的输出设备" in row
             and 'id="rec-device-row" hidden' in game_box)
         # .setting 是 display: flex，会盖过 hidden：样式表里要有 [hidden] 那一条（2026-12-02 起漏了，只录 Apex 时照样露着）
-        css = (Path(panel_recordings.__file__).parent.parent / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+        css = panel_css()
         out["只录 Apex 的声音时'录哪个播放设备'真的看不见（样式表 #rec-device-row[hidden] 是 display: none）"] = (
             re.search(r"#rec-device-row\[hidden\]\s*\{\s*display:\s*none", css) is not None)
         box, said = note(client, "/settings/recording/quality", {**good, "audio_source": "system", "audio_device": "{dev-headset}"}, token)

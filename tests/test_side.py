@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_css
 
 import panel_app
 import app_settings
@@ -59,8 +60,7 @@ def main():
     links = re.findall(r"<a .*?</a>", nav, re.S)
     out["导航按总览、战绩、录像、数据、开箱、电竞、工具、反馈、设置排序，每一项一个图标"] = (
         text(nav).replace("开箱 测试", "开箱").split() == list(PAGES.values()) and all('class="nav-icon"' in a for a in links))
-    with client.get("/static/style.css") as response:
-        css = response.get_data(as_text=True)
+    css = panel_css(lambda name: client.get(f"/static/{name}").get_data(as_text=True))
     out["开箱入口有图标和页面样式，组队大厅路由和评分卡样式已移除"] = (
         '<path d="M12 3 21 7.5v9' in next(link for link in links if 'href="/packs"' in link)
         and ".packs-top" in css and ".packs-shot-dialog" in css and ".sq-rate-card" not in css
@@ -117,7 +117,7 @@ def main():
         and all("data-tip=" in t for t in tipped if "data-theme-toggle" in t or 'id="usage-open"' in t)
         and 'id="side-tip"' in sides["/"] and "toggle.dataset.tip = label" in home
         and re.search(r"\.side-collapsed \.nav-label, \.side-collapsed \.pill-text \{\s*position: absolute; width: 1px",
-                      (ROOT / "panel" / "static" / "style.css").read_text(encoding="utf-8")) is not None)
+                      panel_css()) is not None)
     one = sides["/"]
     out["账户块一直都在（导航上面）；只有一个游戏账号：没有下面那行小字、菜单里没有切换游戏账号"] = (
         'id="acct-chip"' in one and one.find('id="acct-chip"') < one.find('<nav class="nav"')
@@ -138,7 +138,7 @@ def main():
         and re.search(r'value="all" class="acct-menu-item" role="menuitemradio" aria-checked="false"', two) is not None
         and 'aria-label="账户：AltAccount"' in two and "未登录" not in two and "用邮箱登录" not in two)
 
-    css = (ROOT / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+    css = panel_css()
     media = re.findall(r"@media \(max-width: (\d+)px\)", css)
     out["内容区按自己的宽度变成一列（@container page）；按窗口宽度的只剩外框留白和看直播页"] = (
         "container: page / inline-size" in css and css.count("@container page") >= 10 and sorted(media) == ["560", "900"])

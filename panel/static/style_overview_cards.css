@@ -1,0 +1,186 @@
+/* 总览页的地图轮换、猎杀线、赛季倒计时，侧边栏下面的 Evo 占用。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 总览页：地图轮换（_maps.html，2026-10-28 用户决定）----------
+   在"最近对局"上面（左边一列），不占六维图那一列。三格：模式、现在的地图（大）、还剩多久（每秒走）、下一张 */
+.ov-main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.maps-card { padding: 24px; }
+.maps-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+/* min-height：取到数据以后一格的高度（轮换模式多一行地图名；1280 宽的窗口里量的是 152px，2026-11-02）。
+   "正在获取…"时只有 98px，不留的话数据一到卡片长高 54px，把下面的"最近对局"推下去 */
+.maps-slot { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; min-width: 0; min-height: 153px;
+  border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); }
+.maps-title { margin-top: 4px; font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.maps-sub { color: var(--muted); font-size: 13px; }
+.maps-left { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.maps-left .num { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }  /* 每秒变，宽度不乱跳 */
+.maps-next { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.maps-at time { font-variant-numeric: tabular-nums; }  /* 换图的时刻：和"下一张"一样的浅色（2026-11-13 用户定的） */
+.maps-error { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+/* 还没问过：卡片上只问一句，点了"显示"才联网 */
+.maps-ask-text { margin: 0; color: var(--muted); line-height: 1.7; }
+.maps-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 14px; }
+.maps-ask-actions form { margin: 0; }
+.maps-ask-actions .btn { min-height: 36px; }
+.maps-ask-actions .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.maps-ask-foot { margin-left: 6px; color: var(--muted); font-size: 12px; }
+/* 「当前地图」卡片的"48 小时时间表"（2026-12-04 用户选的 C 版，反馈版 #41；_maps.html 的 #maps-sched）：一天一页的竖排日历。
+   一小时 22 像素（map_rotation.HOUR_PX，块的位置由服务器算好），地图的颜色用 --series-0 … 4（色盲也分得开），块上照写地图名，不只靠颜色 */
+.maps-sched-open { padding: 6px 12px; font-size: 13px; color: var(--muted); }
+.maps-sched-open svg { flex: none; }
+.maps-sched-open:hover { color: var(--text); }
+.maps-sched-open:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+/* 弹窗自己当容器：窄的时候怎么排按弹窗的宽度算（@container sched），不用 @media（内容区不按窗口宽度，见 .page 那条和 tests/test_side.py） */
+.dialog.maps-sched-dialog { width: min(640px, calc(100vw - 32px)); container: sched / inline-size; }
+.sched-same { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 24px; padding: 12px 16px; border-radius: 6px;
+  background: var(--info-bg); border: 1px solid var(--info-border); }
+.sched-same-k { color: var(--info-text); font-size: 13px; }
+.sched-same-k .num { margin-left: 4px; font-size: 15px; }
+.sched-same-v { display: inline-flex; align-items: baseline; gap: 8px; }
+.sched-same-v b { font-size: 17px; font-weight: 600; }
+.sched-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.sched-tab { font: inherit; min-height: 36px; padding: 6px 14px; border-radius: 4px; border: 1px solid var(--input-border);
+  background: var(--card); color: var(--muted); cursor: pointer; }
+.sched-tab:hover { color: var(--text); }
+.sched-tab[aria-selected="true"] { background: var(--nav-on-bg); border-color: var(--nav-on-bg); color: var(--nav-on-text); }
+.sched-tab:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.sched-scroll { max-height: min(440px, calc(100vh - 360px)); min-height: 160px; overflow: auto; overscroll-behavior: contain; }
+.sched-page { padding-bottom: 10px; }
+.sched-heads, .sched-body { display: grid; grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px; }
+.sched-heads { position: sticky; top: 0; z-index: 3; height: 26px; align-items: center; background: var(--card); }
+.sched-body { position: relative; margin-top: 4px; }
+.sched-hours { position: relative; color: var(--muted); font: 500 11px "Chakra Petch", "Microsoft YaHei UI", sans-serif; }
+.sched-hours span { position: absolute; left: 0; transform: translateY(-50%); }
+.sched-hours span:first-child { transform: none; }
+.sched-grid { position: absolute; inset: 0 0 0 62px; pointer-events: none; }
+.sched-grid i { position: absolute; left: 0; right: 0; border-top: 1px solid var(--row-border); }
+.sched-col { position: relative; margin: 0; padding: 0; list-style: none; }
+.sched-blk { position: absolute; left: 0; right: 0; box-sizing: border-box; display: flex; align-items: baseline; gap: 8px; padding: 1px 8px;
+  border-left: 3px solid var(--c); border-bottom: 1px solid var(--card); border-radius: 3px;
+  background: color-mix(in srgb, var(--c) 26%, var(--card)); font-size: 13px; line-height: 1.6; white-space: nowrap; overflow: hidden; }
+.sched-blk b { font-weight: 600; }
+.sched-blk .num { font-size: 12px; font-weight: 500; opacity: 0.8; }
+.sched-blk.c0 { --c: var(--series-0); } .sched-blk.c1 { --c: var(--series-1); } .sched-blk.c2 { --c: var(--series-2); }
+.sched-blk.c3 { --c: var(--series-3); } .sched-blk.c4 { --c: var(--series-4); }
+.sched-blk.now { box-shadow: inset 0 0 0 1px var(--c); }
+.sched-blk.past { opacity: 0.45; }
+.sched-line { position: absolute; left: 62px; right: 0; z-index: 2; pointer-events: none; }
+.sched-now { border-top: 2px solid var(--accent); }
+.sched-same-line { border-top: 2px dashed var(--info-text); }
+.sched-line span { position: absolute; right: 0; top: -19px; padding: 0 4px; border-radius: 3px; background: var(--card); font-size: 11px; }
+.sched-now span { color: var(--accent); }
+.sched-same-line span { color: var(--info-text); }
+.sched-foot { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+@container sched (max-width: 560px) {
+  .sched-heads, .sched-body { grid-template-columns: 40px minmax(0, 1fr) minmax(0, 1fr); column-gap: 6px; }
+  .sched-grid, .sched-line { left: 46px; }
+  .sched-blk { padding: 1px 6px; gap: 6px; }
+  .sched-blk .num { display: none; }  /* 窄的时候只写地图名，时间看左边的刻度（悬停有完整的） */
+}
+@container page (max-width: 680px) {
+  .maps-row { grid-template-columns: 1fr; }
+}
+
+/* ---------- 总览页：猎杀线（_predator.html，2026-12-01 用户决定，反馈版 #49）----------
+   左边一列最上面（"当前地图"上面），样子跟它一样：三格浅底的小块。PC 猎杀线、离它还差多少、最近 14 天每天涨了多少（小柱状图，
+   最右边是今天，颜色淡一些：今天还没过完）。柱子用蓝色（和 RP 走势图里猎杀线的虚线同色），跌了的用 --bad；
+   具体数字在悬停提示和读屏软件的说明里，下面一行写近 7 天平均。还没问过时的提问用"当前地图"那几个 maps-ask 的样式 */
+.predator-card { padding: 24px; }
+.predator-note { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.predator-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr); gap: 12px; }
+.predator-slot { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; min-width: 0;
+  border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); }
+.predator-num { margin-top: 4px; font-size: 24px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.predator-sub { margin-top: auto; padding-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.predator-sub .num { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.predator-sub-wait { margin-top: 8px; }
+.predator-bars { display: flex; align-items: flex-end; gap: 3px; height: 44px; margin-top: 8px; border-bottom: 1px solid var(--row-border); }
+.predator-bar { flex: 1 1 0; min-width: 3px; height: var(--h); border-radius: 2px 2px 0 0; background: var(--p3-bg); }
+.predator-bar.is-today { opacity: 0.5; }
+.predator-bar.is-neg { background: var(--bad); }
+.predator-bar.is-empty { height: 0; }
+.predator-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.predator-foot { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+.predator-wait { margin: 0; color: var(--muted); }
+@container page (max-width: 680px) {
+  .predator-row { grid-template-columns: 1fr; }
+}
+
+/* ---------- 总览页：赛季倒计时（_season_countdown.html；2026-11-26 放到侧边栏，2026-12-03 挪回总览页左列最上面）----------
+   离线读 config/seasons.json。一张卡片，两格并排（排位 Split 1/2、赛季结束），每格和原来侧边栏的详情浮层一样；
+   内容区窄时两格竖着排（和猎杀线一样按内容区自己的宽度算） */
+.season-cd-card { padding: 24px; }
+.season-cd-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@container page (max-width: 680px) {
+  .season-cd-row { grid-template-columns: 1fr; }
+}
+.season-cd-slot.is-ended .season-cd-fill { background: var(--muted); opacity: 0.45; }
+.season-cd-slot { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; min-width: 0;
+  border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); }
+.season-cd-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.season-cd-badge { flex: none; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; line-height: 1.6;
+  border: 1px solid var(--border); color: var(--muted); background: var(--card); }
+.season-cd-badge.is-info { color: var(--info-text); background: var(--info-bg); border-color: var(--info-border); }
+.season-cd-badge.is-warn { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-border); cursor: help; }
+.season-cd-badge.is-accent { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.season-cd-left { display: flex; align-items: baseline; gap: 6px; line-height: 1.25; }
+.season-cd-prefix { color: var(--muted); font-size: 13px; }
+.season-cd-value { font-size: 20px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.season-cd-slot.is-urgent .season-cd-value { color: var(--accent); }
+.season-cd-slot.is-ended .season-cd-value { color: var(--muted); font-size: 17px; }
+.season-cd-prog { display: flex; align-items: center; gap: 10px; }
+.season-cd-track { flex: 1; height: 6px; border-radius: 999px; background: var(--row-border); overflow: hidden; }
+.season-cd-fill { display: block; height: 100%; border-radius: 999px; background: var(--p3-bg); transition: width 0.3s ease; }
+.season-cd-pct { flex: none; min-width: 34px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.season-cd-meta { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.season-cd-meta time { font-variant-numeric: tabular-nums; }
+.season-cd-note { color: var(--thanks); font-size: 11px; }
+@media (prefers-reduced-motion: reduce) {
+  .season-cd-fill { transition: none; }
+}
+
+/* ---------- 侧边栏下面：Evo 占用（_usage.html，2026-11-15 用户要求；2026-11-19 从顶部那一行挪到侧边栏）----------
+   一张小卡片：上面"Evo 占用"，下面现在的 CPU、内存；侧边栏收起时只剩图标和上下两个数字。
+   点了在侧边栏右边展开一块（下边和窗口底对齐），两格：现在、最近 N 局对局中的平均，样子照"当前地图"的格子。
+   展开的那一块用 fixed：侧边栏自己会滚动（overflow），absolute 会被它裁掉 */
+.usage-top { position: relative; }
+.usage-btn { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px;
+  text-align: left; cursor: pointer; transition: border-color 0.15s; }
+.usage-btn:hover, .usage-btn[aria-expanded="true"] { border-color: var(--muted); }
+.usage-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.usage-btn-head { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.usage-btn-icon { flex: none; }
+/* CPU 在左、内存在右，永远一行（2026-12-01 用户反馈侧边栏时不时抽动：原来能换行，CPU 从"0%"变成"0.2%"时
+   内存被挤到第二行，卡片忽高忽矮，贴着底边的赛季卡片、导航跟着上下跳） */
+.usage-btn-nums { display: flex; flex-wrap: nowrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.usage-btn-pair { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.usage-btn-key { color: var(--muted); }
+/* 每 2 秒变：等宽数字，留出"99.9%""1234 MB"的宽度，数字变长变短时"内存"两个字不挪
+   （侧边栏 216 像素宽时一行能放 165 像素，这样占约 159；"100.0%""9999 MB"多出 3 像素，伸进卡片的内边距，照样不换行） */
+.usage-btn-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-btn-value[data-usage="cpu"] { min-width: 4.6ch; }
+.usage-btn-value[data-usage="memory"] { min-width: 6ch; }
+/* 收起：图标在上，两个数字上下排，居中；"Evo 占用""CPU""内存"只留给读屏软件 */
+.side-collapsed .usage-btn { align-items: center; gap: 2px; padding: 8px 2px; font-size: 12px; line-height: 1.3; text-align: center; }
+.side-collapsed .usage-btn-nums { flex-direction: column; align-items: center; gap: 0; }
+.side-collapsed .usage-btn-value[data-usage] { min-width: 0; }
+.side-collapsed .usage-btn-label, .side-collapsed .usage-btn-key {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.usage-panel { position: fixed; left: calc(var(--side-w) + 8px); bottom: 12px; z-index: 30; display: flex; flex-direction: column; gap: 10px;
+  width: min(360px, calc(100vw - var(--side-w) - 24px)); padding: 16px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card); box-shadow: 0 16px 48px rgb(0 0 0 / 0.45); }
+[data-theme="light"] .usage-panel { box-shadow: 0 16px 40px rgb(0 0 0 / 0.12); }
+.usage-panel[hidden] { display: none; }
+.usage-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.usage-panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.usage-slot { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; min-width: 0;
+  border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); }
+.usage-metrics { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 2px; }
+.usage-metrics > div { display: flex; align-items: baseline; gap: 8px; }
+.usage-key { color: var(--muted); font-size: 13px; }
+/* 每 2 秒变：等宽数字，留出"100.0%""1234 MB"的宽度，数字变长变短时旁边的不挪 */
+.usage-value { font-size: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-value[data-usage="cpu"] { min-width: 4.2em; }
+.usage-value[data-usage="memory"] { min-width: 4.6em; }
+.usage-foot { margin-top: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+

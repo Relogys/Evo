@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_css
 
 import esports_data
 import game_detect
@@ -113,7 +114,7 @@ def main():
         and head.count('data-grid="1"') == 1 and 'data-layout="4" data-grid="1" title="四格一样大（2×2）">四宫格</button>' in head
         and '<div class="watch-stage-box n1">' in raw and 'id="watch-screen"></div>' in raw and "function makeCell(index)" in raw
         and 'p.play + "?s=" + cell.slot' in raw and 'data-filter="all"' in raw and '"[data-filter]"' in raw)
-    css = (Path(panel_app.__file__).parent.parent / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+    css = panel_css()
     out["三屏（一大两小）、四屏（一大三小）：选中的那一格是大屏（只换样式里的位置，格子不动）；点小格子控制条上的按钮不换"] = (
         ".watch-stage-box.n3 .watch-cell.focus { grid-column: 1; grid-row: 1 / span 2; }" in css
         and ".watch-stage-box.n3 { aspect-ratio: 8 / 3; }" in css

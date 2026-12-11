@@ -1,0 +1,436 @@
+/* 录像页。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 录像页（recordings.html、recordings_watch.html；panel_recordings.py，2026-11-20） ---------- */
+.rec-head-side { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.rec-empty p { margin: 0; }
+/* 录哪个播放设备（设置页，2026-12-02）：设备名字很长，下拉框会把左边的说明挤成一窄条——这一行上下排，说明占满一行，下拉框放下面、跟着内容区宽 */
+/* 麦克风设备（2026-12-05，反馈版 #19）一样 */
+#rec-device-row, #rec-mic-device-row { flex-wrap: wrap; gap: 8px 20px; }
+#rec-device-row > .setting-text, #rec-mic-device-row > .setting-text { flex: 1 1 100%; }
+#rec-device-row > select, #rec-mic-device-row > select { flex: 1 1 auto; width: 100%; max-width: 560px; min-width: 0; }
+/* 没开过录像时的试验阶段提示（2026-12-01 用户要的）：标题、一段说明（正文颜色，不用灰字，读得清）、主按钮，居中 */
+.rec-intro { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.rec-intro-title { color: var(--text); font-size: 16px; font-weight: 600; }
+.rec-intro-text { max-width: 36em; color: var(--text); line-height: 1.7; word-break: keep-all; overflow-wrap: anywhere; }  /* 只在标点处换行，别把"之后"拆开；太窄时照样能断 */
+.rec-intro .btn { margin-top: 4px; }
+/* 列表：一格一个录像，按内容区的宽度排（窄了两列、一列） */
+.rec-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.rec-card { height: 100%; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--card); }
+.rec-card:hover { border-color: var(--muted); }
+.rec-card:focus-within { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+/* 缩略图 16:9：图片还没出来、截不到时照样占好位置（不让下面的字跳） */
+.rec-thumb { position: relative; display: block; aspect-ratio: 16 / 9; background: var(--inset); overflow: hidden; }
+.rec-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.rec-thumb img.missing { visibility: hidden; }
+.rec-play { position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  padding-left: 3px; background: rgba(0, 0, 0, 0.55); color: #FFFFFF; opacity: 0; transition: opacity 0.15s; }
+.rec-card:hover .rec-play { opacity: 1; }
+.rec-duration { position: absolute; right: 8px; bottom: 8px; padding: 2px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.72); color: #FFFFFF; font-size: 12px; }
+.rec-tag { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+  background: var(--warn-pill-bg); border: 1px solid var(--warn-pill-border); color: var(--warn-text); }
+.rec-tag.inline { position: static; vertical-align: middle; font-weight: 400; }
+/* 播放页：录出来整段全黑时播放器上面的说明（只是说明、点不了：不要 .banner-warn 悬停时的描边） */
+.rec-black-note { align-items: flex-start; margin-bottom: 12px; }
+.rec-black-note:hover { border-color: var(--warn-border); }
+.rec-black-note svg { flex: none; margin-top: 2px; }
+.rec-black-note p { margin: 0; line-height: 1.6; }
+.rec-black-note .banner-link { padding: 0 2px; }
+/* 收藏和快速剪辑快占满硬盘上限的提醒（录像页列表上面、设置页"硬盘上限"下面）：也只是说明，同上不描边，句中的链接不留大内边距 */
+.rec-limit-note:hover { border-color: var(--warn-border); }
+.rec-limit-note .banner-link { padding: 0 2px; }
+.rec-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
+.rec-title { margin: 0; font-size: 15px; font-weight: 600; }
+.rec-title a { color: var(--text); text-decoration: none; }
+.rec-title a:hover { text-decoration: underline; }
+.rec-title a:focus-visible { outline: none; }  /* 整张卡片有一圈（:focus-within） */
+.rec-sub { margin: 0; color: var(--muted); font-size: 13px; }
+.rec-size { white-space: nowrap; }
+.rec-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
+.rec-events-count { margin-left: auto; color: var(--muted); }
+/* 批量删除（2026-11-29，recordings.html）：点"批量删除"进入多选（.rec-list.selecting）：每张卡片盖一层 label，点卡片就是勾选；
+   左上角一个勾选框（原来左上角的"未完成""只有高光"往右让），勾上的卡片描一圈强调色。底下一条停在窗口底部，写已选几局、共多大 */
+#rec-select-btn[hidden] { display: none; }  /* .btn 的 display 会盖过 hidden */
+.rec-card { position: relative; }
+.rec-favorite { position: absolute; top: 8px; right: 8px; z-index: 1; }
+.rec-favorite .fav-star { width: 44px; height: 44px; background: var(--card); border: 1px solid var(--border); }
+.rec-favorite .fav-star:hover:not(:disabled) { background: var(--inset); }
+.rec-list.selecting .rec-favorite { display: none; }
+.rec-select { display: none; }
+.rec-list.selecting .rec-select { display: block; position: absolute; inset: 0; z-index: 2; cursor: pointer; }
+.rec-list.selecting .rec-grid { user-select: none; }  /* 按住 Shift 点不选中文字（选中了文字，点 label 不会勾上） */
+.rec-check { appearance: none; position: absolute; left: 8px; top: 8px; width: 22px; height: 22px; margin: 0; border: 2px solid #FFFFFF; border-radius: 6px;
+  background: rgb(0 0 0 / 0.45); box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+.rec-check:checked { border-color: var(--accent); background: var(--accent) center / 14px no-repeat
+  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FFFFFF' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); }
+.rec-check:focus { outline: none; }  /* 用键盘移过来时整张卡片描一圈（下面），鼠标点的不描 */
+.rec-list.selecting .rec-card:focus-within { outline: none; }
+.rec-list.selecting .rec-card:has(.rec-check:focus-visible) { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-list.selecting .rec-card:has(.rec-check:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.rec-list.selecting .rec-tag { left: 40px; }
+.rec-list.selecting .rec-play { display: none; }
+.rec-bulk-bar { position: sticky; bottom: 12px; z-index: 5; margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 16px; padding: 10px 12px 10px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--card);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.22); animation: evo-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.rec-bulk-bar[hidden] { display: none; }
+.rec-bulk-count { margin: 0; font-size: 14px; }
+.rec-bulk-actions { display: flex; align-items: center; gap: 8px; }
+.rec-bulk-actions .btn-text:focus-visible, .rec-bulk-actions .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+/* 筛选（2026-12-08，recordings.html）：一行筛选项（类型是链接组，别的下拉、日期），下面一行写筛出几个、共几个和
+   "最近 7/30 天""清除筛选""按日期清理…"。配色都用现有的变量，深浅主题一样 */
+.rec-list { position: relative; }
+.rec-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; padding: 0 0 14px; }
+.rec-filters .filter select, .rec-filters .filter input[type="date"], .rec-filters .filter input[type="number"] {
+  min-height: 38px; padding: 6px 10px; border: 1px solid var(--input-border); border-radius: 4px;
+  background: var(--select-bg); color: var(--text); font: inherit; font-size: 13px; }
+.rec-filters .filter select { min-width: 116px; }
+.rec-filters .filter input[type="date"] { min-width: 148px; }
+.rec-filters .filter select:focus-visible, .rec-filters .filter input[type="date"]:focus-visible,
+.rec-filters .filter input[type="number"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+/* 名次、击杀、伤害区间（PR #120）：两个数字框中间一条短线，名次前后写"第""名"；框和旁边的下拉、日期一样高 */
+.rec-bounds { display: flex; align-items: center; gap: 6px; }
+.rec-bounds input[type="number"] { width: 72px; font-variant-numeric: tabular-nums; }
+.rec-bounds-wide input[type="number"] { width: 96px; }
+.rec-bounds input::placeholder { color: var(--muted); }  /* "不限"：和反馈、日志框的占位字一样，深色下也看得清 */
+.rec-bounds-word { color: var(--muted); font-size: 13px; }
+.rec-filters .btn { align-self: flex-end; }
+.rec-filters-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 0 16px; }
+.rec-quick { color: var(--muted); font-size: 13px; }
+.rec-quick-link { font-size: 13px; padding: 4px 6px; border-radius: 4px; }
+.rec-quick-link:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.rec-count { margin: 0 0 0 auto; color: var(--muted); font-size: 13px; }
+.rec-clear { font-size: 13px; }
+.rec-clear:hover { color: var(--text); }
+.rec-quick-link:focus-visible, .rec-clear:focus-visible, .rec-filters-bar .btn:focus-visible {
+  outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-filter-act { font-size: 13px; padding: 6px 12px; }  /* 导出 JSON、删除筛选结果（PR #120）：这一行的字都是 13px */
+.rec-filter-act[hidden], .rec-list.selecting .rec-filter-act { display: none; }  /* 多选时用多选条里的 */
+.rec-range-btn[hidden] { display: none; }
+.rec-range-fields { display: flex; flex-wrap: wrap; gap: 12px 16px; margin: 14px 0 10px; }
+.rec-range-fields input[type="date"] { min-height: 38px; padding: 6px 10px; border: 1px solid var(--input-border); border-radius: 4px;
+  background: var(--select-bg); color: var(--text); font: inherit; font-size: 13px; }
+.rec-range-fields input[type="date"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+/* 右键菜单（2026-12-08）：自己写的一层 div，绝对定位在卡片这一块里（.rec-list 是 relative） */
+.rec-menu { position: absolute; z-index: 30; min-width: 156px; padding: 4px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); }
+.rec-menu[hidden] { display: none; }
+.rec-menu-item { display: flex; width: 100%; align-items: center; min-height: 40px; padding: 6px 10px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.rec-menu-item[data-act="delete"] { color: var(--bad); }
+.rec-menu-item:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.rec-menu-item:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.rec-card.menu-open { border-color: var(--p3-bg); }  /* 右键点的是哪一张 */
+
+/* 播放页 */
+.rec-watch { padding: 20px 24px 24px; }
+.rec-watch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 16px; }
+.rec-back { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+.rec-watch-title { flex: 1; min-width: 200px; }
+.rec-watch-title h2 { margin: 0 0 2px; font-size: 18px; font-weight: 600; }
+.rec-watch-title .note { margin: 0; }
+.rec-watch-side { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.rec-match { display: inline-flex; align-items: center; gap: 12px; padding: 6px 12px 6px 6px; border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text); text-decoration: none; font-size: 13px; }
+.rec-match:hover { border-color: var(--muted); }
+.rec-match-go { color: var(--info-text); }
+.rec-video { aspect-ratio: 16 / 9; background: #000000; border-radius: 6px; overflow: hidden; }
+.rec-video video { display: block; width: 100%; height: 100%; }
+/* 时间轴：已放过的一段、断掉的几段（斜线）、现在的位置（竖线）、事件标记（按钮） */
+.rec-timeline { margin-top: 14px; }
+.rec-track { position: relative; height: 32px; border-radius: 6px; background: var(--inset); border: 1px solid var(--border); cursor: pointer; }
+.rec-played { position: absolute; inset: 0; border-radius: 6px; background: color-mix(in srgb, var(--text) 10%, transparent); transform-origin: left center; transform: scaleX(0); pointer-events: none; }
+.rec-gap { position: absolute; top: 0; bottom: 0; pointer-events: auto; cursor: help;
+  background: repeating-linear-gradient(135deg, var(--dashed) 0 3px, transparent 3px 7px); }
+.rec-head-line { position: absolute; top: -3px; bottom: -3px; left: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); pointer-events: none; }
+/* 能拖（2026-11-21）：鼠标指到时间轴上，竖线顶上冒出一个圆头，提示可以拖；拖的时候圆头留着、手形变成"抓着" */
+.rec-track { user-select: none; touch-action: pan-y; }
+.rec-head-line::before { content: ""; position: absolute; top: -5px; left: 50%; width: 12px; height: 12px; margin-left: -6px;
+  border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px var(--card); transform: scale(0); transition: transform 0.15s ease-out; }
+.rec-track:hover .rec-head-line::before, .rec-track.dragging .rec-head-line::before { transform: scale(1); }
+.rec-track.dragging, .rec-track.dragging .rec-mark { cursor: grabbing; }
+.rec-track.dragging .rec-mark::after { opacity: 0; }
+/* 标记：白底的圆、一圈事件的颜色、里面是图标（_rec_icons.html）；浅色主题图标颜色压暗一点，浅黄、浅粉在白底上也看得清 */
+.rec-mark { position: absolute; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; padding: 0; display: flex; align-items: center;
+  justify-content: center; border: 1.5px solid var(--ev, var(--muted)); border-radius: 50%; background: var(--card); color: var(--ev-ink, var(--ev, var(--muted)));
+  cursor: pointer; transition: transform 0.12s ease-out; }
+[data-theme="light"] .rec-mark, [data-theme="light"] .rec-event .ev-icon { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }
+.rec-mark:hover, .rec-mark:focus-visible { z-index: 2; transform: scale(1.2); }
+.rec-mark:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+/* 标记上方的名字：鼠标指上去、键盘移过去时显示 */
+.rec-mark::after, .rec-link::after { content: attr(data-label); position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  padding: 3px 8px; border-radius: 4px; background: var(--text); color: var(--card); font-size: 12px; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity 0.12s; }
+.rec-mark:hover::after, .rec-mark:focus-visible::after, .rec-link:hover::after, .rec-link:focus-visible::after { opacity: 1; }
+.rec-ticks { display: flex; justify-content: space-between; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.rec-ticks #rec-now { color: var(--text); }
+/* 事件的颜色（名字照样写着，不只靠颜色分） */
+.ev-knocked { --ev: var(--warn-text); }
+.ev-revived { --ev: var(--good); }
+.ev-dead { --ev: var(--bad); }
+.ev-respawned { --ev: var(--info-text); }
+.ev-champion { --ev: var(--p2-bg); }
+.ev-kill { --ev: var(--accent); }
+.ev-knock { --ev: var(--series-1); }  /* 击倒对手：橙色 */
+.ev-assist { --ev: var(--series-4); }  /* 助攻：粉色 */
+.ev-assist-knock { --ev: var(--series-3); }  /* 助攻击倒：琥珀色（和击倒的橙色一类） */
+/* 挨得很近的几个事件合成的标记：最要紧的那个的图标、右上角个数（panel_recordings.group_marks） */
+.rec-mark-count { position: absolute; top: -8px; right: -9px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+  background: var(--text); color: var(--card); font-size: 10px; line-height: 15px; text-align: center; pointer-events: none; }
+.rec-events { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.rec-event { font: inherit; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: var(--text); cursor: pointer; font-size: 13px; }
+.rec-event:hover { border-color: var(--muted); }
+.rec-event:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-event .ev-icon { flex: none; color: var(--ev-ink, var(--ev, var(--muted))); }
+.rec-no-events { margin: 16px 0 0; }
+/* 高光片段（2026-11-21，highlights.py）：列表上"高光 N 段"、只剩高光的标"只有高光"；播放页下面一排片段，正在放的那段描一圈 */
+.rec-tag-clips { background: var(--info-bg); border-color: color-mix(in srgb, var(--info-text) 30%, transparent); color: var(--info-text); }
+.rec-clip-count { color: var(--info-text); }
+.rec-watch-clip { font-weight: 500; }
+.rec-clips { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--row-border); }
+.rec-clips-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rec-clips-head h3 { margin: 0; font-size: 15px; font-weight: 600; scroll-margin-top: 16px; }
+.rec-clips-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.rec-clip-note { margin: 8px 0 0; font-size: 13px; }
+.rec-no-clips { margin: 8px 0 0; }
+.rec-clip-grid { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; }
+.rec-clip { height: 100%; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  background: var(--card); color: var(--text); text-decoration: none; transition: border-color 0.12s; }
+.rec-clip:hover { border-color: var(--muted); }
+.rec-clip:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-clip.current { border-color: var(--p3-bg); box-shadow: 0 0 0 1px var(--p3-bg); }
+.rec-clip-thumb { position: relative; display: block; aspect-ratio: 16 / 9; background: var(--inset); overflow: hidden; }
+.rec-clip-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.rec-clip-thumb img.missing { visibility: hidden; }
+.rec-clip-body { display: grid; gap: 2px; padding: 8px 10px 10px; }
+.rec-clip-name { font-size: 14px; font-weight: 600; }
+.rec-clip-range { font-size: 12px; color: var(--muted); font-weight: 500; }
+.rec-clip-icons { display: flex; flex-wrap: wrap; gap: 6px; }
+.rec-clip-icons .ev-icon { display: block; color: var(--ev-ink, var(--ev)); }
+[data-theme="light"] .rec-clip-icons > span { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }  /* 要写在带 .ev-* 的那一层 */
+@media (prefers-reduced-motion: reduce) { .rec-clip { transition: none; } }
+.rec-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+/* 快速剪辑（2026-11-26，recordings_watch.html）：时间轴下方紧贴独立剪辑轨（与上方事件时间轴像素对齐，空白处拖拉选段，选中段可拖两头），
+   面板里带选中段的局部放大微调条（画关键帧刻度与事件图标、大把手实时预览视频画面、键盘和点按微调）与片段列表。 */
+.rec-lane-wrap { margin-top: 6px; }
+.rec-lane-wrap[hidden] { display: none; }
+.rec-lane { position: relative; height: 34px; border-radius: 6px; background: var(--inset); border: 1px dashed var(--border);
+  cursor: crosshair; user-select: none; touch-action: pan-y; }
+.rec-lane:hover { border-color: color-mix(in srgb, var(--p3-bg) 55%, var(--border)); }
+.rec-lane-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px;
+  color: var(--muted); pointer-events: none; padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rec-lane.has-pieces .rec-lane-hint { opacity: 0; }
+.rec-lane-head { position: absolute; top: -2px; bottom: -2px; left: 0; width: 2px; margin-left: -1px; background: var(--text);
+  opacity: 0.45; pointer-events: none; z-index: 4; }
+.rec-lane-draft { position: absolute; top: 2px; bottom: 2px; border: 1.5px dashed var(--p3-bg); border-radius: 4px;
+  background: color-mix(in srgb, var(--p3-bg) 24%, transparent); pointer-events: none; z-index: 3; }
+.rec-cut { position: absolute; top: 2px; bottom: 2px; min-width: 6px; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, var(--p3-bg) 75%, transparent);
+  border-radius: 4px; background: color-mix(in srgb, var(--p3-bg) 20%, transparent); cursor: pointer; z-index: 2; transition: background-color 0.12s, border-color 0.12s; }
+.rec-cut:hover { background: color-mix(in srgb, var(--p3-bg) 30%, transparent); border-color: var(--p3-bg); }
+.rec-cut.selected { background: color-mix(in srgb, var(--p3-bg) 34%, transparent); border: 2px solid var(--p3-bg); z-index: 3; cursor: grab; }
+.rec-cut.selected.moving { cursor: grabbing; }
+.rec-cut.playing { box-shadow: 0 0 0 2px color-mix(in srgb, var(--p3-bg) 45%, transparent); }
+.rec-cut-no { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); min-width: 16px; height: 16px; padding: 0 3px;
+  border-radius: 999px; background: var(--p3-bg); color: var(--p3-fg); font-size: 10px; line-height: 16px; text-align: center; pointer-events: none; }
+.rec-cut-edge { position: absolute; top: -2px; bottom: -2px; width: 12px; padding: 0; border: 0; background: transparent; cursor: ew-resize; z-index: 4; }
+.rec-cut-edge.start { left: -6px; }
+.rec-cut-edge.end { right: -6px; }
+.rec-cut-edge::after { content: ""; position: absolute; top: 5px; bottom: 5px; left: 50%; width: 3px; margin-left: -1.5px; border-radius: 2px;
+  background: var(--p3-bg); opacity: 0; transition: opacity 0.12s; }
+.rec-cut.selected .rec-cut-edge::after, .rec-cut-edge:hover::after { opacity: 1; }
+
+.rec-edit-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.rec-edit-toggle.active { border-color: var(--p3-bg); box-shadow: 0 0 0 1px var(--p3-bg); }
+.rec-edit-toggle[hidden] { display: none; }  /* .btn 的 display 会盖过 hidden：没有脚本时不出来 */
+.rec-edit { margin-top: 12px; padding: 14px 16px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--inset); }
+.rec-edit-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; }
+.rec-edit h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.rec-edit-help { margin: 4px 0 0; max-width: 66ch; }
+.rec-edit-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.rec-edit-tools .btn { display: inline-flex; align-items: center; gap: 6px; }
+.rec-edit-status { margin: 10px 0 0; }
+.rec-edit-status:empty { display: none; }
+
+/* 选中段的局部放大微调条 */
+.rec-zoom { margin-top: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--p3-bg) 45%, var(--border));
+  border-radius: 8px; background: var(--card); }
+.rec-zoom[hidden] { display: none; }
+.rec-zoom-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.rec-zoom-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.rec-zoom-range { font-size: 14px; color: var(--text); }
+.rec-zoom-view { display: inline-flex; align-items: center; gap: 6px; }
+.rec-zoom-step { width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--inset);
+  color: var(--text); font: 600 15px/1 "Chakra Petch", sans-serif; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.rec-zoom-step:hover:not(:disabled) { border-color: var(--muted); }
+.rec-zoom-step:disabled { opacity: 0.4; cursor: default; }
+.rec-zoom-span { min-width: 44px; text-align: center; font-size: 12px; }
+.rec-zoom-play { min-height: 30px; padding: 4px 10px; font-size: 13px; margin-left: 4px; }
+/* 留出左右 14px 内边距：把手和悬浮时间气泡在 0% / 100% 时也不会超出卡片引发横向滚动条 */
+.rec-zoom-stage { margin-top: 12px; padding: 16px 14px 0; }
+.rec-zoom-track { position: relative; height: 48px; border-radius: 6px; background: var(--inset); border: 1px solid var(--border);
+  cursor: pointer; user-select: none; touch-action: pan-y; }
+.rec-zoom-kfs, .rec-zoom-evs { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: 5px; }
+.rec-zoom-kf { position: absolute; bottom: 0; width: 1px; height: 7px; background: color-mix(in srgb, var(--muted) 60%, transparent); }
+.rec-zoom-ev { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 20px; height: 20px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; background: var(--card); border: 1.5px solid var(--ev, var(--muted));
+  color: var(--ev-ink, var(--ev, var(--muted))); opacity: 0.9; }
+[data-theme="light"] .rec-zoom-ev { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }
+.rec-zoom-ev .ev-icon { width: 12px; height: 12px; }
+.rec-zoom-seg { position: absolute; top: 0; bottom: 0; border-top: 2px solid var(--p3-bg); border-bottom: 2px solid var(--p3-bg);
+  background: color-mix(in srgb, var(--p3-bg) 22%, transparent); z-index: 2; }
+.rec-zoom-seg.dragging { background: color-mix(in srgb, var(--p3-bg) 32%, transparent); }
+.rec-zoom-body { position: absolute; inset: 0 7px; cursor: grab; }
+.rec-zoom-seg.moving .rec-zoom-body { cursor: grabbing; }
+.rec-handle { position: absolute; top: -3px; bottom: -3px; width: 14px; padding: 0; border: 0; border-radius: 4px; background: var(--p3-bg);
+  color: var(--p3-fg); cursor: ew-resize; display: flex; align-items: center; justify-content: center; z-index: 4;
+  box-shadow: 0 0 0 1.5px var(--card); transition: transform 0.1s ease-out; }
+/* 扩大透明点击热区至 28px，降低拖拉对准要求（ui-ux-pro-max no-precision-required） */
+.rec-handle::before { content: ""; position: absolute; top: -4px; bottom: -4px; left: -7px; right: -7px; }
+.rec-handle.start { left: -7px; }
+.rec-handle.end { right: -7px; }
+.rec-handle:hover, .rec-handle.active { transform: scaleY(1.06); }
+.rec-handle:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; z-index: 6; }
+.rec-handle-grip { width: 2px; height: 16px; border-radius: 1px; background: currentColor; box-shadow: -3px 0 0 currentColor, 3px 0 0 currentColor; opacity: 0.9; }
+.rec-handle-tip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 2px 6px; border-radius: 4px;
+  background: var(--text); color: var(--card); font-size: 11px; line-height: 1.3; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity 0.1s; }
+.rec-handle:hover .rec-handle-tip, .rec-handle:focus-visible .rec-handle-tip, .rec-handle.active .rec-handle-tip { opacity: 1; }
+.rec-zoom-head-line { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; z-index: 3; }
+.rec-zoom-head-line[hidden] { display: none; }
+.rec-zoom-ticks { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11px; color: var(--muted); }
+
+/* 单点微调按钮（WCAG 2.2 AA 拖拽替代操作 + 快捷键提示） */
+.rec-zoom-nudge { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--row-border); }
+.rec-nudge-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rec-nudge-btn { font: inherit; font-size: 12px; min-height: 30px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--inset); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.rec-nudge-btn:hover:not(:disabled) { border-color: var(--muted); background: color-mix(in srgb, var(--text) 5%, var(--inset)); }
+.rec-nudge-btn:disabled { opacity: 0.4; cursor: default; }
+.rec-nudge-btn:focus-visible, .rec-zoom-step:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-nudge-btn kbd { font: 600 11px/1 "Chakra Petch", Consolas, monospace; padding: 1px 4px; border: 1px solid var(--border); border-radius: 3px; color: var(--muted); }
+
+.rec-edit-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rec-edit-list:empty { display: none; }
+.rec-edit-piece { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 6px 4px 10px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--card); cursor: pointer; transition: border-color 0.12s, background-color 0.12s; }
+.rec-edit-piece:hover { border-color: var(--muted); }
+.rec-edit-piece.selected { border-color: var(--p3-bg); box-shadow: inset 3px 0 0 var(--p3-bg); }
+.rec-edit-piece.playing { border-color: var(--p3-bg); box-shadow: 0 0 0 1px var(--p3-bg); }
+.rec-edit-no { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--p3-bg); color: var(--p3-fg); font-size: 12px; line-height: 22px; text-align: center; }
+.rec-edit-range { font: inherit; font-size: 14px; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
+.rec-edit-range:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.rec-edit-len { color: var(--muted); font-size: 13px; }
+.rec-edit-row-actions { margin-left: auto; display: flex; gap: 2px; }
+.rec-edit-icon { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted); cursor: pointer; }
+.rec-edit-icon:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.rec-edit-icon:disabled { opacity: 0.35; cursor: default; background: transparent; color: var(--muted); }
+.rec-edit-icon[data-act="del"]:hover { color: var(--bad); }
+.rec-edit-icon:focus-visible, .rec-edit-range:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.rec-edit-empty { margin: 12px 0 0; }
+.rec-edit-empty[hidden], .rec-edit-error[hidden] { display: none; }
+.rec-edit-error { margin: 10px 0 0; font-size: 13px; }
+.rec-edit-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+.rec-edit-actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .rec-cut, .rec-cut-edge::after, .rec-handle, .rec-handle-tip, .rec-edit-piece { transition: none; }
+}
+/* 战绩页：有录像的局，传奇后面一个小按钮 */
+.rec-link { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: 4px;
+  border-radius: 4px; color: var(--muted); }
+.rec-link:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.rec-link:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .rec-play, .rec-mark::after, .rec-link::after { transition: none; } .rec-mark:hover { transform: none; } }
+
+/* 设置页的"录像"一栏（_settings_recording.html；panel_recordings.settings_view，2026-11-20） */
+.tag-beta { margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 400; vertical-align: middle;
+  background: var(--info-bg); border: 1px solid color-mix(in srgb, var(--info-text) 30%, transparent); color: var(--info-text); }
+.rec-group { border-top: 1px solid var(--row-border); }  /* 表单把几行包在一起，.setting + .setting 的分隔线接不上，补一条 */
+/* 一组设置上面的小标题（麦克风那一组，2026-12-05 用户要的）：比每一行的名字小一号、次要文字色，和下面第一行挨近一点 */
+.rec-subhead { margin: 0; padding: 16px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.rec-subhead + .setting { padding-top: 10px; }
+.rec-note-line { margin-top: 4px; }
+.rec-saved { color: var(--good); }
+.rec-recheck { margin-top: 8px; }  /* 检测不过时"重新检测"（2026-11-28） */
+#rec-kbps-row[hidden] { display: none; }  /* 画质没选"自定义"时藏起码率那一行（.setting 的 display: flex 会盖过 hidden） */
+#rec-device-row[hidden] { display: none; }  /* 声音没选"电脑上所有的声音"时藏起"录哪个播放设备"（2026-12-02 起漏了这一条，一直显示） */
+.rec-recheck .btn { padding: 6px 12px; font-size: 13px; }
+.rec-recheck .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-limit input[type="number"] { font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-size: inherit; font-weight: 600;
+  width: 96px; padding: 8px 10px; min-height: 38px; border-radius: 4px; border: 1px solid var(--input-border);
+  color: var(--text); background: var(--select-bg); }
+.rec-limit input[type="number"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-unit { align-self: center; color: var(--muted); }
+.rec-reset { margin-top: 8px; }
+/* 麦克风音量和测试（_settings_recording.html，2026-11-21） */
+#rec-mic-status:empty { display: none; }  /* 没测的时候不写字（2026-11-21 用户删了提示），音量条直接接在名字下面 */
+.rec-meter { width: 180px; max-width: 100%; height: 6px; margin-top: 8px; border-radius: 3px; background: var(--inset); border: 1px solid var(--border); overflow: hidden; }
+.rec-meter span { display: block; width: 0; height: 100%; background: var(--good); transition: width 0.1s linear; }
+.rec-mic-actions { align-items: center; gap: 12px; }  /* 和提示音的音量滑块一样（.sound-volume） */
+.rec-mic-actions input[type="range"] { width: 160px; min-height: 38px; margin: 0; accent-color: var(--p3-bg); cursor: pointer; }
+.rec-mic-actions input[type="range"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .rec-meter span { transition: none; } }
+/* 剪高光（2026-11-21）：高光包括哪些事件（带录像页那套图标的复选框，勾上的染上事件的颜色）、高级选项里每种事件前后录几秒
+   （两个滑块夹着事件的图标：左边那个从右往左填，往外拖是录得多，和 Outplayed 一样） */
+.rec-hl-pick { display: block; }
+.rec-hl-pick[hidden] { display: none; }  /* 上面一行会盖过 hidden（整局保留条件的勾选区）：藏着时照样藏 */
+.rec-hl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.rec-hl-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px 6px 10px; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--card); color: var(--muted); font-size: 13px; cursor: pointer; transition: border-color 0.12s, background-color 0.12s; }
+.rec-hl-chip:hover { border-color: var(--muted); }
+.rec-hl-chip input { width: 16px; height: 16px; margin: 0; accent-color: var(--p3-bg); cursor: pointer; }
+.rec-hl-chip .ev-icon, .rec-hl-mark { color: var(--ev-ink, var(--ev)); }
+.rec-hl-chip:has(input:checked) { color: var(--text); border-color: color-mix(in srgb, var(--ev) 60%, var(--border));
+  background: color-mix(in srgb, var(--ev) 10%, var(--card)); }
+.rec-hl-chip:has(input:focus-visible) { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+[data-theme="light"] .rec-hl-chip, [data-theme="light"] .rec-hl-row { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }
+/* 录哪些模式（2026-12-04）：和"高光包括"一样的复选框，没有事件的颜色，勾上的用主色 */
+.rec-mode-chip { --ev: var(--p3-bg); }
+.rec-hl-lang { margin: 10px 0 0; }
+.rec-hl-lang a { color: var(--info-text); }
+.rec-hl-more { border-top: 1px solid var(--row-border); padding: 12px 0; }
+.rec-hl-more > summary.rec-hl-more-btn { list-style: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; min-height: 36px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); font-size: 13px; text-decoration: none;
+  transition: border-color 0.15s, background-color 0.15s; }
+.rec-hl-more > summary.rec-hl-more-btn::-webkit-details-marker { display: none; }
+.rec-hl-more > summary.rec-hl-more-btn:hover { text-decoration: none; border-color: var(--muted); background: var(--inset); }
+.rec-hl-more > summary.rec-hl-more-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-hl-more[open] > summary.rec-hl-more-btn { margin-bottom: 10px; border-color: var(--muted); }
+.rec-hl-chevron { flex: none; color: var(--muted); transition: transform 0.18s ease; }
+.rec-hl-more[open] .rec-hl-chevron { transform: rotate(180deg); }
+.rec-hl-foot { padding-bottom: 4px; }
+.rec-keep-kills { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 10px; border: 1px solid var(--border);
+  border-radius: 999px; font-size: 13px; color: var(--muted); background: var(--inset); }
+.rec-keep-kills input { width: 54px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card);
+  color: var(--text); font: inherit; text-align: center; }
+.rec-keep-kills[hidden] { display: none; }
+.rec-hl-foot:has(#rec-hl-status:empty):not(:has(#rec-note-highlights)) { padding-bottom: 0; }
+#rec-hl-status:empty { display: none; }
+.rec-hl-more + .setting { border-top: 1px solid var(--row-border); }
+.rec-hl-rows { display: grid; gap: 2px; margin: 6px 0 6px; }
+.rec-hl-row { display: grid; grid-template-columns: 5.5em 4.5em minmax(48px, 1fr) 26px minmax(48px, 1fr) 4.5em; align-items: center; gap: 4px 8px;
+  min-height: 40px; transition: opacity 0.12s; }
+.rec-hl-row.off { opacity: 0.5; }  /* 没勾的事件：照样能调，淡一点 */
+.rec-hl-name { font-size: 13px; }
+.rec-hl-value { font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.rec-hl-before-value { text-align: right; }
+/* 滑块自己画（浏览器自带的按颜色深浅换底色，深色主题下橙色那一行的底是亮白的）：细轨道，从中间的图标往外填事件的颜色
+   （--fill 是填到百分之几，模板先写好、拖的时候脚本跟着改），圆形把手 */
+.rec-hl-row input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 32px; margin: 0; background: transparent;
+  cursor: pointer; --fill: 50%; --ink: var(--ev-ink, var(--ev)); }
+.rec-hl-row input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--ink) var(--fill), var(--border) var(--fill)); }
+.rec-hl-row input.rec-hl-before::-webkit-slider-runnable-track { background: linear-gradient(to left, var(--ink) var(--fill), var(--border) var(--fill)); }
+.rec-hl-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px;
+  border-radius: 50%; border: 2px solid var(--ink); background: var(--card); transition: transform 0.12s ease-out; }
+.rec-hl-row input[type="range"]:hover::-webkit-slider-thumb, .rec-hl-row input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.15); }
+.rec-hl-row input[type="range"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 4px; }
+.rec-hl-before { direction: rtl; }
+.rec-hl-mark { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1.5px solid var(--ev); border-radius: 50%;
+  background: var(--card); }
+.rec-hl-reset { margin-top: 2px; }
+@container page (max-width: 560px) {  /* 窄了：名字单独一行，下面是两个滑块 */
+  .rec-hl-row { grid-template-columns: 4.2em minmax(40px, 1fr) 26px minmax(40px, 1fr) 4.2em; padding: 4px 0; }
+  .rec-hl-name { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { .rec-hl-chip, .rec-hl-row, .rec-hl-chevron, .rec-hl-row input[type="range"]::-webkit-slider-thumb { transition: none; } }
+

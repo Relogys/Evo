@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_css
 
 import esports_data
 import panel_app
@@ -278,7 +279,7 @@ def checks():
     out["赛事和直播那一页也有左边一栏，赛事和直播是选中的"] = (
         re.search(r'href="/esports" aria-current="page">赛事和直播', esports_page) is not None
         and 'href="/esports/scrims">训练赛积分' in esports_page)
-    css = (Path(panel_app.__file__).resolve().parent.parent / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+    css = panel_css()
     out["电竞页\"我关注的\"：没关注人（hidden）时整块藏起来"] = re.search(r"\.es-fav\[hidden\][^{]*\{\s*display:\s*none", css) is not None
 
     # ---- 12-05：选手、赛事通知、下一场 ----

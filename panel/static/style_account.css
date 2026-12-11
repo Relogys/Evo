@@ -1,0 +1,196 @@
+/* 账户页和侧边栏的账户块。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 账户（2026-12-01 账户系统第一版，照用户点过头的样子图）：侧边栏的账户块和菜单（_side.html）、账户页（account.html）、
+   头像（_avatar.html）、换头像的弹窗。沿用上面的颜色变量和卡片、设置行写法 ---------- */
+
+/* 侧边栏里的账户块：放在原来"切换账号"的位置，一直都在 */
+.acct-chip { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 8px 6px 6px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit;
+  text-align: left; cursor: pointer; transition: border-color 0.15s, background-color 0.15s; }
+.acct-chip:hover { border-color: var(--muted); }
+.acct-chip:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.acct-chip[aria-expanded="true"] { border-color: var(--muted); background: var(--side-on-bg); }
+.acct-chip-text { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.35; }
+.acct-chip-name { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-chip-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-chip-caret { flex: none; color: var(--muted); transition: transform 0.15s; }
+.acct-chip[aria-expanded="true"] .acct-chip-caret { transform: rotate(180deg); }
+.side-collapsed .acct-chip { justify-content: center; min-height: 44px; padding: 4px 0; border-color: transparent; background: transparent; }
+.side-collapsed .acct-chip:hover, .side-collapsed .acct-chip[aria-expanded="true"] { background: var(--side-on-bg); }
+.side-collapsed .acct-chip-text, .side-collapsed .acct-chip-caret { display: none; }
+
+/* 头像：昵称的第一个字；没登录是虚线圆圈里一个人像 */
+.avatar { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%;
+  background: color-mix(in srgb, var(--av-fg) 16%, var(--card)); color: var(--av-fg); font-size: 15px; font-weight: 600; line-height: 1; }
+/* 头像颜色（字和传奇头像用）：每种颜色深浅两套，字的颜色在淡底上对比度够（大字 3:1 以上） */
+/* 颜色写在头像自己的 data-avcolor 上（换头像弹窗写在弹窗上，里面的预览跟着变）；色块按钮也带 data-avcolor（显示那种颜色） */
+:root, [data-avcolor="red"] { --av-fg: var(--accent); }
+[data-theme="dark"][data-avcolor="orange"], [data-theme="dark"] [data-avcolor="orange"] { --av-fg: #FF9F43; }
+[data-theme="light"][data-avcolor="orange"], [data-theme="light"] [data-avcolor="orange"] { --av-fg: #C2560A; }
+[data-theme="dark"][data-avcolor="yellow"], [data-theme="dark"] [data-avcolor="yellow"] { --av-fg: #F4D06F; }
+[data-theme="light"][data-avcolor="yellow"], [data-theme="light"] [data-avcolor="yellow"] { --av-fg: #8F6400; }
+[data-theme="dark"][data-avcolor="green"], [data-theme="dark"] [data-avcolor="green"] { --av-fg: #6FE0A8; }
+[data-theme="light"][data-avcolor="green"], [data-theme="light"] [data-avcolor="green"] { --av-fg: #1E7A52; }
+[data-theme="dark"][data-avcolor="teal"], [data-theme="dark"] [data-avcolor="teal"] { --av-fg: #5ED3D3; }
+[data-theme="light"][data-avcolor="teal"], [data-theme="light"] [data-avcolor="teal"] { --av-fg: #0E747D; }
+[data-theme="dark"][data-avcolor="blue"], [data-theme="dark"] [data-avcolor="blue"] { --av-fg: #6AAEFF; }
+[data-theme="light"][data-avcolor="blue"], [data-theme="light"] [data-avcolor="blue"] { --av-fg: #1D5FBF; }
+[data-theme="dark"][data-avcolor="purple"], [data-theme="dark"] [data-avcolor="purple"] { --av-fg: #B993FF; }
+[data-theme="light"][data-avcolor="purple"], [data-theme="light"] [data-avcolor="purple"] { --av-fg: #7A3FD1; }
+[data-theme="dark"][data-avcolor="pink"], [data-theme="dark"] [data-avcolor="pink"] { --av-fg: #FF7AB6; }
+[data-theme="light"][data-avcolor="pink"], [data-theme="light"] [data-avcolor="pink"] { --av-fg: #BE2F6C; }
+[data-theme="dark"][data-avcolor="gray"], [data-theme="dark"] [data-avcolor="gray"] { --av-fg: #B4BCC9; }
+[data-theme="light"][data-avcolor="gray"], [data-theme="light"] [data-avcolor="gray"] { --av-fg: #545B66; }
+/* 换头像弹窗里的色块：显示成"头像会是什么样"——淡底 + 颜色的圆点 */
+.av-colors { display: flex; flex-wrap: wrap; gap: 10px; }
+.av-swatch { --sw: var(--av-fg); position: relative; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  background: color-mix(in srgb, var(--sw) 18%, var(--card)); box-shadow: 0 0 0 1px var(--border); }
+.av-swatch::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: var(--sw); }
+.av-swatch:hover { box-shadow: 0 0 0 2px var(--muted); }
+.av-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--sw); }
+.av-swatch:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 4px; }
+.av-colors[hidden] { display: none; }
+.av-head .av-colors { gap: 8px; }
+.av-head .av-swatch { width: 30px; height: 30px; }
+.av-head .av-swatch::after { inset: 8px; }
+.av-head-right { display: flex; flex-direction: column; justify-content: center; gap: 8px; min-height: 70px; min-width: 0; }
+.avatar.md { width: 40px; height: 40px; font-size: 18px; }
+.avatar.lg { width: 60px; height: 60px; font-size: 26px; }
+.avatar.empty { background: var(--inset); color: var(--muted); border: 1px dashed var(--dashed); }
+.avatar.lg.is-photo, .avatar.md.is-photo { box-shadow: 0 0 0 1px var(--border); }
+
+/* 点账户块弹出的小菜单 */
+.acct-menu { position: fixed; z-index: 50; width: 292px; padding: 6px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45); animation: acct-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+[data-theme="light"] .acct-menu { box-shadow: 0 14px 36px rgba(20, 22, 28, 0.14); }
+.acct-menu[hidden] { display: none; }
+@keyframes acct-pop { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .acct-menu { animation: none; } .acct-chip-caret { transition: none; } }
+.acct-menu-head { display: flex; align-items: center; gap: 12px; padding: 10px 10px 12px; }
+.acct-menu-who { min-width: 0; }
+.acct-menu-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-menu-mail { margin-top: 2px; color: var(--muted); font-size: 13px; }
+.acct-menu-sep { height: 1px; margin: 4px 6px; background: var(--row-border); }
+.acct-menu-label { padding: 8px 10px 4px; color: var(--muted); font-size: 12px; }
+.acct-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text); font: inherit; font-size: 14px; text-align: left; text-decoration: none; cursor: pointer; }
+.acct-menu-item:hover { background: var(--side-hover-bg); }
+.acct-menu-item:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; }
+.acct-menu-item .tick { flex: none; color: var(--accent); visibility: hidden; }
+.acct-menu-item[aria-checked="true"] .tick { visibility: visible; }
+.acct-menu-item[aria-checked="true"] .acct-item-name { font-weight: 500; }
+.acct-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-item-meta { flex: none; color: var(--muted); font-size: 13px; }
+.acct-menu-link .lead { flex: none; color: var(--muted); }
+.acct-menu-link .trail { flex: none; color: var(--muted); }
+
+/* 账户页：两列（窄了变一列） */
+.acct-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.acct-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+@container page (max-width: 860px) { .acct-layout { grid-template-columns: minmax(0, 1fr); } }
+.acct-hero { display: flex; align-items: center; gap: 16px; padding: 0 0 18px; }
+.acct-hero-text { min-width: 0; }
+.acct-hero-name { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.acct-hero .setting-desc { margin-top: 2px; line-height: 1.6; }
+.acct-hero + .setting { border-top: 1px solid var(--row-border); }
+.acct-hero-mail { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; }
+.acct-hero-mail .btn-text { padding: 4px 8px; font-size: 13px; color: var(--info-text); }
+/* 没登录时头像下面那段开发者的话（2026-12-08 用户写的，登录不是强制的）：和「帮 Evo 变得更准」里开发者的话（.pool-desc）同一套字号、颜色；
+   占满卡片宽度（一行三十来个字），不挤在头像右边 */
+.acct-intro { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.75; }
+.acct-nick input[type="text"] { width: 200px; max-width: 30vw; }
+.tag-soft { margin-left: 6px; font-size: 12px; font-weight: 400; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); vertical-align: 1px; }
+.acct-login { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--row-border); }
+.acct-login[hidden] { display: none; }
+.acct-login-row { display: flex; gap: 10px; }
+.acct-login-row input[type="text"] { flex: 1; min-width: 0; min-height: 40px; }
+.acct-login-row .btn { min-height: 40px; }
+.acct-code { font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-size: 20px !important; font-weight: 600; letter-spacing: 8px; }
+.acct-login-links { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -10px; }
+.acct-backup-line .num { color: var(--text); }
+.acct-status { margin-top: 2px; }
+/* 从云端恢复：一行一份备份（哪台电脑、什么时候、几局），点一行选它 */
+/* 弹窗里的一项一行（恢复的两种做法、注销会删掉的东西） */
+.restore-ways, .dialog-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; line-height: 1.7; }
+.restore-list { display: flex; flex-direction: column; gap: 8px; max-height: min(46vh, 360px); overflow-y: auto; margin: 0; padding: 2px; list-style: none; }
+.restore-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.restore-item:hover { border-color: var(--muted); }
+.restore-item:has(input:checked) { border-color: var(--p3-bg); background: color-mix(in srgb, var(--p3-bg) 8%, var(--card)); }
+.restore-item input { flex: none; width: 16px; height: 16px; accent-color: var(--p3-bg); }
+.restore-item:has(input:focus-visible) { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.restore-main { flex: 1; min-width: 0; }
+.restore-label { font-weight: 500; overflow-wrap: anywhere; }
+.dialog-body { display: flex; flex-direction: column; gap: 14px; padding: 24px; }
+.dialog-body h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.dialog-body p { margin: 0; line-height: 1.7; }
+.dialog-body .acct-login-row input[type="text"] { min-height: 38px; }
+
+/* 头像的三种样子：字（默认）、传奇头像（单色图标，跟着主题变色）、段位徽章（彩色图片）、自己的图片 */
+.avatar { position: relative; overflow: hidden; }
+.avatar .av-icon { width: 62%; height: 62%; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+.avatar .av-img { width: 100%; height: 100%; object-fit: cover; }
+.avatar.is-rank { background: color-mix(in srgb, var(--muted) 14%, var(--card)); }
+.avatar.is-rank .av-img { width: 86%; height: 86%; object-fit: contain; }
+.avatar.is-photo { background: var(--inset); }
+/* 账户页上的大头像：点了换头像，右下角一个小铅笔 */
+.av-edit { position: relative; flex: none; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.av-edit:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 3px; }
+.av-edit-badge { position: absolute; right: -2px; bottom: -2px; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%; background: var(--card); border: 1px solid var(--border); color: var(--text); }
+.av-edit:hover .av-edit-badge { border-color: var(--muted); }
+
+/* 换头像的弹窗（dialog 上的 data-avcolor 是正在选的颜色：上面的预览和"默认"那个字跟着变） */
+.dialog.av-dialog { width: min(690px, calc(100vw - 32px)); }
+.av-dialog .av-body { display: flex; flex-direction: column; gap: 18px; padding: 24px; }
+.av-head { display: flex; align-items: center; gap: 14px; }
+.av-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.av-head .setting-desc { margin: 0; }
+.av-head .avatar.lg { width: 70px; height: 70px; font-size: 30px; }
+.av-section-title { margin: 0 0 10px; color: var(--muted); font-size: 13px; font-weight: 500; }
+.av-grid { display: grid; grid-template-columns: repeat(auto-fill, 52px); gap: 10px; }
+.av-pick { display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 52px; padding: 0; border: 0;
+  border-radius: 50%; background: none; cursor: pointer; }
+.av-pick .avatar { width: 48px; height: 48px; font-size: 20px; box-shadow: 0 0 0 1px var(--border); transition: box-shadow 0.12s; }
+.av-pick:hover .avatar { box-shadow: 0 0 0 2px var(--muted); }
+.av-pick[aria-checked="true"] .avatar { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--av-fg); }
+.av-pick:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.av-legends .avatar { color: var(--text); background: color-mix(in srgb, var(--muted) 12%, var(--card)); }
+.av-photo-row { display: flex; align-items: center; gap: 14px; }
+.av-scroll { max-height: min(62vh, 520px); overflow-y: auto; margin: 0 -24px; padding: 2px 24px; display: flex; flex-direction: column; gap: 14px; }
+
+/* 侧边栏常驻的「帮 Evo 变得更准」（素材池，_pool.html，2026-12-02 用户定的样子；2026-12-08 起只是去素材池网站的入口）：
+   和「Evo 占用」一样的小卡片，多一点蓝色底，标题旁边一个「常驻」标签；点了在右边弹出浮层（和 .usage-panel 同一套位置、圆角、阴影） */
+.pool-top { position: relative; }
+.pool-btn { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--p3-bg) 35%, var(--border)); border-radius: 8px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--p3-bg) 12%, var(--card)) 0%, var(--card) 70%);
+  color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: border-color 0.15s; }
+.pool-btn:hover, .pool-btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--p3-bg) 70%, var(--border)); }
+.pool-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.pool-btn-head { display: flex; align-items: center; gap: 6px; }
+.pool-btn-icon { flex: none; color: var(--info-text); }
+.pool-btn-label { font-weight: 600; white-space: nowrap; }
+.pool-tag { margin-left: auto; flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; line-height: 1.5; font-weight: 600;
+  color: var(--info-text); background: color-mix(in srgb, var(--p3-bg) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--p3-bg) 45%, transparent); }
+.pool-btn-body { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.pool-cta { color: var(--info-text); }
+/* 收起：图标、「常驻」、"上传 →"，上下排；"帮 Evo 变得更准"等字只留给读屏软件 */
+.side-collapsed .pool-btn { align-items: center; gap: 3px; padding: 9px 2px 7px; font-size: 12px; line-height: 1.3; text-align: center; }
+.side-collapsed .pool-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.side-collapsed .pool-btn-head { flex-direction: column; gap: 3px; }
+.side-collapsed .pool-tag { margin: 0; padding: 0 4px; font-size: 10px; }
+.side-collapsed .pool-btn-body { flex-direction: column; align-items: center; gap: 0; }
+.side-collapsed .pool-cta-long { display: none; }
+.pool-panel { position: fixed; left: calc(var(--side-w) + 8px); bottom: 12px; z-index: 30; display: flex; flex-direction: column; gap: 12px;
+  max-height: calc(100vh - 24px); overflow-y: auto;
+  width: min(360px, calc(100vw - var(--side-w) - 24px)); padding: 16px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card); box-shadow: 0 16px 48px rgb(0 0 0 / 0.45); }
+[data-theme="light"] .pool-panel { box-shadow: 0 16px 40px rgb(0 0 0 / 0.12); }
+.pool-panel[hidden] { display: none; }
+.pool-panel-head { display: flex; align-items: center; gap: 8px; }
+.pool-panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.pool-panel-head .pool-tag { margin-left: 0; }
+.pool-desc { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.pool-actions { display: flex; align-items: center; gap: 10px; }
+.pool-actions .btn { min-height: 36px; }
+

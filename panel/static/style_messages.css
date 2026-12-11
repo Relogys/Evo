@@ -1,0 +1,34 @@
+/* 消息页。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 消息页（消息中心，messages.html，2026-12-05）----------
+   一条一张卡片：左边种类的图标，中间种类、"新"、标题、时间和一句话，右边"去更新"之类的按钮。没读的左边一道蓝边（不只靠颜色：还写着"新"） */
+.msg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px; }
+.msg-head-text { display: flex; flex-direction: column; gap: 6px; }
+.msg-h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.msg-head p { margin: 0; line-height: 1.7; }
+.msg-tabs { align-self: flex-start; width: fit-content; max-width: 100%; overflow-x: auto; }
+.msg-tabs a { white-space: nowrap; }
+.msg-tab-n { margin-left: 4px; color: var(--muted); font-size: 12px; }
+.msg-tabs a.on .msg-tab-n { color: inherit; }
+.msg-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.msg-item { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 18px; }
+.msg-item.is-new { border-left: 3px solid var(--p3-bg); padding-left: 16px; }
+.msg-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px;
+  background: var(--side-on-bg); color: var(--muted); }
+.msg-item.is-new .msg-icon { color: var(--text); }
+.msg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.msg-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.msg-kind { color: var(--muted); font-size: 12px; }
+.msg-new { padding: 0 6px; border-radius: 4px; background: var(--p3-bg); color: var(--p3-fg); font-size: 12px; font-weight: 600; line-height: 18px; }
+.msg-title { margin: 0; font-size: 15px; font-weight: 600; }
+.msg-time { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.msg-body { margin: 0; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.msg-item.is-new .msg-body { color: var(--text); }
+.msg-go { flex: none; white-space: nowrap; }
+.msg-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 24px; text-align: center; color: var(--muted); }
+.msg-empty-title { margin: 6px 0 0; color: var(--text); font-weight: 600; }
+.msg-empty p { margin: 0; max-width: 460px; line-height: 1.7; }
+@container page (max-width: 560px) {
+  .msg-item { flex-wrap: wrap; }
+  .msg-go { margin-left: 50px; }
+}
+

@@ -19,13 +19,14 @@ from pathlib import Path
 from unittest import mock
 
 from fake_game import ROOT, report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_css
 
 from PIL import Image, ImageChops, ImageFont  # noqa: E402
 
 import app_window  # noqa: E402
 import splash  # noqa: E402
 
-CSS = (ROOT / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+CSS = panel_css()
 BASE = (ROOT / "panel" / "templates" / "base.html").read_text(encoding="utf-8")
 CSS_NAMES = {"bg": "--bg", "titlebar": "--titlebar-bg", "border": "--border", "muted": "--muted", "track": "--nav-on-bg"}
 

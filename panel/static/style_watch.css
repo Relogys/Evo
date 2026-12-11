@@ -1,0 +1,343 @@
+/* 看直播页。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 看直播页（panel_esports.py、esports_watch.html，2026-11-17 用户定的；样子照用户给的样稿）----------
+   占满整个窗口：左边播放器那一栏和右边的队伍列表各自滚动，页面本身不滚。
+   平台的色点（用户给的颜色）：深色主题直接用；浅色主题在白底上不到 3:1，换成同一色相深一些的（下面 --pf-*）。
+   播放器那一块不分主题，一直是深色的，里面的色点用原来的亮色 */
+:root, [data-theme="dark"] { --pf-douyu: #FF7A2F; --pf-huya: #F2B705; --pf-bilibili: #FB7299; --pf-douyin: #25D9E8;
+  --pf-twitch: #A970FF; }  /* Twitch 的紫：对深色底 5.4:1（2026-11-25 算过） */
+[data-theme="light"] { --pf-douyu: #D4561A; --pf-huya: #9A7400; --pf-bilibili: #D63F75; --pf-douyin: #0C8794;
+  --pf-twitch: #772CE8; }  /* 浅色主题的白底上用深一些的紫：5.9:1 */
+.es-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.es-dot.pf-douyu { background: var(--pf-douyu); }
+.es-dot.pf-huya { background: var(--pf-huya); }
+.es-dot.pf-bilibili { background: var(--pf-bilibili); }
+.es-dot.pf-douyin { background: var(--pf-douyin); }
+.es-dot.pf-twitch { background: var(--pf-twitch); }
+.es-avatar { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--nav-on-bg); font-size: 12px; font-weight: 700; }
+.es-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+
+.wrap.watch-wrap { max-width: none; padding: 0; gap: 0; height: 100vh; }
+.in-app .wrap.watch-wrap { height: 100%; }
+.in-app body:has(.watch-wrap) { overflow: hidden; scrollbar-gutter: auto; }  /* 两栏各自滚动，不给整页留滚动条的位置 */
+.watch-wrap > .page { flex: 1; min-height: 0; gap: 0; }
+.watch-wrap > .page > :not(.watch):not(script):not(dialog) { margin: 12px 20px 0; }  /* 顶部的提示条（更新、公告……）照样显示；弹窗不算（它要居中） */
+.watch { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
+.watch-main { min-width: 0; overflow-y: auto; padding: 14px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+/* 最下面一行：Evo 的标志、标语和官网（2026-11-21 用户要的）。内容矮时贴着这一栏的底（margin-top: auto），内容高了跟在后面 */
+.watch-brand { flex: none; margin-top: auto; padding-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 13px; color: var(--muted); }
+.watch-brand-mark { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+.watch-brand-mark svg { flex: none; border-radius: 5px; box-shadow: 0 0 0 1px var(--border); }  /* 原来的图标，底是深色的：描一圈细边，深色主题里也看得出轮廓 */
+.watch-brand-name { font-family: "Chakra Petch", sans-serif; font-weight: 700; font-size: 15px; letter-spacing: 2px; }
+.watch-brand-slogan { padding-left: 14px; border-left: 1px solid var(--border); }
+.watch-brand-link { margin-left: 2px; font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-size: 13px; color: var(--muted); text-decoration: none; }
+.watch-brand-link:hover { color: var(--text); text-decoration: underline; }
+.watch-brand-link:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 2px; }
+
+.watch-head { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+.watch-back { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px 0 6px; border-radius: 6px; color: var(--muted); font-size: 13px; }
+.watch-back:hover { background: var(--nav-on-bg); color: var(--text); }
+.watch-sep { flex: none; width: 1px; height: 14px; background: var(--border); }
+.watch-title { margin: 0; min-width: 0; font-size: 15px; font-weight: 700; }
+.watch-stage { flex: none; font-size: 13px; color: var(--muted); }
+.watch-mark { flex: none; margin-left: auto; }
+
+.watch-apex { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 8px; font-size: 13px;
+  border: 1px solid var(--warn-border); background: var(--warn-bg); color: var(--warn-text); }
+.watch-apex[hidden], .watch-info[hidden], .watch-mates[hidden], .watch-chips[hidden] { display: none; }
+.watch-apex svg { flex: none; }
+.watch-apex .btn { padding: 6px 14px; font-size: 13px; }
+
+/* 播放器：16:9；窗口很大时不让它高过窗口（否则要滚动才看得到下面的按钮） */
+.watch-stage-box { position: relative; flex: none; width: 100%; max-width: max(480px, calc((100vh - 300px) * 16 / 9)); aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden;
+  background: #161A22; color: #ECEEF2; --pf-douyu: #FF7A2F; --pf-huya: #F2B705; --pf-bilibili: #FB7299; --pf-douyin: #25D9E8;
+  --pf-twitch: #A970FF; }
+.watch-screen { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; background: #000000; }
+/* 多屏同看：2 格并排（整块变成 32:9，每格还是 16:9）。选中的那一格有一圈红边、有声音 */
+.watch-stage-box.n2, .watch-stage-box.n3, .watch-stage-box.n4 { max-width: none; }
+.watch-stage-box.n2 { aspect-ratio: 32 / 9; }
+/* 三屏（一大两小，2026-11-20 用户要的）：左边一格大的占 2/3 宽，右边两格小的上下排；整块 24:9，三格都正好是 16:9。
+   四屏（一大三小，2026-11-21 赛管提的、用户定的，原来是 2×2）：大的占 3/4 宽，右边三格小的上下排；整块 64:27，四格都是 16:9。
+   选中的那一格就是大的（只换位置，格子本身不动，画面不重新加载）。小格子窄（主窗口里三屏 270px、四屏 200px 上下）：
+   音量滑杆、弹幕的两个按钮收起来（小格子本来就没有声音和弹幕），平台和主播的名字照样标着；四屏的小格子再收掉静音按钮。
+   四宫格（.n4.grid，2026-11-21 用户要留着原来的 2×2）：四格一样大，整块还是 16:9，没有大屏 */
+.watch-stage-box.n3 { aspect-ratio: 8 / 3; }
+.watch-stage-box.n3 .watch-screen { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.watch-stage-box.n3 .watch-cell.focus { grid-column: 1; grid-row: 1 / span 2; }
+.watch-stage-box.n4:not(.grid) { aspect-ratio: 64 / 27; }
+.watch-stage-box.n4:not(.grid) .watch-screen { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); grid-template-rows: repeat(3, minmax(0, 1fr)); }
+.watch-stage-box.n4:not(.grid) .watch-cell.focus { grid-column: 1; grid-row: 1 / span 3; }
+.watch-stage-box:is(.n3, .n4:not(.grid)) .watch-cell:not(.focus) { grid-column: 2; }
+.watch-stage-box:is(.n3, .n4:not(.grid)) .watch-cell:not(.focus) :is(.watch-volume, .watch-danmaku-btn, .watch-dm-btn, .watch-dm-panel) { display: none; }
+.watch-stage-box.n4:not(.grid) .watch-cell:not(.focus) :is(.watch-mute-btn, .watch-reload-btn) { display: none; }
+.watch-stage-box:is(.n3, .n4:not(.grid)) .watch-cell:not(.focus) .watch-chips { top: 8px; left: 8px; }
+.watch-stage-box:is(.n3, .n4:not(.grid)) .watch-cell:not(.focus) .watch-controls { height: 40px; padding: 0 6px; }
+.watch-stage-box.n2 .watch-screen, .watch-stage-box.n4.grid .watch-screen { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.watch-cell { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #0E1016; color: #ECEEF2; }
+.watch-cell-screen { position: absolute; inset: 0; }
+.watch-stage-box.multi .watch-cell.focus::after { content: ""; position: absolute; inset: 0; border: 2px solid #FF5A5A; pointer-events: none; z-index: 2; }
+.watch-cell-tools { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; gap: 4px; }
+.watch-cell-btn { background: rgb(8 9 12 / 0.72); }
+.watch-cell-btn[hidden] { display: none; }
+.watch-stage-box.multi .watch-msg-title { font-size: 14px; }
+.watch-stage-box.multi .watch-msg { padding: 12px; gap: 8px; }
+.watch-layout { flex: none; margin-left: auto; padding: 2px; }
+.watch-mark + .watch-layout { margin-left: 0; }
+.watch-seg.watch-layout button { flex: none; padding: 0 10px; white-space: nowrap; }  /* 按字数定宽，不平分 */
+/* 收起 / 展开右边那一栏的按钮（2026-11-22 用户要的）：在"单屏……四宫格"右边，和它一样高、一样的边框 */
+.watch-side-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--muted); cursor: pointer; }
+.watch-side-toggle:hover { background: var(--nav-on-bg); color: var(--text); }
+.watch-side-toggle:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.watch-side-toggle .i-open, .watch.side-off .watch-side-toggle .i-close { display: none; }
+.watch.side-off .watch-side-toggle .i-open { display: block; }
+/* 右边一栏收起了：左边占满，播放器那一块跟着变大，但不高过窗口（减去标题栏和顶上那一行，下面的名字那一行往下滚才看得到），居中。
+   单屏平时给下面那几行留了 300 像素，收起了就不留（想看大的画面才收起）。全屏时不管这些（多屏全屏时右边一栏照样能从屏幕右边拉出来） */
+.watch.side-off { grid-template-columns: minmax(0, 1fr); }
+.watch.side-off:not(:fullscreen) .watch-side { display: none; }
+.watch.side-off:not(:fullscreen) .watch-stage-box:not(:fullscreen) { align-self: center; --stage-h: max(270px, calc(100vh - 110px)); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n1:not(:fullscreen), .watch.side-off:not(:fullscreen) .watch-stage-box.n4.grid:not(:fullscreen) { max-width: calc(var(--stage-h) * 16 / 9); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n2:not(:fullscreen) { max-width: calc(var(--stage-h) * 32 / 9); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n3:not(:fullscreen) { max-width: calc(var(--stage-h) * 8 / 3); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n4:not(.grid):not(:fullscreen) { max-width: calc(var(--stage-h) * 64 / 27); }
+.watch-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.watch-chips { position: absolute; top: 12px; left: 12px; z-index: 1; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.watch-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 4px; font-size: 12px; background: rgb(8 9 12 / 0.72); color: #ECEEF2;
+  min-width: 0; max-width: 100%; }
+.watch-chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* 名字太长：省略，不盖住右上角的按钮 */
+.watch-stage-box.multi .watch-chips { max-width: calc(100% - 104px); }
+/* 单屏、没全屏：平台和房间号写在播放器下面主播名字那一块（.watch-room），画面上不标（2026-11-21 用户要的） */
+.watch-stage-box.n1:not(:fullscreen) .watch-chips { display: none; }
+.watch-msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
+.watch-msg-title { margin: 0; font-size: 17px; font-weight: 700; }
+.watch-msg-text { margin: 0; max-width: 420px; font-size: 13px; line-height: 1.7; color: #B4BAC6; }
+.watch-primary { font: inherit; margin-top: 8px; display: inline-flex; align-items: center; height: 36px; padding: 0 16px; border: 0; border-radius: 8px; cursor: pointer;
+  background: #FF5A5A; color: #2A0A0A; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.watch-primary:hover { filter: brightness(1.08); }
+.watch-primary:focus-visible { outline: 2px solid #8EC0FF; outline-offset: 2px; }
+
+.watch-secondary { font: inherit; display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border: 1px solid rgb(236 238 242 / 0.28); border-radius: 8px; cursor: pointer;
+  background: rgb(8 9 12 / 0.55); color: #ECEEF2; font-size: 13px; white-space: nowrap; }
+.watch-secondary:hover { background: rgb(8 9 12 / 0.8); }
+.watch-secondary:focus-visible { outline: 2px solid #8EC0FF; outline-offset: 2px; }
+/* Evo 自己的播放器（斗鱼；mpegts.js）：画面 + 下面一条自己的控制条。和播放器那一块一样不分主题，一直是深色的 */
+.watch-player { position: absolute; inset: 0; background: #000000; }
+.watch-video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #000000; }
+/* 弹幕：盖在画面上的一层，不挡点击；字是白的（或平台给的颜色），带黑边，深色浅色画面上都看得清 */
+.watch-danmaku { position: absolute; inset: 0 0 48px; overflow: hidden; pointer-events: none; }
+.watch-danmaku-item { position: absolute; left: 0; white-space: nowrap; font-weight: 700; color: #FFFFFF; will-change: transform;
+  text-shadow: 0 0 2px #000000, 0 0 2px #000000, 1px 1px 2px rgb(0 0 0 / 0.9); }
+.watch-danmaku-btn { font-weight: 700; font-size: 13px; }
+.watch-danmaku-btn.off { opacity: 0.55; text-decoration: line-through; }
+/* 弹幕设置：控制条上"弹"旁边的按钮点开，压在画面右下角；格子矮的时候里面可以滚动 */
+.watch-dm-panel { position: absolute; right: 10px; bottom: 56px; z-index: 4; display: flex; flex-direction: column; gap: 2px; width: 272px; max-width: calc(100% - 20px); max-height: calc(100% - 64px);
+  overflow-y: auto; padding: 10px 12px; border: 1px solid rgb(236 238 242 / 0.18); border-radius: 8px; background: rgb(8 9 12 / 0.94); color: #ECEEF2; font-size: 13px; }
+.watch-dm-panel[hidden] { display: none; }
+.watch-dm-head { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: #B4BAC6; }
+.watch-dm-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 48px; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; }
+.watch-dm-range { width: 100%; height: 4px; margin: 0; accent-color: #ECEEF2; cursor: pointer; }
+.watch-dm-value { text-align: right; font-size: 12px; color: #B4BAC6; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.watch-dm-reset { font: inherit; align-self: flex-end; height: 28px; margin-top: 4px; padding: 0 10px; border: 1px solid rgb(236 238 242 / 0.28); border-radius: 6px; cursor: pointer;
+  background: transparent; color: #ECEEF2; font-size: 12px; }
+.watch-dm-reset:hover { background: rgb(236 238 242 / 0.12); }
+.watch-wait { position: absolute; inset: 0 0 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; font-size: 14px; color: #B4BAC6; pointer-events: none; }
+.watch-wait[hidden], .watch-hint[hidden], .watch-quality-menu[hidden] { display: none; }
+.watch-wait .watch-primary { pointer-events: auto; }
+.watch-hint { font: inherit; position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); padding: 8px 14px; border: 1px solid rgb(236 238 242 / 0.28); border-radius: 8px; cursor: pointer;
+  background: rgb(8 9 12 / 0.82); color: #ECEEF2; font-size: 13px; white-space: nowrap; }
+.watch-hint:focus-visible { outline: 2px solid #8EC0FF; outline-offset: 2px; }
+.watch-controls { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 10px; background: rgb(8 9 12 / 0.72); color: #ECEEF2;
+  opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
+/* 控制条平时藏着（2026-11-22 用户要的，和各直播平台一样）：鼠标在画面上动一下（脚本加 .ui-on，4 秒没动、移出画面去掉）
+   或者用键盘选到上面的按钮才出来；藏着时鼠标指针也藏起来，按钮上的指针照旧 */
+.watch-player.ui-on .watch-controls, .watch-controls:has(:focus-visible) { opacity: 1; pointer-events: auto; }
+.watch-player:not(.ui-on) { cursor: none; }
+@media (prefers-reduced-motion: reduce) { .watch-controls { transition: none; } }
+.watch-ctl { font: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 32px; padding: 0 8px; border: 0; border-radius: 6px; cursor: pointer;
+  background: transparent; color: #ECEEF2; font-size: 12px; white-space: nowrap; }
+.watch-ctl:hover:not(:disabled) { background: rgb(236 238 242 / 0.12); }
+.watch-ctl:disabled { cursor: default; }
+.watch-ctl:focus-visible, .watch-volume:focus-visible, .watch-quality-item:focus-visible, .watch-dm-range:focus-visible, .watch-dm-reset:focus-visible { outline: 2px solid #8EC0FF; outline-offset: 2px; }
+.watch-volume { width: 84px; height: 4px; accent-color: #ECEEF2; cursor: pointer; }
+.watch-quality { position: relative; }
+.watch-quality-menu { position: absolute; right: 0; bottom: 40px; display: flex; flex-direction: column; gap: 2px; min-width: 150px; max-width: 260px; padding: 6px; border: 1px solid rgb(236 238 242 / 0.18); border-radius: 8px;
+  background: rgb(8 9 12 / 0.94); }
+.watch-quality-item { font: inherit; display: flex; align-items: center; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; cursor: pointer; background: transparent; color: #ECEEF2; font-size: 13px; text-align: left; white-space: nowrap; }
+.watch-quality-item:hover { background: rgb(236 238 242 / 0.12); }
+.watch-quality-item.on { background: rgb(236 238 242 / 0.16); font-weight: 600; }
+.watch-quality-item.on::after { content: "✓"; margin-left: auto; padding-left: 12px; }
+.watch-quality-note { margin: 4px 4px 2px; font-size: 12px; line-height: 1.5; color: #B4BAC6; white-space: normal; }
+/* 全屏为什么这样画（2026-11-17 用户在 Evo 窗口里试：全屏以后控制条和左上角的标记看不见、但点得到）：
+   画面上下有黑边，控制条和标记正好都在黑边里：Windows 上的浏览器内核会把"全屏、带黑边的视频"连黑边一起直接交给显卡画，
+   盖住了黑边位置上别的东西（推断的，Claude 这边没重现出来）。所以全屏时：
+   - 播放器缩成居中的 16:9 一块，控制条和标记都压在画面上，不放在黑边里
+   - 黑边不用纯黑（#050506，看起来一样）、视频不完全不透明（0.999）：都是为了不让它走"直接交给显卡"那条路
+   单屏的全屏原来是播放器那一块（.watch-stage-box:fullscreen），2026-12-08 起和多屏全屏一样是整个看直播区（下面的 .watch:fullscreen），
+   为了能从屏幕右边拉出名单换人 */
+/* 多屏时点某一格的全屏：只这一格占满屏幕（2026-11-22 用户要的，原来是几格一起全屏）。和单屏全屏一样：
+   画面缩成居中的 16:9 一块，控制条和标记压在画面上，黑边不用纯黑、视频不完全不透明（原因见上面）。
+   这一格右上角的两个小按钮、选中的红框不显示 */
+.watch-cell:fullscreen { width: 100vw; height: 100vh; background: #050506; }
+.watch-cell:fullscreen .watch-cell-screen { display: flex; align-items: center; justify-content: center; }
+.watch-cell:fullscreen .watch-player { position: relative; inset: auto; flex: none; width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16)); }
+.watch-cell:fullscreen .watch-video { opacity: 0.999; }
+.watch-cell:fullscreen .watch-chips { top: calc((100vh - min(100vh, 100vw * 9 / 16)) / 2 + 12px); left: calc((100vw - min(100vw, 100vh * 16 / 9)) / 2 + 12px); }
+.watch-cell:fullscreen .watch-cell-tools, .watch-stage-box.multi .watch-cell:fullscreen::after { display: none; }
+/* 多屏全屏（2026-12-08 用户要的，播放器下面的"多屏全屏"；单屏点控制条上的全屏也走这里）：全屏的是整个看直播区（#watch），屏幕上只有多屏那一块，
+   格子的摆法、选中的红框、右上角的按钮都和平时一样。整块照原来的比例（双屏 32:9、三屏 24:9、四屏 64:27、四宫格 16:9）
+   尽量放大、居中，每格还是 16:9，控制条压在画面上、不在黑边里（原因见上面单屏全屏）。
+   右边一栏（主播 / 队伍名单）藏在屏幕右边外面：鼠标移到屏幕最右边（.watch-edge）滑出来盖在画面上，点人换直播和平时一样，
+   鼠标离开就收回去（用户要的；脚本加减 .open） */
+.watch:fullscreen { display: block; overflow: hidden; background: #050506; }  /* 藏在右边外面的那一栏不撑出滚动条 */
+.watch:fullscreen .watch-main { position: absolute; inset: 0; padding: 0; overflow: hidden; }
+.watch:fullscreen .watch-main > :not(.watch-stage-box) { display: none; }
+.watch:fullscreen .watch-stage-box { position: absolute; inset: 0; max-width: none; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; background: #050506;
+  --wall-w: 16; --wall-h: 9; }
+.watch:fullscreen .watch-stage-box.n2 { --wall-w: 32; }
+.watch:fullscreen .watch-stage-box.n3 { --wall-w: 24; }
+.watch:fullscreen .watch-stage-box.n4:not(.grid) { --wall-w: 64; --wall-h: 27; }
+.watch:fullscreen .watch-screen { margin: auto; width: min(100vw, calc(100vh * var(--wall-w) / var(--wall-h))); height: min(100vh, calc(100vw * var(--wall-h) / var(--wall-w))); }
+.watch:fullscreen .watch-video { opacity: 0.999; }
+.watch-edge { display: none; }
+.watch:fullscreen .watch-edge { display: block; position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: 8px; }
+.watch:fullscreen .watch-side { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; width: 320px; max-width: 85vw; transform: translateX(100%); transition: transform 0.2s ease; }
+.watch:fullscreen .watch-side.open { transform: none; box-shadow: -12px 0 32px rgb(0 0 0 / 0.45); }
+@media (prefers-reduced-motion: reduce) { .watch:fullscreen .watch-side { transition: none; } }
+/* 拉出来的这一栏顶上的单屏 / 双屏 / 三屏 / 四屏 / 四宫格（用户要的）：只在多屏全屏时有，五个平分一行。
+   全屏时下面的名字那一行看不到，切到单屏时画面左上角照样标着名字和平台（不藏平台） */
+.watch-seg.watch-side-layout { display: none; }
+/* 全屏时拉出来的这一栏最下面：Evo 的标志和 evotracker.cn（2026-12-08 用户要的；和 .watch-brand 同一个标志、同样的字体） */
+.watch-side-brand { display: none; }
+.watch:fullscreen .watch-side-brand { display: flex; align-items: center; gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--border); color: var(--text); }
+.watch-side-brand svg { flex: none; border-radius: 5px; box-shadow: 0 0 0 1px var(--border); }
+.watch-side-brand-site { margin-left: 2px; font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-size: 13px; color: var(--muted); }
+.watch:fullscreen .watch-seg.watch-side-layout { display: flex; }
+.watch:fullscreen .watch-side-layout button { padding: 0 6px; white-space: nowrap; }
+.watch:fullscreen .watch-stage-box.n1 .watch-chips:not([hidden]) { display: flex; }
+.watch-wall-row { display: flex; justify-content: flex-end; }
+.watch-wall-row[hidden] { display: none; }
+
+.watch-info { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.watch-avatar { width: 44px; height: 44px; font-size: 17px; }
+.watch-who { flex: 1; min-width: 160px; display: flex; flex-direction: column; gap: 2px; }
+.watch-who-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.watch-name { font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+.watch-team, .watch-live-title { font-size: 13px; color: var(--muted); }
+/* 名字下面那一行：平台和房间号（不会被标题挤掉），后面接直播标题（太长就省略） */
+.watch-sub-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.watch-room { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.watch-live-title { min-width: 0; }
+.watch-live-title:not(:empty)::before { content: "· "; }
+.watch-link { padding: 7px 14px; border-radius: 8px; font-size: 13px; gap: 6px; }
+.watch-link:focus-visible, .watch-back:focus-visible, .watch-apex .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.watch-login[hidden] { display: none; }
+.watch-login { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+/* 平台的扫码登录（B站）：二维码总是白底（扫码要），深色主题也一样 */
+.dialog.watch-login-dialog { width: min(380px, calc(100vw - 32px)); }
+.watch-login-body { display: flex; flex-direction: column; gap: 14px; padding: 24px; }
+.watch-login-qr { align-self: center; width: 232px; height: 232px; padding: 6px; border-radius: 12px; background: #FFFFFF; box-shadow: 0 0 0 1px var(--border); }
+.watch-login-qr[hidden], #login-refresh[hidden], #login-logout[hidden] { display: none; }
+.watch-login-qr img { display: block; width: 100%; height: 100%; }
+.watch-login-status { margin: 0; min-height: 22px; line-height: 1.6; }
+.watch-login-dialog .dialog-actions .btn-text { margin-right: auto; color: var(--bad); }
+
+.watch-mates { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.watch-mates-label { margin-right: 4px; font-size: 12px; color: var(--muted); }
+.watch-mates-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.watch-mate { font: inherit; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 16px;
+  background: transparent; color: var(--text); font-size: 13px; }
+button.watch-mate { cursor: pointer; }
+button.watch-mate:hover { background: var(--nav-on-bg); }
+button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.watch-mate.on { background: var(--nav-on-bg); border-color: var(--accent); }
+.watch-mate.dis { color: var(--muted); border-style: dashed; border-color: var(--dashed); }  /* 没开播：灰色、虚线框 */
+.watch-mate-sub { font-size: 12px; color: var(--muted); }
+
+.watch-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--card); border-left: 1px solid var(--border); }
+/* 名单上方那一行（2026-11-25）：名单里有 Twitch 的选手、Twitch 又连不上时才有（在国内要能访问国外网站），连上了就藏起来 */
+.watch-offline-note { margin: 0; padding: 8px 16px; border-top: 1px solid var(--border); border-left: 3px solid var(--warn-border);
+  background: var(--warn-bg); color: var(--warn-text); font-size: 12px; line-height: 1.6; }
+.watch-offline-note[hidden] { display: none; }
+.watch-side-head { padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 10px; }
+.watch-side-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.watch-side-title h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.watch-count { font-size: 12px; color: var(--muted); }
+.watch-count-live { color: var(--text); }
+.watch-seg { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.watch-seg button { font: inherit; flex: 1; height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+.watch-seg button:hover { color: var(--text); }
+.watch-seg button.on { background: var(--nav-on-bg); color: var(--nav-on-text); font-weight: 600; }
+.watch-seg button:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.watch-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+.watch-team-box[hidden] { display: none; }
+.watch-team-box > summary { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px 0 6px; border-radius: 8px; cursor: pointer; list-style: none; }
+.watch-team-box > summary::-webkit-details-marker { display: none; }
+.watch-team-box > summary:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.watch-team-box > summary:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; }
+.watch-chev { flex: none; color: var(--muted); transition: transform 0.15s; }
+.watch-team-box[open] .watch-chev { transform: rotate(90deg); }
+.watch-team-logo { flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; background: var(--nav-on-bg); font-size: 13px; font-weight: 700; }
+/* 队徽：透明底的图，深色、浅色主题都放在深色方块里（和派圈助手一样）。队徽用的是派圈那一批（Liquipedia 给深色背景用的不带字的版本）：
+   851 张里放在浅色底上有 345 张看不清，放在 #14171F 上 54 张（2026-11-18 量的） */
+.watch-team-logo.has-img { padding: 2px; overflow: hidden; background: #14171F; }
+/* 主舞台那一栏：队徽的位置放一个"屏幕"图标，下面一条线把它和队伍隔开 */
+.watch-team-logo.is-main { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.watch-main-box { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--border); }
+.watch-team-logo img { width: 100%; height: 100%; object-fit: contain; }
+.watch-team-name { flex: 1; min-width: 0; font-weight: 600; }
+.watch-team-live { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.watch-team-live.on { color: var(--bad); }  /* 红点 + "N 人在播"：字用 --bad（浅色主题下 --accent 在白底上不到 4.5:1） */
+.watch-players { padding: 2px 0 8px 30px; display: flex; flex-direction: column; gap: 2px; }
+.watch-solo .watch-players { padding-left: 0; }  /* 主播名单：不分队伍，不用缩进 */
+/* 主舞台里"没开播的 N 路"那一行：点了才把没开播的列出来（最多 24 路，都列出来队伍就被挤到很下面） */
+.watch-more { font: inherit; display: flex; align-items: center; gap: 6px; width: 100%; height: 36px; padding: 0 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 12px; text-align: left; cursor: pointer; }
+.watch-more[hidden] { display: none; }
+.watch-more:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
+.watch-more:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; }
+.watch-more-chev { flex: none; transition: transform 0.15s; }
+.watch-more[aria-expanded="true"] .watch-more-chev { transform: rotate(180deg); }
+.watch-p[hidden] { display: none; }
+/* 名单的一行：选人的按钮 + 右边的星星（关注） */
+.watch-p-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.watch-p-row[hidden] { display: none; }
+.watch-p-row > .watch-p { flex: 1; min-width: 0; width: auto; }
+.watch-star { width: 28px; height: 28px; }
+.watch-star:not([aria-pressed="true"]) { opacity: 0.55; }  /* 没关注的星星淡一些，不抢名单的字；悬停、聚焦时回到正常 */
+.watch-star:not([aria-pressed="true"]):hover, .watch-star:not([aria-pressed="true"]):focus-visible { opacity: 1; }
+.watch-team-logo.is-fav { color: var(--warn-text); }
+.watch-team-logo.is-fav svg { fill: currentColor; }
+.watch-follow[hidden] { display: none; }
+.watch-follow[aria-pressed="true"] svg { fill: currentColor; color: var(--warn-text); }
+.watch-p { font: inherit; display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.watch-p:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.watch-p:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; }
+.watch-p.sel { background: var(--nav-on-bg); border-color: var(--border); }
+.watch-p:disabled { color: var(--muted); cursor: default; }
+.watch-p:disabled .es-avatar { background: var(--bg); border: 1px solid var(--border); font-weight: 600; }
+.watch-p.live .es-avatar::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); }
+.watch-p-name { flex: 1; min-width: 0; font-size: 13px; }
+.watch-p.live .watch-p-name { font-weight: 600; }
+.watch-p-plat { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+.watch-p-time { flex: none; min-width: 42px; text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.watch-empty { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--muted); }
+.watch-empty[hidden] { display: none; }
+/* 主播名单最下面一行"没找到你的爱播？点击这里推荐主播"（2026-12-08） */
+.watch-suggest { font: inherit; flex: none; width: 100%; margin-top: 8px; padding: 10px; border: 1px dashed var(--dashed); border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 12px; line-height: 1.6; text-align: center; cursor: pointer; transition: border-color .15s, color .15s; }
+.watch-suggest span { color: var(--info-text); text-decoration: underline; text-underline-offset: 2px; }
+.watch-suggest:hover { border-color: var(--muted); color: var(--text); }
+.watch-suggest:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .watch-suggest { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .watch-chev, .watch-more-chev { transition: none; } }
+/* 窗口窄：两栏叠起来，整页滚动 */
+@media (max-width: 900px) {
+  .wrap.watch-wrap, .in-app .wrap.watch-wrap { height: auto; }
+  .in-app body:has(.watch-wrap) { overflow-y: auto; }
+  .watch { grid-template-columns: minmax(0, 1fr); }
+  .watch-main { overflow: visible; }
+  .watch-side { border-left: 0; border-top: 1px solid var(--border); }
+  .watch-list { overflow: visible; }
+}
+
