@@ -1,0 +1,246 @@
+/* 工具页。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 工具页（panel_tools.py、tools.html，2026-12-02 用户定的：一个长期的百宝箱，一页卡片，点了进那个工具）---------- */
+.tools-head { display: flex; flex-direction: column; gap: 6px; padding: 20px 24px; }
+.tools-h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.tools-head p { margin: 0; line-height: 1.7; }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.tool-grid > li { display: grid; }
+.tool-card { display: flex; align-items: center; gap: 16px; min-height: 88px; padding: 18px 20px; color: var(--text);
+  transition: border-color 0.15s, background-color 0.15s; }
+.tool-card:hover { border-color: var(--muted); }
+.tool-card:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.tool-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--accent); }
+.tool-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.tool-name { font-size: 16px; font-weight: 600; }
+.tool-blurb { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.tool-go { flex: none; color: var(--muted); transition: transform 0.2s, color 0.2s; }
+.tool-card:hover .tool-go { color: var(--text); transform: translateX(3px); }
+
+/* 启动项（tools_launch.html）：左边按类别点选，右边一个"框"（拼好的一整行、复制、贴到哪儿），框跟着页面停在上面 */
+.lo-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+.lo-main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.lo-group { display: flex; flex-direction: column; gap: 16px; padding: 20px 24px; }
+.lo-group-title { margin: 0; font-size: 16px; font-weight: 600; }
+.lo-set { display: flex; flex-direction: column; gap: 10px; }
+.lo-set-title { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
+.lo-set-note { margin: -4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.lo-set-tag { padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; line-height: 18px; font-weight: 400; }
+.lo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+/* 一项：整块都能点（按钮），选上了红框、淡红底、左上角打勾（不只靠颜色）；要填数字的选上以后下面出现输入框 */
+.lo-item { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; background: var(--inset);
+  transition: border-color 0.15s, background-color 0.15s; }
+.lo-item:hover { border-color: var(--muted); }
+.lo-item.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
+.lo-pick { font: inherit; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "tick label" "args args" "note note";
+  align-items: center; gap: 6px 10px; width: 100%; min-height: 44px; padding: 12px 14px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.lo-pick:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.lo-tick { grid-area: tick; display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid var(--dashed); border-radius: 4px;
+  color: transparent; transition: background-color 0.15s, border-color 0.15s, color 0.15s; }
+.lo-item.on .lo-tick { border-color: var(--accent); background: var(--accent); color: #FFFFFF; }
+.lo-label { grid-area: label; font-weight: 500; }
+.lo-args { grid-area: args; justify-self: start; max-width: 100%; font-size: 12px; background: var(--card); word-break: break-all; }
+.lo-note { grid-area: note; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.lo-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 0 14px 12px; }
+.lo-fields[hidden] { display: none; }
+.lo-field { display: flex; flex-direction: column; gap: 4px; }
+.lo-num { display: inline-flex; align-items: center; gap: 6px; }
+.lo-num input { width: 88px; min-height: 36px; padding: 6px 10px; }
+.lo-num input[aria-invalid="true"] { border-color: var(--bad); }
+.lo-num input:focus-visible, .lo-extra input:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.lo-err { flex-basis: 100%; margin: 0; color: var(--bad); font-size: 12px; }
+.lo-err:empty { display: none; }
+/* 右边的框 */
+.lo-basket { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 82px); overflow-y: auto;
+  padding: 20px; border-top: 3px solid var(--accent); }
+.lo-basket-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lo-basket-title { margin: 0; font-size: 16px; font-weight: 600; }
+.lo-basket-title .num { color: var(--accent); }
+.lo-clear { min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.lo-clear:disabled, .lo-copy:disabled { opacity: 0.5; cursor: default; }
+.lo-clear:disabled:hover { border-color: var(--input-border); }
+.lo-cmd { min-height: 96px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--inset);
+  font: 13px/1.7 Consolas, monospace; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.lo-cmd[data-empty="true"] { border-style: dashed; border-color: var(--dashed); color: var(--muted); font: 13px/1.7 "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; user-select: none; }
+.lo-warn { margin: 0; color: var(--warn-text); font-size: 12px; line-height: 1.6; }
+.lo-warn:empty { display: none; }
+.lo-extra { display: flex; flex-direction: column; gap: 6px; }
+.lo-extra input { width: 100%; font-family: Consolas, monospace; font-size: 13px; }
+.lo-copy-row { display: flex; flex-direction: column; gap: 6px; }
+.lo-copy { justify-content: center; width: 100%; min-height: 44px; }
+.lo-copied { color: var(--good); font-size: 12px; text-align: center; }
+.lo-copied:empty { display: none; }
+.lo-where { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--row-border); }
+.lo-where-title { margin: 0; font-size: 13px; font-weight: 600; }
+.lo-where-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.lo-where-list li { display: flex; flex-direction: column; gap: 2px; }
+.lo-where-name { font-size: 13px; font-weight: 500; }
+.lo-where-path { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.lo-credit { margin: 0; color: var(--thanks); font-size: 12px; text-align: center; }
+/* 窗口最窄（960）、侧边栏展开时内容区只有 660 多：框窄一点，左边留得下一列 */
+@container page (max-width: 759px) { .lo-layout { grid-template-columns: minmax(0, 1fr) 280px; } }
+/* 很窄（只在普通浏览器里会这么窄，Evo 窗口最窄时内容区还有 660 多）：框放到下面，不停在上面 */
+@container page (max-width: 639px) {
+  .lo-layout { grid-template-columns: minmax(0, 1fr); }
+  .lo-basket { position: static; max-height: none; }
+}
+@media (prefers-reduced-motion: reduce) { .tool-card, .tool-go, .lo-item, .lo-tick { transition: none; } .tool-card:hover .tool-go { transform: none; } }
+
+/* 游戏设置方案、语音包与启动排查、启动项导入 */
+.apex-tool-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.apex-tool-bar p { flex-basis: 100%; margin: 0; }
+.apex-tool-bar p:empty { display: none; }
+.apex-tool-bar button:disabled { opacity: 0.5; cursor: default; }
+.apex-tool-bar [hidden] { display: none; }
+.apex-tool-bar [data-action="import"].file-drag { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.apex-tool-bar[hidden], .apex-config-diff:empty { display: none; }
+.lo-steam-tools { margin-top: 12px; }
+#apex-steam-controls { flex-basis: 100%; align-items: end; min-width: 0; }
+#apex-steam-controls label { flex: 1 1 150px; min-width: 0; max-width: 280px; }
+#apex-steam-account { text-overflow: ellipsis; }
+.lo-basket-head .apex-tool-bar { justify-content: flex-end; }
+.apex-config-diff { margin: 0; padding-inline-start: 24px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; }
+.apex-config-diff li + li { margin-top: 6px; }
+.apex-tool-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.apex-settings-header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
+.apex-settings-status { margin: -8px 0 0; overflow-wrap: anywhere; }
+.apex-settings-status:empty { display: none; }
+.apex-settings-form { align-items: stretch; }
+.apex-settings-form .apex-tool-section { align-content: start; }
+.apex-tool-section { display: grid; gap: 14px; padding: 18px 20px; }
+.apex-tool-section h2, .apex-tool-section h3, .apex-tool-section p { margin: 0; }
+.apex-tool-section h2 { font-size: 16px; }
+.apex-tool-section h3 { font-size: 14px; }
+.apex-tool-section ol { margin: 0; padding-inline-start: 24px; line-height: 1.75; }
+.apex-tool-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.apex-tool-field { display: grid; gap: 5px; align-content: start; font-size: 13px; }
+.apex-tool-note { line-height: 1.6; overflow-wrap: anywhere; }
+.apex-tool-field :is(input:not([type="color"]), select, textarea) { width: 100%; min-width: 0; }
+.apex-tool-field input[type="number"] { font: inherit; color: var(--text); background: var(--select-bg); min-height: 38px;
+  padding: 8px 12px; border: 1px solid var(--input-border); border-radius: 4px; }
+.apex-tool-field input[type="color"] { width: 100%; height: 36px; padding: 3px 5px; background: var(--inset); border: 1px solid var(--border); border-radius: 6px; }
+.apex-tool-field textarea, .apex-tool-output { min-height: 80px; padding: 8px 10px; resize: vertical; font: inherit; color: var(--text);
+  background: var(--inset); border: 1px solid var(--input-border); border-radius: 6px; user-select: text; }
+.apex-tool-output { width: 100%; min-height: 180px; }
+.apex-tool-field textarea:focus-visible, .apex-tool-output:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.apex-tool-swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--border); border-radius: 6px; }
+.apex-tool-swatch { min-height: 86px; display: grid; place-items: center; background: #1b2328; }
+.apex-tool-swatch:nth-child(2) { background: #626b55; }
+.apex-tool-swatch:nth-child(3) { background: #dad0bb; }
+.apex-tool-swatch svg { width: 44px; height: 44px; }
+.apex-tool-status { overflow-wrap: anywhere; }
+.apex-tool-status[data-error="true"] { color: var(--bad); }
+.apex-launch-import { padding: 12px 16px; }
+.apex-launch-import summary { cursor: pointer; font-weight: 500; }
+.apex-launch-import form { display: grid; gap: 10px; margin: 12px 0 0; }
+@container page (max-width: 639px) { .apex-tool-columns { grid-template-columns: minmax(0, 1fr); } }
+
+/* 启动项的「自己配」「抄作业」两栏（2026-12-02 用户定的：玩家分享方案，一键抄作业、点赞、点踩） */
+.lo-tabs { display: inline-flex; align-self: flex-start; padding: 4px; gap: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+.lo-tabs button { font: inherit; min-height: 36px; padding: 6px 20px; border: 0; border-radius: 5px; background: transparent; color: var(--muted);
+  font-weight: 500; cursor: pointer; transition: color 0.15s, background-color 0.15s; }
+.lo-tabs button:hover { color: var(--text); }
+.lo-tabs button[aria-selected="true"] { background: var(--nav-on-bg); color: var(--nav-on-text); box-shadow: inset 0 -2px 0 var(--accent); }
+.lo-tabs button:focus-visible, .lo-sort button:focus-visible, .lo-vote:focus-visible, .lo-take:focus-visible, .lo-share-open:focus-visible,
+.lo-mine-del:focus-visible, .lo-msg-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.lo-extra-hint { margin: -6px 0 0; color: var(--muted); font-size: 12px; }
+.lo-share-open { justify-content: center; width: 100%; min-height: 40px; }
+.lo-copy-panel { display: flex; flex-direction: column; gap: 16px; }
+.lo-copy-panel[hidden], .lo-layout[hidden] { display: none; }
+.lo-copy-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.lo-copy-note { flex: 1 1 260px; margin: 0; font-size: 13px; }
+.lo-sort button { font: inherit; min-height: 36px; padding: 6px 16px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.lo-sort button + button { border-left: 1px solid var(--border); }
+.lo-sort button:hover { color: var(--text); }
+.lo-sort button[aria-pressed="true"] { background: var(--nav-on-bg); color: var(--nav-on-text); }
+.lo-msg[hidden] { display: none; }
+.lo-msg-btn { min-height: 32px; padding: 4px 12px; }
+.lo-msg-btn[hidden] { display: none; }
+.lo-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 32px 24px; text-align: center; }
+.lo-state[hidden] { display: none; }
+.lo-state p { margin: 0; }
+.lo-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.lo-card { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; }
+.lo-card-head { display: flex; align-items: flex-start; gap: 8px; }
+.lo-card-title { flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.lo-card-by { margin-top: -6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.lo-tag { flex: none; padding: 0 8px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 11px; line-height: 18px; }
+.lo-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lo-chip { padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--inset); font-size: 12px; line-height: 20px; }
+.lo-chip-new { border-style: dashed; color: var(--muted); font-family: Consolas, monospace; }
+.lo-card-cmd { display: block; padding: 8px 10px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.lo-card-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; }
+.lo-vote { font: inherit; display: inline-flex; align-items: center; gap: 6px; min-width: 64px; min-height: 36px; padding: 4px 12px;
+  border: 1px solid var(--input-border); border-radius: 999px; background: var(--card); color: var(--muted); cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background-color 0.15s; }
+.lo-vote:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+.lo-vote-down svg { transform: scaleY(-1); }
+.lo-vote[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.lo-vote-down[aria-pressed="true"] { color: var(--text); border-color: var(--muted); background: var(--nav-on-bg); }
+.lo-vote:disabled { cursor: default; opacity: 0.55; }
+.lo-take { min-height: 36px; }
+/* 我分享的 */
+.lo-mine { display: flex; flex-direction: column; gap: 10px; padding: 16px 20px; }
+.lo-mine[hidden] { display: none; }
+.lo-mine-title { margin: 0; font-size: 15px; font-weight: 600; }
+.lo-mine-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.lo-mine-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); }
+.lo-mine-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lo-mine-name { font-weight: 500; overflow-wrap: anywhere; }
+.lo-mine-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.lo-mine-note.is-warn { color: var(--warn-text); }
+.lo-mine-del { flex: none; min-height: 32px; padding: 4px 12px; }
+/* 分享的弹窗 */
+.dialog.lo-share-dialog { width: min(560px, calc(100vw - 32px)); }
+.lo-share-part { display: flex; flex-direction: column; gap: 14px; }
+.lo-share-part[hidden] { display: none; }
+.lo-share-preview { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--inset); }
+.lo-share-cmd { display: block; padding: 6px 8px; font-size: 12px; line-height: 1.6; background: var(--card); white-space: pre-wrap; word-break: break-all; }
+.lo-share-extra { margin: 0; color: var(--warn-text); font-size: 12px; }
+.lo-share-extra[hidden] { display: none; }
+.lo-share-name { display: flex; flex-direction: column; gap: 6px; }
+.lo-share-name-row { display: flex; align-items: center; gap: 10px; }
+.lo-share-name-row input { flex: 1; min-width: 0; }
+.lo-share-name-row input:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.lo-share-hint { margin-top: -6px; font-size: 12px; }
+.lo-share-legend { margin-bottom: 6px; padding: 0; }
+.choice:has(input:disabled) { cursor: default; opacity: 0.7; }
+.lo-share-err { margin: 0; color: var(--bad); font-size: 13px; }
+.lo-share-err:empty { display: none; }
+/* 「非官方」：网友投稿的启动项（tools_launch.html，2026-12-04 用户定的）。没核实过：卡片和每一项用虚线框（同 .lo-chip-new 的"清单外"），
+   选上以后和正式的一样变成实线红框；最上面一句免责说明用提醒色 */
+.lo-tips { border-style: dashed; border-color: var(--dashed); }
+.lo-tips-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lo-tip-open { min-height: 36px; padding: 4px 14px; }
+.lo-tips-note { margin: -4px 0 0; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; line-height: 1.6; }
+.lo-tips-mine { display: flex; flex-direction: column; gap: 8px; }
+.lo-tips-mine[hidden] { display: none; }
+.lo-tips-msg { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.lo-tips-msg:empty { display: none; }
+.lo-tips-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.lo-tips-state[hidden] { display: none; }
+.lo-tips-state p { margin: 0; font-size: 13px; }
+.lo-tip { border-style: dashed; border-color: var(--dashed); }
+.lo-tip.on { border-style: solid; }
+.lo-tip .lo-pick { grid-template-areas: "tick label" "note note"; }
+.lo-tip-args { padding: 0; border: 0; background: none; font-size: 13px; font-weight: 600; word-break: break-all; }
+.lo-mine-name.lo-tip-args { font-weight: 500; }
+.lo-tip-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 12px; }
+.lo-tip-badge { padding: 0 8px; border: 1px solid var(--good); border-radius: 999px; color: var(--good); font-size: 11px; line-height: 18px; }
+.lo-tips-promoted { border-top: 1px solid var(--row-border); padding-top: 12px; }
+.lo-tips-promoted[hidden] { display: none; }
+.lo-tips-promoted summary { min-height: 32px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.lo-tips-promoted summary:hover { color: var(--text); }
+.lo-tips-promoted .lo-grid { margin-top: 10px; }
+.lo-tip-open:focus-visible, .lo-tips-promoted summary:focus-visible, .lo-link-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.lo-link-btn { font: inherit; padding: 0 2px; border: 0; background: none; color: var(--p3-bg); cursor: pointer; }
+.lo-link-btn:hover { text-decoration: underline; }
+.lo-tip-field { display: flex; flex-direction: column; gap: 6px; }
+.lo-tip-field input:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.lo-tip-field input[aria-invalid="true"] { border-color: var(--bad); }
+.lo-tip-args-input { font-family: Consolas, monospace; }
+.lo-tip-hint { color: var(--muted); font-size: 12px; }
+.lo-tip-field:has(.lo-err:not(:empty)) .lo-tip-hint { display: none; }  /* 出错时红字已经说了要求，灰字不重复 */
+@media (prefers-reduced-motion: reduce) { .lo-tabs button, .lo-vote { transition: none; } }
+

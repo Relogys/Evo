@@ -1,0 +1,176 @@
+/* 数据页。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 数据页 ----------
+   表格比战绩页的松一些、没有悬停（行不能点）；第一行"所有对局"是参照，字色淡一级 */
+.stats-card { padding: 24px; }
+table.stats-table { width: 100%; border-collapse: collapse; }
+.mates-table { min-width: 560px; }
+.mates-table thead th + th { width: 130px; }  /* 只有 5 列：数字列定宽靠在一起，名字那列占剩下的 */
+.combos-table { min-width: 560px; }
+.combos-table thead th + th { width: 130px; }
+.combo { display: inline-flex; flex-wrap: wrap; gap: 4px 18px; }  /* 一个组合的三个传奇排成一行，窄了就换行 */
+.weapons-table { min-width: 560px; }
+.weapons-table thead th + th { width: 150px; }
+.weapons-table .share-col { width: 34%; }
+.share { display: flex; align-items: center; gap: 12px; }  /* 最常用武器的占比：横条 + 百分比 */
+.share .bar { flex: 1; min-width: 100px; }
+.share .num { flex: none; min-width: 36px; text-align: right; }
+.share-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+.legends-table { min-width: 860px; }
+.stats-table th, .stats-table td { padding: 11px 12px; text-align: left; white-space: nowrap; }
+.stats-table th:first-child, .stats-table td:first-child { padding-left: 0; }
+.stats-table th:last-child, .stats-table td:last-child { padding-right: 0; }
+.stats-table thead th { padding-top: 0; font-weight: 500; font-size: 12px; color: var(--muted); }
+.stats-table tbody tr { border-top: 1px solid var(--row-border); }
+.stats-table tbody th { font-weight: 500; }
+.stats-table .right { text-align: right; }
+.stats-table .ref-row, .stats-table .ref-row th { color: var(--muted); font-weight: 400; }
+.stats-name { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.stats-sub { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.stats-sub.indent { margin-left: 24px; }  /* 和传奇名字对齐：图标 18 + 间距 6 */
+.stats-rate { display: inline-block; min-width: 40px; margin-left: 8px; color: var(--muted); font-weight: 500; }
+.stats-table .dist-col { width: 30%; min-width: 140px; }
+.stats-table .dist-col .bar { min-width: 140px; }
+.stats-note { margin: 16px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.stats-empty { padding: 28px; text-align: center; color: var(--muted); font-size: 13px; border: 1px dashed var(--dashed); border-radius: 6px; }
+.legend-key .label { font-size: 12px; }
+
+/* 数据页最上面："我的 / 全体玩家"切换；看全体玩家时右边是人数、更新时间和刷新按钮 */
+.stats-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.stats-tabs a { padding: 9px 22px; font-weight: 500; }
+.everyone-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; color: var(--muted); font-size: 12px; }
+.everyone-meta .num { color: var(--text); font-weight: 500; }
+.everyone-status:empty { display: none; }
+.refresh-btn { margin-left: 0; }
+.refresh-btn:focus-visible, .stats-tabs a:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.refresh-btn[aria-busy="true"] { cursor: progress; }
+.refresh-btn[aria-busy="true"] svg { animation: evo-spin 0.9s linear infinite; }
+@keyframes evo-spin { to { transform: rotate(360deg); } }
+
+/* 全体玩家的表格：选用率是一条横条（最多的那个占满）；最后一列"你"和全体比，好的绿色、差的红色（旁边有箭头，不只靠颜色） */
+.everyone-table { min-width: 940px; }
+.everyone-combos { min-width: 640px; }
+.everyone-weapons { min-width: 600px; }
+.everyone-weapons thead th + th { width: 130px; }  /* 大家常用的武器只有四列：拿过的局、你窄一些，横条那列宽一些 */
+.stats-table .pick-col { width: 22%; min-width: 180px; }
+.everyone-weapons .pick-col { width: 40%; }  /* 要在上一行后面才生效 */
+.pick { display: flex; align-items: center; gap: 10px; }
+.pick-bar { flex: 1; min-width: 80px; }
+.pick-bar > span, .tier-bar > span, .beat-track > span { display: block; height: 100%; border-radius: inherit; background: var(--p3-bg); }
+.pick .num { min-width: 48px; text-align: right; }
+.stats-table .you-col { border-left: 1px solid var(--row-border); padding-left: 16px; min-width: 92px; }
+.you-value { display: inline-flex; align-items: center; gap: 4px; }
+.you-better { color: var(--good); }
+.you-worse { color: var(--bad); }
+.you-games { margin-left: 8px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.you-none { color: var(--muted); }
+.vs-mark { flex: none; }
+
+/* 数据页的卡片（2026-10-28 用户决定）：两列，每张先列几行、只放最要紧的几列；整张卡片都能点（base.html 的脚本），
+   打开完整的表格（/stats/<part>）。卡片里的表格不设最小宽度，窄了才左右滚动；窗口窄时变回一列（最下面） */
+.stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.peek-card { display: flex; flex-direction: column; min-width: 0; }
+.peek-card:has(.peek-more) { cursor: pointer; transition: border-color 0.15s; }
+.peek-card:has(.peek-more):hover { border-color: var(--dashed); }
+.peek-card:has(.peek-more:focus-visible) { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.peek-more:focus-visible { outline: none; }  /* 焦点框画在整张卡片上 */
+.peek-table .share-col { width: 62%; }
+.peek-table .dist-col { width: 42%; min-width: 96px; }
+.peek-table .dist-col .bar { min-width: 96px; }
+.peek-table .pick-col { width: 40%; min-width: 120px; }
+.peek-table .pick-bar { min-width: 48px; }
+.peek-table .stats-name { max-width: 180px; }
+/* 全体玩家：传奇热度、热门组合的前三名像颁奖台（2026-11-08 用户要求）。HTML 里是 1、2、3 的顺序（读屏照这个读），
+   用 grid 摆成 左 2、中 1、右 3；台子第一名最高，所以中间那位站得最高。台子颜色和名次的颜色一样：冠军红、第 2–3 名紫，
+   颜色之外台子上写着名次（不只靠颜色）。第四、第五照旧是下面的表格 */
+.podium { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-areas: "second first third"; align-items: end; gap: 12px; }
+.podium-slot { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; text-align: center; }
+.podium-1 { grid-area: first; } .podium-2 { grid-area: second; } .podium-3 { grid-area: third; }
+.podium-who { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.podium-legend .legend-icon { width: 36px; height: 36px; }
+.podium-legend .podium-1 .legend-icon { width: 44px; height: 44px; }
+.podium-combo .combo-icons { gap: 6px; }
+.podium-combo .legend-icon { width: 26px; height: 26px; }
+.podium-combo .podium-1 .legend-icon { width: 32px; height: 32px; }
+.podium-name { font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.podium-rate { display: flex; align-items: baseline; gap: 4px; margin-top: 2px; }
+.podium-rate .num { font-size: 20px; font-weight: 600; }
+.podium-1 .podium-rate .num { font-size: 24px; }
+.podium-cap, .podium-meta { color: var(--muted); font-size: 12px; }
+.podium-you .you-value { gap: 2px; }
+.podium-step { --step: var(--p2-bg); align-self: stretch; margin-top: 6px; display: flex; align-items: center; justify-content: center;
+  border-top: 3px solid var(--step); border-radius: 6px 6px 0 0; background: color-mix(in srgb, var(--step) 14%, transparent); }
+.podium-step .num { color: var(--step); font-size: 18px; font-weight: 700; }
+.podium-1 .podium-step { --step: var(--p1-bg); height: 56px; }
+.podium-2 .podium-step { height: 38px; }
+.podium-3 .podium-step { height: 26px; }
+/* 左右两张卡片（传奇热度、热门组合）的颁奖台一样高（用户 2026-11-08 要的，不然组合那张下面空一块）：
+   头像 + 名字那一块按名次留同样的高度，组合没有名字、头像贴着下面放；"你"那一行也总是留着（见 stats_all.html） */
+.podium-who { justify-content: flex-end; height: 64px; }
+.podium-1 .podium-who { height: 72px; }
+.podium-name { line-height: 20px; }
+.podium + .table-wrap { margin-top: 16px; }
+.podium-rest .rest-rank { width: 28px; padding-right: 0; color: var(--muted); font-size: 15px; font-weight: 700; }
+.combo-icons { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+.combo-name { font-size: 12px; font-weight: 400; }
+.peek-ref { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+.legend-key.peek-key { margin-top: 12px; padding-top: 12px; }
+.peek-foot { margin-top: auto; padding-top: 14px; display: flex; justify-content: flex-end; }
+.peek-more { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 13px; color: var(--muted); transition: color 0.15s; }
+.peek-arrow { flex: none; transition: transform 0.15s; }
+.peek-card:hover .peek-more { color: var(--text); }
+.peek-card:hover .peek-arrow { transform: translateX(2px); }
+.stats-grid .beat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }  /* 你在 Evo 玩家中：卡片里四格排成 2×2 */
+/* 完整表格页左上角"← 数据"（Evo 窗口没有浏览器的后退按钮） */
+.back-link { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 6px 14px 6px 10px; border-radius: 4px;
+  color: var(--muted); font-weight: 500; transition: color 0.15s, background-color 0.15s; }
+.back-link:hover { color: var(--text); background: var(--nav-on-bg); }
+.back-link:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+
+/* 你在 Evo 玩家中：四个小格，横条是"超过多少玩家" */
+.beat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.beat-tile { padding: 16px 18px; border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); min-width: 0; }
+.beat-value { font-size: 28px; line-height: 1.3; margin-top: 2px; }
+.beat-track { height: 6px; margin: 12px 0 8px; border-radius: 999px; background: var(--row-border); overflow: hidden; }
+.beat-track > span { background: var(--accent); }
+.beat-text { color: var(--muted); font-size: 12px; }
+.beat-text .num { color: var(--text); }
+
+/* 更多：段位分布（收起来的卡片，点标题展开） */
+.more-card summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; cursor: pointer; list-style: none; }
+.more-card summary::-webkit-details-marker { display: none; }
+.more-card summary h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.more-card summary:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 4px; border-radius: 4px; }
+.more-card .chevron { flex: none; color: var(--muted); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.more-card[open] .chevron { transform: rotate(180deg); }
+.tier-list { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.tier-list li { display: grid; grid-template-columns: 130px minmax(0, 1fr) 130px; align-items: center; gap: 14px; }
+.tier-bar { height: 10px; }
+.tier-list li.you .tier-name { font-weight: 600; }
+.tier-list li.you .tier-bar > span { background: var(--accent); }
+.tier-count { text-align: right; color: var(--muted); white-space: nowrap; }
+.tier-count .num { color: var(--text); }
+.you-tag { margin-left: 8px; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+/* 没开匿名统计：后面是看不清的示意（几条灰块，不是真数据），上面盖一张卡片：锁、说明、开启按钮 */
+.everyone-locked { display: grid; }
+.everyone-locked > * { grid-area: 1 / 1; }  /* 两层叠在同一格里 */
+.locked-preview { position: relative; min-height: 440px; filter: blur(3px); opacity: 0.6; user-select: none; pointer-events: none; overflow: hidden; }
+.locked-preview::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, transparent 20%, var(--bg)); }
+.ghost-row { display: grid; grid-template-columns: 18px 88px minmax(0, 1fr) 44px 44px 44px; align-items: center; gap: 18px; padding: 13px 0; border-top: 1px solid var(--row-border); }
+.ghost-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--border); }
+.ghost-name, .ghost-num { height: 10px; border-radius: 4px; background: var(--border); }
+.ghost-bar { width: var(--w); height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--p3-bg) 55%, transparent); }
+.locked-panel { place-self: center; position: relative; max-width: 480px; margin: 32px 16px; padding: 28px 32px; display: flex; flex-direction: column;
+  align-items: center; gap: 12px; text-align: center; box-shadow: 0 16px 48px rgb(0 0 0 / 0.45); }
+[data-theme="light"] .locked-panel { box-shadow: 0 16px 40px rgb(0 0 0 / 0.12); }
+.locked-icon { width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  color: var(--text); background: var(--nav-on-bg); border: 1px solid var(--border); }
+.locked-panel h2 { margin: 4px 0 0; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.locked-text { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.locked-panel form { margin: 6px 0 0; }
+.locked-panel .btn-primary { min-height: 40px; }
+.locked-panel .btn-primary:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.locked-foot { margin: 0; color: var(--muted); font-size: 12px; }
+

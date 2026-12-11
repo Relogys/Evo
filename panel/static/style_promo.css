@@ -1,0 +1,46 @@
+/* 赞助位。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 赞助位（_promo.html、panel_promo.py、promo_data.py；2026-12-03 用户定的两个位置）----------
+   清单空着、图片没下载好时什么都不画。图都是 2:1 的静态图（aspect-ratio 先留好位置，图到了不跳）；
+   标签（广告 / 赞助 / 推荐）一直看得见；侧边栏小卡常驻、没有 ×，总览页卡片的 × 一直看得见（不靠鼠标悬停才出现） */
+.promo-img { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; object-fit: cover; background: var(--inset); }
+.promo-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 11px;
+  font-weight: 600; line-height: 1; white-space: nowrap; color: var(--muted); border: 1px solid var(--border); background: var(--card); }
+.promo-x { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.promo-x:hover { background: var(--side-hover-bg); color: var(--text); }
+.promo-x:focus-visible, .promo-side-link:focus-visible, .promo-card-img:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+/* 侧边栏：「Evo 占用」下面一张小卡，只有图，常驻（没有 ×）；收起（70px）时藏着 */
+.promo-side { position: relative; }
+.promo-side-link { display: block; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; transition: border-color 0.15s; }
+.promo-side-link:hover { border-color: var(--muted); }
+.promo-side .promo-tag { position: absolute; left: 6px; top: 6px; pointer-events: none; }
+.side-collapsed .promo-side { display: none; }
+/* 总览页右列「六维图」上面的卡片 */
+.promo-card { padding: 24px; }
+.promo-card .card-head { justify-content: flex-start; gap: 8px; }
+.promo-card .card-head h2 { margin-right: auto; }
+/* 图最宽 400：窗口窄、总览页变成一列时卡片占满一行，不让广告图跟着放大到 600 多像素（两列时右列本来就比它窄） */
+.promo-card-img { display: block; max-width: 400px; overflow: hidden; border-radius: 6px; }
+.promo-title { margin: 12px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.promo-text { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.promo-go { margin-top: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .promo-x, .promo-side-link { transition: none; } }
+/* 范围按钮后面的"自选日期"（_range.html 的 range_seg：总览页"RP 走势"卡片右上角、数据页"我的"的统计范围）：
+   样子和范围按钮一样，选中时同样的底色、写着是哪几天；点开是一个小浮层：两个日期框和"查看" */
+.range-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.range-pick { position: relative; }
+.range-pick > summary { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--card); color: var(--muted); white-space: nowrap; cursor: pointer; list-style: none; }
+.range-pick > summary::-webkit-details-marker { display: none; }
+.range-pick > summary:hover { color: var(--text); }
+.range-pick > summary.on, .range-pick[open] > summary { background: var(--nav-on-bg); color: var(--nav-on-text); }
+.range-pick > summary:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.range-pick-pop { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; display: flex; flex-direction: column; gap: 12px;
+  width: max-content; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); }
+.range-pick-fields { display: flex; gap: 12px; }
+.range-pick input[type="date"] { font: inherit; color: var(--text); background: var(--select-bg); padding: 6px 10px; min-height: 38px;
+  border-radius: 4px; border: 1px solid var(--input-border); }
+.range-pick input[type="date"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.range-pick-note { margin: 0; color: var(--muted); font-size: 12px; }
+.range-pick-pop .btn { align-self: flex-end; }
+

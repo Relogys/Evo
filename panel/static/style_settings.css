@@ -1,0 +1,383 @@
+/* 设置页（含一键更新、更改数据位置、收支公示、账户页的微信小程序）。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 设置页 ---------- */
+/* 三列：分类 | 设置 | 关于 Evo + 鸣谢（2026-11-21 加了分类）。内容区窄了：关于挪到设置下面 → 分类变成上面一排（见下面 @container） */
+.settings-layout { display: grid; grid-template-columns: 132px minmax(0, 1fr) minmax(260px, 320px);
+  grid-template-areas: "nav main side"; gap: 20px; align-items: start; }
+.settings-main { grid-area: main; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.settings-side { grid-area: side; display: flex; flex-direction: column; gap: 20px; min-width: 0; }  /* 右边一列：关于 Evo + 鸣谢 */
+/* 分类：滚动时停在上面；样子跟侧边栏的导航一样（选中的一项有底色、左边一道红），只是没有图标、小一号 */
+.settings-nav { grid-area: nav; position: sticky; top: 24px; }
+.settings-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav a { position: relative; display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 6px;
+  color: var(--muted); font-size: 14px; white-space: nowrap; transition: color 0.15s, background-color 0.15s; }
+.settings-nav a:hover { color: var(--text); background: var(--side-hover-bg); }
+.settings-nav a[aria-current] { color: var(--text); background: var(--card); font-weight: 500; }
+.settings-nav a[aria-current]::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--accent); }
+[data-theme="light"] .settings-nav a[aria-current] { box-shadow: 0 0 0 1px var(--border); }
+.settings-nav a:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; }
+/* 点分类滚到的那一栏：标题上面留出卡片的边（卡片上边距 24 + 16） */
+.settings-card h2 { scroll-margin-top: 40px; }
+.settings-card h2[tabindex]:focus { outline: none; }
+.settings-card h2[tabindex]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 4px; border-radius: 2px; }
+.settings-card, .about-card { padding: 24px; }
+/* 鸣谢卡片（2026-11-07）：三项上下排，中间细线隔开；名字之间至少 8px（ui-ux-pro-max：可点的东西别挤在一起） */
+.credits-card { padding: 8px 24px; }
+.credit { padding: 16px 0; }
+.credit + .credit { border-top: 1px solid var(--row-border); }
+.credit h3 { margin: 0 0 10px; font-size: 14px; }
+.credit .setting-desc { margin: 0; }
+/* 开发者、贡献者（2026-12-03 用户从三种里选的"排行榜"，参考 React Bits 的 Spotlight Card、Animated List，代码自己写的）：
+   开发者一行大头像 + 名字 + "作者 · GitHub ↗"；贡献者一人一行 名次、头像、名字、PR 数，前三名金银铜，第一名那行淡金底。
+   鼠标在哪行，哪行亮一圈光（settings.html 的脚本改 --mx、--my）；打开时一行行冒出来。系统设了减少动态效果就都不动 */
+.credits-card { --medal-1: #F2C94C; --medal-2: #C3CCD8; --medal-3: #E3A06A; --medal-1-bg: rgba(242, 201, 76, 0.12); }
+[data-theme="light"] .credits-card { --medal-1: #8A6400; --medal-2: #6B7480; --medal-3: #9A5B26; --medal-1-bg: rgba(232, 182, 40, 0.16); }
+.credit h3.credit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }  /* 压过后面 .setting-name 的 display: block */
+.credit-head small { font-weight: 400; font-size: 12px; color: var(--muted); }
+.credit-spot { position: relative; isolation: isolate; overflow: hidden; }
+.credit-spot::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0; transition: opacity 0.25s;
+  background: radial-gradient(140px circle at var(--mx, 50%) var(--my, 50%), rgba(var(--water-rgb), 0.16), transparent 70%); }
+.credit-spot:hover::before, .credit-spot:focus-visible::before { opacity: 1; }
+.credit-av { display: inline-grid; place-items: center; flex: none; border-radius: 50%; object-fit: cover; background: var(--nav-on-bg); }
+.credit-av-letter { color: var(--muted); font-weight: 600; text-transform: uppercase; }
+.credit-dev { display: flex; align-items: center; gap: 12px; margin: 0 -8px; padding: 8px; border-radius: 10px; }
+.credit-dev:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.credit-dev-av { width: 44px; height: 44px; font-size: 18px; box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px rgba(var(--water-rgb), 0.55); }
+.credit-dev-text { min-width: 0; }
+.credit-dev-name { display: block; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.credit-dev-sub { display: block; font-size: 12px; color: var(--muted); }
+.credit-dev-link { color: var(--p3-bg); }
+.contrib-board { list-style: none; margin: 0 -8px; padding: 0; display: grid; gap: 2px; }
+.contrib-row { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  min-height: 40px; padding: 6px 8px 6px 6px; border-radius: 8px; }  /* 列最窄 260 时 MirrorChyanDesu 也放得下；再长的名字末尾变"…" */
+.contrib-row:hover, .contrib-row:focus-visible { background-color: var(--nav-on-bg); }
+.contrib-row:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.contrib-rank { font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-weight: 700; font-size: 15px; color: var(--muted); text-align: center; }
+.contrib-av { width: 28px; height: 28px; font-size: 13px; }
+.contrib-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.contrib-row:hover .contrib-name, .contrib-row:focus-visible .contrib-name { color: var(--p3-bg); }
+.contrib-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.contrib-count .num { font-size: 15px; color: var(--text); margin-right: 3px; }
+.contrib-top1 { background-image: linear-gradient(90deg, var(--medal-1-bg), transparent 75%); }
+.contrib-top1 .contrib-rank { color: var(--medal-1); } .contrib-top1 .contrib-av { box-shadow: 0 0 0 2px var(--medal-1); }
+.contrib-top2 .contrib-rank { color: var(--medal-2); } .contrib-top2 .contrib-av { box-shadow: 0 0 0 2px var(--medal-2); }
+.contrib-top3 .contrib-rank { color: var(--medal-3); } .contrib-top3 .contrib-av { box-shadow: 0 0 0 2px var(--medal-3); }
+.contrib-board li { animation: contrib-rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) 80ms backwards; }
+.contrib-board li:nth-child(2) { animation-delay: 140ms; } .contrib-board li:nth-child(3) { animation-delay: 200ms; }
+.contrib-board li:nth-child(4) { animation-delay: 260ms; } .contrib-board li:nth-child(5) { animation-delay: 320ms; }
+@keyframes contrib-rise { from { opacity: 0; transform: translateY(6px); } }
+/* 查看全部贡献者（2026-12-04 用户要的）：排行榜下面一行灰字按钮（details 自带键盘、读屏的展开收起），点了展开一排 34px 头像，
+   顺序接着排行榜；名字在鼠标放上去或 Tab 选中时头像上方的小提示里（深浅主题都是反色，对比度高），第一个头像的提示靠左免得伸出卡片 */
+.contrib-more { margin: 4px -8px 0; }
+.contrib-more-btn { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; padding: 6px 8px;
+  border-radius: 8px; color: var(--muted); font-size: 13px; cursor: pointer; list-style: none; user-select: none; }
+.contrib-more-btn::-webkit-details-marker { display: none; }
+.contrib-more-btn:hover, .contrib-more-btn:focus-visible { color: var(--p3-bg); background: var(--nav-on-bg); }
+.contrib-more-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.contrib-more-hide, .contrib-more[open] .contrib-more-show { display: none; }
+.contrib-more[open] .contrib-more-hide { display: inline; }
+.contrib-more-chev { flex: none; transition: transform 0.2s; }
+.contrib-more[open] .contrib-more-chev { transform: rotate(180deg); }
+.contrib-wall { list-style: none; margin: 2px 0; padding: 6px 8px 4px; display: flex; flex-wrap: wrap; gap: 10px; }
+.contrib-more[open] .contrib-wall { animation: contrib-rise 0.3s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.contrib-wall-item { position: relative; display: block; border-radius: 50%; }
+.contrib-wall-item:focus-visible { outline: none; }  /* 选中时的标记是下面头像外的蓝圈 */
+.contrib-wall-av { width: 34px; height: 34px; font-size: 14px; transition: box-shadow 0.2s, transform 0.2s; }
+.contrib-wall-item:hover .contrib-wall-av, .contrib-wall-item:focus-visible .contrib-wall-av {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--p3-bg); transform: translateY(-2px); }
+.contrib-wall-item::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 2;
+  padding: 3px 8px; border-radius: 6px; background: var(--text); color: var(--card); font-size: 12px; line-height: 1.5; white-space: nowrap;
+  opacity: 0; pointer-events: none; transform: translate(-50%, 4px); transition: opacity 0.15s, transform 0.15s; }
+.contrib-wall li:first-child .contrib-wall-item::after { left: 0; transform: translateY(4px); }
+.contrib-wall-item:hover::after, .contrib-wall-item:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
+.contrib-wall li:first-child .contrib-wall-item:hover::after, .contrib-wall li:first-child .contrib-wall-item:focus-visible::after { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .contrib-board li, .contrib-more[open] .contrib-wall { animation: none; }
+  .credit-spot::before, .contrib-more-chev, .contrib-wall-av, .contrib-wall-item::after { transition: none; }
+  .contrib-wall-item:hover .contrib-wall-av, .contrib-wall-item:focus-visible .contrib-wall-av { transform: none; }
+}
+/* 特别鸣谢（用户 2026-11-07 定的）：浅灰字，名字一样大（试过大小不一，用户改回一样大）。字体用户选的：英文 Georgia 斜体、
+   中文楷体，全部斜过来（中文字体没有斜体，由浏览器斜过来）。都是 Windows 自带的，不加字体文件；没装楷体的英文版 Windows 换成普通字体 */
+.thanks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px;
+  color: var(--thanks); font-size: 15px; line-height: 1.4; font-family: Georgia, "KaiTi", "楷体", "STKaiti", serif; font-style: italic; }
+.thanks-list li { overflow-wrap: anywhere; }
+.settings-card h2, .about-card h2 { margin: 0 0 16px; font-size: 16px; font-weight: 600; }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; }
+.setting + .setting { border-top: 1px solid var(--row-border); }
+.setting-text { min-width: 0; }
+.setting-name { display: block; font-weight: 500; }  /* 有的是 label（点名字选中旁边的控件），也要单独占一行 */
+.setting-desc { color: var(--muted); font-size: 13px; }
+.setting-path { color: var(--muted); font-size: 12px; font-family: Consolas, monospace; margin-top: 2px; word-break: break-all; }
+.setting-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.setting-actions.inline { flex-wrap: nowrap; flex-shrink: 0; }  /* 下拉框和"保存"按钮并排，不换行（说明文字长时让文字那一栏变窄） */
+.setting-actions form, .danger-zone form { margin: 0; }
+.sidebar-auto-actions { align-items: center; }
+/* 设置页"账号"一栏（2026-11-19 改成每个账号一块）：标题（展示名）、局数、用过的名字；改展示名、每个名字属于哪个账号
+   收在下面可展开的一栏里（链接样式的 summary 同"更改数据位置…"），展开的内容左边一条竖线，看得出属于上面那个账号 */
+.accounts-intro { margin: -8px 0 4px; line-height: 1.7; }
+.account-block { padding: 14px 0 10px; }
+.account-block + .account-block, .account-block + .setting { border-top: 1px solid var(--row-border); }
+.account-title { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.account-names { margin-top: 2px; overflow-wrap: anywhere; }
+.account-manage { margin-top: 4px; }
+.account-manage-body { margin: 2px 0 4px 2px; padding-left: 16px; border-left: 2px solid var(--row-border); }
+.account-manage-body .setting { padding: 10px 0; }
+.name-row { margin: 0; }
+.name-row .setting-name { overflow-wrap: anywhere; }
+.account-display-row input[type="text"] { width: 200px; max-width: 30vw; }
+.name-move { display: flex; align-items: center; gap: 8px; }
+.name-move select, #delete-account-select { max-width: 200px; text-overflow: ellipsis; }
+.info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.info-value { margin-top: 4px; padding: 8px 12px; border-radius: 4px; border: 1px solid var(--input-border); background: var(--inset); }
+.rec-note { margin-top: 14px; }
+.info-grid + .setting { margin-top: 14px; border-top: 1px solid var(--row-border); }
+.btn-danger { color: var(--bad); border-color: var(--danger-border); }
+.btn-danger:hover { border-color: var(--bad); }
+.btn[disabled] { opacity: 0.45; cursor: default; }
+.coming { margin: 0; padding: 0 4px; }
+.principles { list-style: none; margin: 16px 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.principles li { padding-left: 14px; border-left: 4px solid; border-radius: 2px; }
+.principles .pr-1 { border-color: var(--seg-other); } .principles .pr-2 { border-color: var(--p3-bg); }
+.principles .pr-3 { border-color: var(--p2-bg); } .principles .pr-4 { border-color: var(--p1-bg); }
+/* 开关（保留全部截图、自动检查新版本）：不只靠颜色，旁边写着"已开启 / 已关闭" */
+.switch { font: inherit; display: inline-flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 4px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.setting > form { margin: 0; flex: none; }
+/* 设置页"更新渠道"（2026-11-04）：两个选项占满这一行；选了国内渠道才出现 CDK 输入框 */
+.setting-block .setting-text { flex: 1; }
+.channel-form { display: flex; flex-direction: column; gap: 12px; margin: 10px 0 0; max-width: 640px; }
+.cdk-box { display: none; flex-direction: column; gap: 6px; }
+.channel-form:has(input[name="channel"][value="cn"]:checked) .cdk-box { display: flex; }
+.cdk-row { display: flex; gap: 8px; }
+.cdk-row input { flex: 1 1 auto; min-width: 0; max-width: 360px; }
+.proxy-form { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; max-width: 640px; }
+.proxy-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.proxy-row input { flex: 1 1 240px; min-width: 0; max-width: 360px; }
+.channel-actions { display: flex; gap: 8px; align-items: center; }
+.switch-track { position: relative; width: 40px; height: 22px; border-radius: 999px; border: 1px solid var(--dashed); background: var(--inset); }
+.switch-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); }
+.switch:hover .switch-track { border-color: var(--muted); }
+.switch[aria-checked="true"] { color: var(--text); }
+.switch[aria-checked="true"] .switch-track { background: var(--p3-bg); border-color: var(--p3-bg); }
+.switch[aria-checked="true"] .switch-knob { transform: translateX(18px); background: #FFFFFF; }
+.switch:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.switch[disabled]:not([aria-busy="true"]) { opacity: 0.45; cursor: default; }  /* 用源码运行时"保留全部截图"锁定为开 */
+.switch[aria-busy="true"] { opacity: 0.92; cursor: progress; }
+.switch[aria-busy="true"] .switch-track { border-color: var(--p3-bg); }
+.switch[aria-busy="true"][aria-checked="true"] .switch-track { opacity: 0.78; }
+.switch[aria-busy="true"] .switch-knob { background: transparent; }
+progress.switch-spinner[hidden] { display: none; }
+progress.switch-spinner:indeterminate:not([hidden]) {
+  --thickness: 2px;
+  --spinner-color: var(--p3-bg);
+  --track-color: color-mix(in srgb, var(--muted) 30%, transparent);
+  --spinner-duration: 0.85s;
+  --_used-spinner-duration: var(--spinner-duration);
+  display: block; width: 100%; height: 100%; margin: 0; padding: 0; border-radius: 50%; appearance: none;
+  background: conic-gradient(from 90deg, var(--spinner-color) 160deg, transparent 0) var(--track-color);
+  animation: logs-spin var(--_used-spinner-duration) linear infinite;
+}
+.switch[aria-checked="true"] progress.switch-spinner:indeterminate {
+  --spinner-color: #FFFFFF;
+  --track-color: color-mix(in srgb, #FFFFFF 28%, transparent);
+}
+progress.switch-spinner:indeterminate::-webkit-progress-bar,
+progress.switch-spinner:indeterminate::-webkit-progress-value { display: none; background: none; }
+progress.switch-spinner:indeterminate::-moz-progress-bar { display: none; background: none; }
+progress.switch-spinner:indeterminate::slider-fill { display: none; background: none; }
+@supports (background-clip: border-area) {
+  progress.switch-spinner:indeterminate:not([hidden]) {
+    background-clip: border-area; border: var(--thickness) solid transparent; background-origin: border-box;
+  }
+}
+@supports not (background-clip: border-area) {
+  progress.switch-spinner:indeterminate:not([hidden]) {
+    border: 0;
+    mask-image: radial-gradient(farthest-side, transparent calc(100% - var(--thickness)), #000 calc(100% - var(--thickness)));
+  }
+}
+@media (forced-colors: active) {
+  progress.switch-spinner:indeterminate:not([hidden]) { forced-color-adjust: none; --spinner-color: CanvasText; --track-color: Canvas; }
+  .switch[aria-checked="true"] progress.switch-spinner:indeterminate:not([hidden]) { --spinner-color: HighlightText; --track-color: Highlight; }
+}
+/* 提示音：音量滑块和开关打开时同一种蓝；自己的文件的文件名可能很长，可以在任意处换行 */
+.sound-volume { align-items: center; gap: 12px; }
+.sound-volume input[type="range"] { width: 180px; min-height: 38px; margin: 0; accent-color: var(--p3-bg); cursor: pointer; }
+.sound-volume input[type="range"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.volume-value { min-width: 5ch; text-align: right; }
+.sound-file { margin-top: 2px; }
+.sound-file-name { color: var(--text); overflow-wrap: anywhere; }
+.sound-note { margin: 4px 0 0; padding-top: 12px; border-top: 1px solid var(--row-border); }
+.update-new { margin-top: 8px; font-size: 13px; }
+.update-notes { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+.btn[aria-busy="true"] { cursor: progress; }
+/* 一键更新（_update.html）：提示条里的按钮矮一点；进度条用蓝色，和提示条一个颜色 */
+.update-banner .btn { padding: 6px 14px; }
+.update-banner .update-progress { flex: 1 1 200px; }
+.update-progress { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.progress { position: relative; flex: 1 1 auto; min-width: 120px; height: 6px; border-radius: 999px; overflow: hidden;
+  background: color-mix(in srgb, var(--info-text) 22%, transparent); }
+.progress-bar { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-radius: inherit; background: var(--p3-bg);
+  transition: width 0.45s linear; }  /* 匀速前进：每半秒更新一次，正好接上 */
+.progress-busy .progress-bar { width: 35%; animation: evo-busy 1.4s ease-in-out infinite; }  /* 解压：不知道还要多久 */
+@keyframes evo-busy { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.progress-text { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.update-error { color: var(--bad); }
+/* 设置页改了就存（2026-11-28）：那一行下面的"已保存" / 没存上的原因（settings.html 的 data-autosave-status）。
+   一直在页面上（读屏软件才念得到），空着时不占地方 */
+.autosave-status:not(:empty) { margin-top: 4px; }
+.autosave-status.rec-saved { color: var(--good); }
+/* 设置页"匿名统计"：关着时的状态一行 */
+.stats-status { margin-top: 4px; }
+/* 正文里的链接（如顶部提问里的"设置页"）：要看得出是链接 */
+.text-link { color: var(--info-text); text-decoration: underline; text-underline-offset: 2px; }
+.text-link:hover { color: var(--text); }
+.text-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.update-hint { display: block; margin-top: 2px; font-size: 13px; color: var(--warn-text); }  /* 现在不能安装的原因 */
+
+/* 更改数据位置（设置页，data_move.py）：平时收起；检查过一次后展开、显示结果 */
+.move-data { padding: 4px 0 14px; }
+.move-data > summary, .account-manage > summary { display: inline-flex; align-items: center; min-height: 36px; padding: 0 2px; cursor: pointer; color: var(--info-text); border-radius: 4px; }
+.move-data > summary:hover, .account-manage > summary:hover { text-decoration: underline; }
+.move-data > summary:focus-visible, .account-manage > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.move-data[open] > summary { margin-bottom: 4px; }
+.move-data > .setting-desc { margin: 4px 0 0; }
+.move-form { margin-top: 12px; }
+.move-input { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.move-input input { flex: 1 1 260px; min-width: 0; min-height: 36px; font-family: Consolas, monospace; }
+.move-check { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px; }
+.move-check p { margin: 0; line-height: 1.6; }
+.move-actions { justify-content: flex-start; align-items: center; margin-top: 10px; }
+.move-path { font-family: Consolas, monospace; word-break: break-all; }
+.move-banner .move-path { font-size: 13px; }
+.update-status { margin-top: 10px; font-size: 13px; }
+.update-status .update-progress { max-width: 420px; margin-top: 6px; }
+.source-link { color: var(--p3-bg); }
+.source-link:hover { text-decoration: underline; }
+/* "关于 Evo"底部的"意见反馈"：占满卡片宽度，下面一行写群号 */
+.feedback { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--row-border); }
+.feedback-btn { width: 100%; justify-content: center; min-height: 40px; }
+.feedback-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.feedback .setting-desc { margin-top: 8px; text-align: center; text-wrap: balance; }
+/* "关于 Evo"最下面的"支持我"（2026-10-28）：和"意见反馈"一样宽，心形图标是红色；点开连着三个弹窗，最后一个是收款码 */
+.support { margin-top: 12px; }
+.support-btn { width: 100%; justify-content: center; min-height: 40px; }
+.support-btn svg { flex: none; color: var(--accent); }
+.support-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.dialog.support-dialog { width: min(460px, calc(100vw - 32px)); }
+.support-body { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+.support-body h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.support-body h2:focus { outline: none; }
+.support-text { margin: 0; line-height: 1.8; }
+.support-body .dialog-actions { flex-wrap: wrap; }
+.dialog.support-qr-dialog { width: min(340px, calc(100vw - 32px)); }
+/* 收支公示（2026-12-02，_finance.html）：右边一列最下面的小卡片，绿字收入、红字支出（还写着"收入""支出"和 + / −，不只靠颜色），
+   整块是一个按钮，点开弹窗看明细（类型、名称、金额、备注）。颜色用 --good / --bad：深色卡片上 9 : 1 以上、白色卡片上 5 : 1 以上 */
+.finance-card { padding: 20px 24px; }
+.finance-card h3 { margin: 0 0 10px; font-size: 14px; }
+.finance-slot { display: flex; flex-direction: column; gap: 10px; }
+.finance-open { position: relative; overflow: hidden; isolation: isolate; display: flex; flex-direction: column; gap: 6px; width: 100%; margin: 0; padding: 12px 14px; text-align: left;
+  font: inherit; color: inherit; background: var(--inset); border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease; }
+.finance-open:hover { border-color: var(--muted); }
+/* 水池画在字的后面（canvas 不接鼠标，鼠标照样点得到按钮）；按钮里的字都浮在水上面 */
+.finance-water { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+.finance-open > span { position: relative; z-index: 1; }
+.finance-open:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.finance-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.finance-label { color: var(--muted); font-size: 13px; }
+.finance-amount { font-size: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.finance-in { color: var(--good); }
+.finance-out { color: var(--bad); }
+.finance-more { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 8px;
+  border-top: 1px solid var(--row-border); color: var(--muted); font-size: 12px; }
+.finance-go { display: inline-flex; align-items: center; gap: 2px; color: var(--text); }
+.finance-open:hover .finance-go svg { transform: translateX(2px); }
+.finance-go svg { transition: transform 150ms ease; }
+.finance-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.finance-hint .btn-text { font-size: 12px; padding: 0 2px; }
+.finance-error { color: var(--bad); }
+.finance-load-btn { align-self: flex-start; }
+.dialog.finance-dialog { width: min(720px, calc(100vw - 32px)); }
+.finance-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.finance-date { color: var(--muted); font-size: 12px; }
+.finance-sum { display: flex; flex-wrap: wrap; gap: 8px 32px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--inset); }
+.finance-sum > div { display: flex; align-items: baseline; gap: 10px; }
+.finance-table-wrap { max-height: min(420px, calc(100vh - 300px)); overflow: auto; }
+.finance-table-wrap:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.finance-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.finance-table th { position: sticky; top: 0; padding: 0 10px 8px; background: var(--card); font-weight: 500; font-size: 12px;
+  color: var(--muted); text-align: left; white-space: nowrap; }
+.finance-table td { padding: 10px; border-top: 1px solid var(--row-border); vertical-align: top; line-height: 1.6; }
+.finance-table th:first-child, .finance-table td:first-child { padding-left: 0; }
+.finance-table th:last-child, .finance-table td:last-child { padding-right: 0; }
+.finance-table .right { text-align: right; }
+.finance-table td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.finance-table td:first-child { white-space: nowrap; }
+.finance-note { color: var(--muted); min-width: 120px; }
+.finance-kind { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 12px; border: 1px solid currentColor; }
+.finance-kind-in { color: var(--good); }
+.finance-kind-out { color: var(--bad); }
+@media (prefers-reduced-motion: reduce) { .finance-open, .finance-go svg { transition: none; } }
+/* "关于 Evo"下面的两个日志入口（2026-12-10）：上下排，和"反馈版"一样宽；弹窗一步一步换内容（settings.html 的 data-logs-step） */
+.logs-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.logs-actions .btn { width: 100%; justify-content: center; min-height: 40px; }
+.logs-actions .btn svg { flex: none; color: var(--muted); }
+.logs-actions .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.logs-status { margin: 8px 0 0; min-height: 1.4em; font-size: 12px; line-height: 1.6; text-align: center;
+  overflow-wrap: anywhere; color: var(--muted); }
+.logs-status.ok { color: var(--good); }
+.logs-status.bad { color: var(--bad); }
+.dialog.logs-dialog { width: min(500px, calc(100vw - 32px)); }
+.logs-dialog [data-logs-step] { display: flex; flex-direction: column; gap: 14px; }
+.logs-dialog [hidden] { display: none !important; }  /* .btn 的 display 会盖过 hidden */
+.logs-what { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--inset); font-size: 13px; line-height: 1.7; }
+.logs-what p { margin: 0; color: var(--muted); }
+.logs-what-label { display: inline-block; margin-right: 8px; color: var(--text); font-weight: 600; }
+.logs-note-label { font-size: 14px; margin-bottom: -6px; }
+.logs-note { font: inherit; width: 100%; box-sizing: border-box; min-height: 76px; resize: vertical; padding: 8px 12px;
+  border-radius: 4px; border: 1px solid var(--input-border); background: var(--select-bg); color: var(--text); line-height: 1.6; }
+.logs-note::placeholder { color: var(--muted); }
+.logs-note:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+/* 弹窗里"正在发送…"转圈（反馈页发帖弹窗在用） */
+.logs-busy { display: flex; align-items: center; gap: 10px; min-height: 64px; }
+.logs-spinner { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border);
+  border-top-color: var(--accent); animation: logs-spin 0.8s linear infinite; }
+@keyframes logs-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .logs-spinner { animation-duration: 2.4s; } }
+.logs-code-row { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px; border: 1px dashed var(--input-border);
+  border-radius: 6px; background: var(--inset); }
+.logs-code { font-size: 30px; letter-spacing: 6px; color: var(--text); user-select: all; }
+.logs-copied { margin: -6px 0 0; min-height: 1.4em; text-align: center; color: var(--good); font-size: 13px; }
+.logs-error { color: var(--bad); }
+.logs-path { overflow-wrap: anywhere; color: var(--text); font-weight: 500; }
+.support-qr { display: block; align-self: center; width: 276px; max-width: 100%; height: auto; max-height: calc(100vh - 160px);
+  object-fit: contain; border-radius: 12px; }
+
+/* 账户页"微信小程序"（_cloud.html，2026-12-01 从设置页挪过来）：绑定了时名字后面一个绿点；绑定对话框里的二维码总是白底黑块（扫码要），深色主题也一样 */
+.cloud-on { display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--good); vertical-align: middle; }
+.dialog.cloud-dialog { width: min(420px, calc(100vw - 32px)); }
+.cloud-body { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+.cloud-body h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.cloud-body h2:focus { outline: none; }
+.cloud-body [data-step] { display: flex; flex-direction: column; gap: 14px; }
+.cloud-body [hidden] { display: none !important; }  /* .btn 的 display 会盖过 hidden，按步骤显示的按钮要真的藏起来 */
+.cloud-qr { align-self: center; width: 232px; height: 232px; padding: 6px; border-radius: 8px; background: #FFFFFF;
+  box-shadow: 0 0 0 1px var(--border); display: flex; align-items: center; justify-content: center; }
+.cloud-qr svg, .cloud-qr img { display: block; width: 100%; height: 100%; object-fit: contain; }
+#phone-transfer-dialog [hidden] { display: none; }
+.cloud-qr-wait { color: #5F6670; font-size: 13px; }
+.cloud-howto { margin: 0; padding-left: 22px; line-height: 1.8; }
+.cloud-wait { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
+.cloud-wait[hidden] { display: none; }
+.cloud-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: cloud-pulse 1.4s ease-in-out infinite; }
+@keyframes cloud-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cloud-pulse { animation: none; } }
+.cloud-error { margin: 0; color: var(--bad); font-size: 13px; text-align: center; }
+/* Evo 自己画的二维码：提醒要在小程序里扫（反馈版 #32：拿微信的扫一扫扫了，打开的是官网的网址） */
+.cloud-warn { margin: 0; padding: 8px 12px; border: 1px solid var(--warn-border); border-radius: 6px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; line-height: 1.6; }
+.cloud-ok { margin: 0; color: var(--good); font-size: 16px; font-weight: 600; }
+.cloud-body .dialog-desc { margin: 0; }
+

@@ -1,0 +1,74 @@
+/* 开箱页。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 开箱页（packs.html） ---------- */
+/* 顶上常驻的测试提示：黄底，左边一道粗黄边 */
+.packs-beta { display: flex; gap: 16px; padding: 20px 24px; border: 1px solid var(--warn-border); border-left: 4px solid var(--warn-text);
+  border-radius: 8px; background: var(--warn-bg); color: var(--text); }
+.packs-beta > svg { flex: none; margin-top: 2px; color: var(--warn-text); }
+.packs-beta-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.packs-beta p { margin: 0; line-height: 1.7; }
+.packs-beta .packs-beta-lead { color: var(--warn-text); font-size: 16px; font-weight: 600; }
+.packs-beta .banner-link { padding: 0 2px; color: var(--warn-text); white-space: nowrap; }
+.packs-beta .banner-link:focus-visible { outline: 2px solid var(--info-text); outline-offset: 2px; border-radius: 2px; }
+.packs-beta .packs-beta-sign { align-self: flex-end; color: var(--warn-text); }
+.packs-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.packs-spark-card, .packs-overview-card, .packs-types-card { padding: 24px; }
+.packs-top .card-head { min-height: 40px; }  /* 左边放齿轮或小标签、右边放按钮，标题照样一样高 */
+.packs-spark-value { font-size: 40px; line-height: 1.15; margin-bottom: 12px; }
+.packs-spark-target { color: var(--muted); font-size: 20px; }
+.packs-spark-card .note { margin: 10px 0 0; }
+.packs-pity-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 12px; }
+.packs-pity-form[hidden] { display: none; }
+.packs-pity-form input { width: 100px; }
+.packs-spark-card .icon-btn[aria-expanded="true"] { border-color: var(--muted); color: var(--text); }
+.packs-spark-card .icon-btn:focus-visible { outline: 2px solid var(--info-text); outline-offset: 2px; }
+.packs-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.packs-stats > div { min-width: 0; padding: 10px; border-radius: 6px; background: var(--inset); }
+.packs-stats dt { color: var(--muted); font-size: 13px; }
+.packs-stats dd { margin: 4px 0 0; font-size: 25px; overflow-wrap: anywhere; }
+.packs-pending { color: var(--warn-text); }
+
+/* 选中的箱型沿用导航底色。活动箱的名称过长时可折行。 */
+.packs-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.pack-chip { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 12px;
+  border: 1px solid var(--border); border-radius: 999px; color: var(--text); overflow-wrap: anywhere; }
+.pack-chip:hover, .pack-chip[aria-current="true"] { border-color: var(--accent); color: var(--nav-on-text); background: var(--nav-on-bg); }
+.pack-chip .num { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--inset); color: var(--text); }
+.packs-chip-kind { flex: none; color: var(--muted); font-size: 12px; }
+.pack-chip:focus-visible, .packs-shot:focus-visible { outline: 2px solid var(--info-text); outline-offset: -2px; }
+
+.packs-table { width: 100%; border-collapse: collapse; }
+.packs-table .packs-type-name { max-width: 280px; white-space: normal; overflow-wrap: anywhere; }
+.packs-table .tag-review { margin-left: 0; }
+.packs-table .pack-row.open { background: var(--nav-on-bg); }
+.packs-table .pack-row.heirloom { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.packs-table .pack-row.heirloom:is(.open, :hover) { background: color-mix(in srgb, var(--accent) 14%, var(--card)); }
+.packs-table .pack-row.heirloom > :first-child { box-shadow: inset 3px 0 var(--accent); padding-left: 10px; }
+.packs-table .pack-row > :last-child { padding-right: 8px; }
+.tag-heirloom { display: inline-block; padding: 2px 8px; border: 1px solid var(--danger-border); border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--card)); color: var(--bad); font-size: 12px; white-space: nowrap; }
+.packs-type-name .tag-heirloom { margin-inline-start: 6px; }
+.packs-heirloom-check { margin-top: 8px; }
+.packs-heirloom-check input { flex: none; accent-color: var(--accent); }
+.packs-table .detail-row > td { padding: 0 8px 12px; white-space: normal; }
+.packs-list .pager { margin-top: 12px; }
+.packs-list .edit .note { margin: 0; }
+.packs-fields { grid-template-columns: minmax(74px, 1fr) minmax(0, 2fr); }
+.packs-fields input, .packs-fields select, .packs-pity-form input { height: 38px; padding: 0 10px; border: 1px solid var(--input-border);
+  border-radius: 6px; background: var(--select-bg); color: var(--text); font: inherit; }
+.packs-fields input:focus-visible, .packs-fields select:focus-visible, .packs-pity-form input:focus-visible {
+  outline: 2px solid var(--info-text); outline-offset: -1px;
+}
+.packs-fields .packs-custom { grid-column: 1 / -1; }
+.packs-fields .packs-custom[hidden] { display: none; }
+
+/* 凭证在详情中并排，弹窗内按原比例放大。 */
+.packs-receipts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; }
+.packs-shot { display: grid; gap: 4px; color: var(--text); }
+.packs-shot img { aspect-ratio: 16 / 9; object-fit: contain; }
+.packs-receipts .evidence-empty { height: auto; aspect-ratio: 16 / 9; }
+.dialog.packs-shot-dialog { width: min(960px, calc(100vw - 32px)); }
+.packs-shot-dialog .card-head { margin: 0; }
+.packs-shot-dialog img { display: block; width: 100%; max-height: 70vh; object-fit: contain; }
+@container page (max-width: 760px) {
+  .packs-top { grid-template-columns: minmax(0, 1fr); }
+}

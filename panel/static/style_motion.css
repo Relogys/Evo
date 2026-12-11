@@ -1,0 +1,102 @@
+/* 动效，和几页在内容区变窄时的排法。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 动效 ----------
+   只用 opacity、transform、clip-path，都很便宜；面板窗口只在你打开它时运行，不影响游戏。
+   动画都在 0.3 秒左右，不让你等。
+   Windows 设置里关了"动画效果"时，全部不播放（最下面）。 */
+
+/* 1. 切换总览 / 战绩 / 数据 / 设置：选中那一项的底色从上一页的那一项滑过来，右边的内容从下往上淡入。
+      是不是"从另一页切过来"由服务器判断（panel_app.py 的 page_switch），同一页里的操作不播放。
+      滑多远由 _side.html 里的脚本量出来（--from）："设置"和上面几项隔着一段空白，不能按格数算。
+      没用浏览器自带的跨页面过渡（View Transitions）：实测它让每次切换先多等约 0.3 秒，反而显得慢 */
+.page-enter { animation: evo-rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.nav-pill.slide { animation: evo-slide 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes evo-slide { from { transform: translateY(var(--from, 0)); } }
+/* 侧边栏展开 / 收起（base.html 的 startViewTransition）：只在这时给侧边栏和内容起名字。
+   两张图都不缩放、贴着左上角（object-fit: none），外框的宽度和位置过渡、超出的部分裁掉：
+   侧边栏像拉开 / 合上，内容跟着左右挪，新旧两版淡入淡出 */
+.side-moving .side { view-transition-name: evo-side; }
+.side-moving .page { view-transition-name: evo-page; }
+::view-transition-group(evo-side), ::view-transition-group(evo-page) {
+  overflow: clip; animation-duration: 240ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+::view-transition-old(evo-side), ::view-transition-new(evo-side), ::view-transition-old(evo-page), ::view-transition-new(evo-page) {
+  height: 100%; object-fit: none; object-position: left top; animation-duration: 240ms; }
+/* 切换主题：整页从旧颜色淡到新颜色（base.html 里的 startViewTransition），这期间单个元素不再各自变色 */
+.theme-fade * { transition: none !important; }
+
+/* 2. 鼠标悬停、按下 */
+.nav a, .side-btn, .seg a, .seg label, .btn, .icon-btn, .win-btn, .banner-warn, .source-link {
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+}
+.matches tr.row { transition: background-color 0.12s; }
+.btn-text, .switch-track { transition: color 0.15s, background-color 0.15s, border-color 0.15s; }
+.switch-knob { transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s; }
+.icon-btn:hover { color: var(--text); border-color: var(--muted); }
+.banner-warn:hover { border-color: var(--warn-text); }
+.btn:active, .icon-btn:active { transform: translateY(1px); }
+
+/* 3. 新出现的东西：展开的详情、提示消息；弹窗从下往上淡入，背后的遮罩淡入 */
+.detail, .flash { animation: evo-drop 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.mate-row, .mate-foot { animation: evo-drop 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }  /* 队友两行依次落下 */
+.mate-row + .mate-row { animation-delay: 40ms; }
+.mate-foot { animation-delay: 80ms; }
+.dialog[open] { animation: evo-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.dialog[open]::backdrop { animation: evo-fade-in 220ms both; }
+.choice { transition: border-color 0.15s, background-color 0.15s; }
+
+/* 4. 总览页：走势图从左往右画出来，终点的圆点最后弹出；进度条、传奇横条依次长出来（数字滚动见 overview.html） */
+.chart svg { animation: evo-wipe 800ms cubic-bezier(0.4, 0, 0.2, 1) 100ms backwards; }
+.chart-mark { animation: evo-fade-in 300ms 500ms backwards; }
+.chart-dot { animation: evo-pop 300ms cubic-bezier(0.3, 1.6, 0.6, 1) 800ms backwards; }
+.bar.stacked { animation: evo-wipe 700ms cubic-bezier(0.4, 0, 0.2, 1) 150ms backwards; }
+.legend-item:nth-child(2) .bar { animation-delay: 220ms; }
+.legend-item:nth-child(3) .bar { animation-delay: 290ms; }
+.legend-item:nth-child(4) .bar { animation-delay: 360ms; }
+.legends-table tbody tr:nth-child(n+3) .bar { animation-delay: 220ms; }  /* 数据页：第一个传奇先长出来，其余跟上 */
+.share .bar { animation: evo-wipe 700ms cubic-bezier(0.4, 0, 0.2, 1) 150ms backwards; }  /* 最常用武器的横条也从左往右长出来 */
+.pick-bar > span, .beat-track > span { animation: evo-wipe 700ms cubic-bezier(0.4, 0, 0.2, 1) 150ms backwards; }  /* 全体玩家：横条长出来 */
+.more-card[open] .tier-list { animation: evo-drop 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+[data-count] { font-variant-numeric: tabular-nums; }  /* 数字滚动时宽度不乱跳 */
+
+@keyframes evo-fade-in { from { opacity: 0; } }
+@keyframes evo-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes evo-drop { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes evo-pop { from { opacity: 0; transform: scale(0.3); } }
+@keyframes evo-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; }
+  .progress-busy .progress-bar { left: 32%; }  /* 解压的横条不来回走，停在中间 */
+}
+
+@container page (max-width: 1019px) {
+  .stats-grid { grid-template-columns: 1fr; }  /* 数据页的卡片：两列放不下"你"那一列时变回一列 */
+}
+/* 设置页：放不下三列（设置那一列不到约 450）时关于挪到设置下面，分类照旧在左边；再窄分类变成上面一排、不再停在上面 */
+@container page (max-width: 919px) {
+  .settings-layout { grid-template-columns: 132px minmax(0, 1fr); grid-template-areas: "nav main" "nav side"; }
+}
+@container page (max-width: 679px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "nav" "main" "side"; }
+  .settings-nav { position: static; }
+  .settings-nav ul { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .settings-nav a { min-height: 32px; border: 1px solid var(--border); border-radius: 999px; }
+  .settings-nav a[aria-current]::before { display: none; }
+  .settings-nav a[aria-current] { border-color: var(--accent); }
+}
+@container page (max-width: 820px) {
+  .ov-top, .ov-bottom { grid-template-columns: 1fr; }
+  .stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .beat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .wrap { padding: 16px 16px 40px; }
+}
+@container page (max-width: 528px) {
+  .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recent-row { grid-template-columns: auto 1fr auto auto; gap: 12px; }
+  .recent-row .recent-kda { display: none; }
+  .setting { flex-direction: column; align-items: stretch; gap: 10px; }
+  .setting-actions { justify-content: flex-start; }
+  .info-grid { grid-template-columns: 1fr; }
+}
+

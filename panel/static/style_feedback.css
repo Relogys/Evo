@@ -1,0 +1,134 @@
+/* 反馈页。由 style.css 引入（@import），顺序见那里。 */
+/* ---------- 反馈页（feedback.html，2026-11-30 用户要的反馈版；规则见 docs/面板.md"反馈页"） ---------- */
+.fb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 24px; }
+.fb-head-text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.fb-h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.fb-head-text p { margin: 0; line-height: 1.7; }
+.fb-new { min-height: 40px; }
+.fb-new:focus-visible, .fb-chip:focus-visible, .fb-sort button:focus-visible, .fb-state .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+/* 排序、类型、状态、搜索一行；窄了搜索框单独一行 */
+.fb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.fb-sort button { font: inherit; min-height: 36px; padding: 6px 16px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.fb-sort button + button { border-left: 1px solid var(--border); }
+.fb-sort button:hover { color: var(--text); }
+.fb-sort button[aria-pressed="true"] { background: var(--nav-on-bg); color: var(--nav-on-text); font-weight: 500; }
+.fb-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.fb-chip { font: inherit; min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border); background: var(--card);
+  color: var(--muted); cursor: pointer; transition: border-color .15s, color .15s; }
+.fb-chip:hover { color: var(--text); border-color: var(--muted); }
+.fb-chip[aria-pressed="true"] { color: var(--nav-on-text); border-color: var(--muted); background: var(--nav-on-bg); font-weight: 500; }
+.fb-filter { min-height: 36px; padding: 6px 10px; }
+.fb-search { margin-left: auto; flex: 1 1 180px; max-width: 300px; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 0 0 12px;
+  border: 1px solid var(--input-border); border-radius: 4px; background: var(--select-bg); color: var(--muted); }
+.fb-search:focus-within { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.fb-search svg { flex: none; }
+.fb-search input[type="text"] { flex: 1; min-width: 0; min-height: 34px; padding: 6px 12px 6px 0; border: 0; background: transparent; outline: none; }
+@container page (max-width: 720px) { .fb-search { flex: 1 1 100%; max-width: none; margin-left: 0; } }
+.fb-msg[hidden] { display: none; }
+.fb-count { margin: -8px 0; font-size: 13px; min-height: 20px; }
+
+/* 一条反馈：左边顶的按钮，右边内容 */
+.fb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.fb-item { display: flex; align-items: flex-start; gap: 16px; padding: 16px 20px; scroll-margin: 24px; }
+.fb-item [hidden], .fb-state[hidden], .fb-dialog [hidden] { display: none !important; }  /* .btn、flex 的 display 会盖过 hidden */
+.fb-vote { flex: none; width: 56px; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  padding: 6px 0; border-radius: 6px; border: 1px solid var(--input-border); background: var(--inset); color: var(--muted); font: inherit; cursor: pointer;
+  transition: border-color .15s, color .15s, background-color .15s; }
+.fb-vote:hover { color: var(--text); border-color: var(--muted); }
+.fb-vote[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fb-vote:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.fb-vote svg { transition: transform .15s; }
+.fb-vote:active svg { transform: translateY(-2px); }
+.fb-vote-n { font-size: 16px; line-height: 1.2; }
+.fb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.fb-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fb-kind, .fb-status, .fb-mine { font-size: 12px; line-height: 18px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border);
+  color: var(--muted); white-space: nowrap; }
+.fb-kind-bug { color: var(--bad); border-color: var(--danger-border); }
+.fb-kind-idea { color: var(--p2-bg); border-color: color-mix(in srgb, var(--p2-bg) 45%, transparent); }
+.fb-st-open { border-style: dashed; border-color: var(--dashed); }
+.fb-st-doing { color: var(--info-text); background: var(--info-bg); border-color: var(--info-border); }
+.fb-st-done { color: var(--cal-text); background: var(--cal-bg); border-color: var(--cal-border); }
+.fb-mine { color: var(--text); background: var(--nav-on-bg); border-color: var(--nav-on-bg); }
+.fb-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.fb-body { margin: 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-title, .fb-body, .fb-reply-text { user-select: text; }
+.fb-clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.fb-more { align-self: flex-start; margin: -6px 0 0 -10px; color: var(--info-text); }
+.fb-dup { margin: 0; color: var(--muted); }
+.fb-reply { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border-left: 3px solid var(--cal-border); border-radius: 0 6px 6px 0;
+  background: var(--inset); }
+.fb-reply-head { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--cal-text); font-weight: 500; }
+.fb-reply-head svg { flex: none; }
+.fb-reply-at { font-weight: 400; }
+.fb-reply-text { margin: 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; min-height: 28px; }
+.fb-meta .num { font-weight: 500; color: var(--muted); }
+.fb-meta .btn-text { padding: 4px 8px; font-size: 13px; }
+.fb-delete:hover { color: var(--bad); }
+.fb-item.fb-flash { animation: fb-flash 1.8s ease-out; }
+@keyframes fb-flash { from { box-shadow: 0 0 0 2px var(--p3-bg); } to { box-shadow: 0 0 0 2px transparent; } }
+@media (prefers-reduced-motion: reduce) { .fb-vote, .fb-vote svg, .fb-chip { transition: none; } .fb-vote:active svg { transform: none; } }
+@container page (max-width: 520px) { .fb-item { gap: 12px; padding: 14px; } .fb-vote { width: 48px; } }
+
+/* 读取中：三张灰色的卡片占着位置 */
+.fb-sk-vote { flex: none; width: 56px; height: 64px; border-radius: 6px; background: var(--inset); }
+.fb-sk-lines { flex: 1; display: flex; flex-direction: column; gap: 12px; padding-top: 6px; }
+.fb-sk-lines span { height: 12px; border-radius: 4px; background: var(--inset); animation: fb-pulse 1.4s ease-in-out infinite; }
+.fb-sk-lines span:nth-child(1) { width: 28%; }
+.fb-sk-lines span:nth-child(2) { width: 64%; }
+.fb-sk-lines span:nth-child(3) { width: 88%; }
+@keyframes fb-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .fb-sk-lines span { animation: none; } }
+/* 连不上、还没有、筛选后没有 */
+.fb-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 24px; text-align: center; }
+.fb-state-icon { color: var(--muted); margin-bottom: 4px; }
+.fb-state-title { margin: 0; font-size: 15px; font-weight: 600; }
+.fb-state p.muted { margin: 0; max-width: 460px; line-height: 1.7; }
+.fb-state .btn { margin-top: 8px; }
+
+/* 发反馈的弹窗 */
+.dialog.fb-dialog { width: min(560px, calc(100vw - 32px)); }
+.fb-dialog form, .fb-dialog [data-fb-step] { display: flex; flex-direction: column; gap: 14px; padding: 0; }
+.fb-types { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.fb-types legend { padding: 0; margin-bottom: 6px; font-size: 14px; }
+.fb-type { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--input-border);
+  border-radius: 6px; cursor: pointer; }
+.fb-type:hover { border-color: var(--muted); }
+.fb-type input { position: absolute; opacity: 0; pointer-events: none; }
+.fb-type:has(input:checked) { border-color: var(--p3-bg); background: color-mix(in srgb, var(--p3-bg) 10%, transparent); }
+.fb-type:has(input:focus-visible) { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.fb-type-name { font-weight: 600; }
+.fb-type-desc { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.fb-field { display: flex; flex-direction: column; gap: 6px; }
+.fb-label-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; }
+.fb-counter { font-size: 12px; font-weight: 500; }
+.fb-dialog input[type="text"] { width: 100%; }
+.fb-dialog input.fb-contact { max-width: 240px; }
+.fb-dialog textarea { font: inherit; width: 100%; min-height: 110px; resize: vertical; padding: 8px 12px; border-radius: 4px;
+  border: 1px solid var(--input-border); background: var(--select-bg); color: var(--text); line-height: 1.6; }
+.fb-dialog input[type="text"]:focus-visible, .fb-dialog textarea:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.fb-dialog [aria-invalid="true"] { border-color: var(--bad); }
+.fb-dialog ::placeholder { color: var(--muted); }
+.in-app .fb-dialog textarea { user-select: text; }
+.fb-err { margin: 0; color: var(--bad); font-size: 13px; }
+.fb-err:empty { display: none; }
+.fb-similar { padding: 10px 12px; border: 1px solid var(--info-border); border-radius: 6px; background: var(--info-bg); font-size: 13px; }
+.fb-similar-head { margin: 0 0 6px; color: var(--info-text); }
+.fb-similar-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.fb-attach { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--inset); font-size: 13px; line-height: 1.7; cursor: pointer; }
+.fb-attach input { flex: none; width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(--p3-bg); }
+.fb-attach input:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.fb-attach-name { font-weight: 600; color: var(--text); }
+.fb-attach-desc { display: block; color: var(--muted); }
+.fb-public { margin: 0; font-size: 13px; color: var(--muted); }
+.fb-err-text { color: var(--bad); }
+
+/* 推荐主播的弹窗（_esports_recommend.html，2026-12-08，反馈版 #136）：和发反馈的弹窗一样的格子、报错；平台五个一行 */
+.rec-dialog [data-rec-step] { display: flex; flex-direction: column; gap: 14px; }
+.rec-plats { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+.rec-plats .fb-type { min-height: 40px; justify-content: center; padding: 8px 10px; }
+.rec-plats .fb-type-name { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.rec-plats .es-dot { width: 8px; height: 8px; }
+
