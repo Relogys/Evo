@@ -25,6 +25,7 @@ from fake_game import report  # 要在项目代码之前导入（设置临时数
 
 import app_settings
 import panel_app
+import panel_charts
 import predator_line
 import storage
 import telemetry
@@ -200,8 +201,8 @@ def checks():
         return [{"rank_tier": "大师", "rank_division": None, "rank_progress": s, "ended_at": f"2026-12-0{i + 1} 20:00:00"}
                 for i, s in enumerate(scores)]
 
-    near = panel_app.rp_chart(rows(20000, 20300, 20500), (), (20661, "猎杀线"))
-    far = panel_app.rp_chart(rows(17000, 17300, 17500), (), (20661, "猎杀线"))
+    near = panel_charts.rp_chart(rows(20000, 20300, 20500), (), (20661, "猎杀线"))
+    far = panel_charts.rp_chart(rows(17000, 17300, 17500), (), (20661, "猎杀线"))
     out["RP 走势图：快到猎杀线时画\"猎杀线\"虚线，离得远不画"] = (
         [l["name"] for l in near["lines"]] == ["猎杀线"] and far["lines"] == [])
 

@@ -18,6 +18,7 @@ from pathlib import Path
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import panel_app  # noqa: E402
+import panel_common
 import storage  # noqa: E402
 from paths import ASSETS_DIR, CONFIG_DIR, PANEL_DIR  # noqa: E402
 
@@ -41,7 +42,7 @@ def icon_checks():
     return {
         f"每位传奇都有图标（{len(legends)} 位）{'' if not missing else f'：缺 {missing}'}": not missing,
         f"图标是干净的 SVG（正方形 viewBox、没有编辑信息、不写死大小）{'' if not bad else f'：{bad}'}": not bad,
-        "面板认得出所有传奇的图标": len(panel_app.LEGEND_ICONS) == len(legends),
+        "面板认得出所有传奇的图标": len(panel_common.LEGEND_ICONS) == len(legends),
     }
 
 

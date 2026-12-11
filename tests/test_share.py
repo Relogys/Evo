@@ -25,6 +25,9 @@ from fake_game import report  # 要在项目代码之前导入（设置临时数
 import app_window
 import calibration
 import panel_app
+import panel_overview
+import panel_ranges
+import panel_share
 from post_match import QUIT_EARLY_NOTE
 import ranks
 import storage
@@ -44,7 +47,7 @@ def new_db(name):
               "rank_tier": "钻石", "rank_division": "IV", "rank_progress": 100 + i * 5, "legend": "恶灵", "map": "风暴点"}
              for i in range(40)]
     now = datetime.now()
-    start = panel_app.day_start(now)  # 今天的 3 局放在"今天"开始以后（凌晨、早上 5 点刚过时跑也对）
+    start = panel_ranges.day_start(now)  # 今天的 3 局放在"今天"开始以后（凌晨、早上 5 点刚过时跑也对）
 
     def today(share):
         return f"{start + (now - start) * share:%Y-%m-%d %H:%M:%S}"
@@ -111,7 +114,9 @@ def today_refresh_checks():
         storage.save_lobby(conn, reading)
         return reading
 
-    with patch.object(panel_app, "datetime", wraps=datetime) as clock:
+    # 今日的统计原来都在 panel_app 里，现在在 panel_overview（/overview/today）、panel_ranges（今天从几点算）、panel_share
+    with patch.object(panel_overview, "datetime", wraps=datetime) as clock, \
+         patch.object(panel_ranges, "datetime", clock), patch.object(panel_share, "datetime", clock):
         clock.now.return_value = datetime(2026, 12, 3, 4, 59, 59)
         check("今日 RP 刷新：凌晨的局仍算前一天", 1, "+80")
         clock.now.return_value = datetime(2026, 12, 3, 5)
@@ -164,7 +169,7 @@ def main():
              "概况（全部）": svg_checks(client, "/share/overview.svg?range=all")}
     pubs_card = client.get(f"/share/match/{pubs}.svg?name=0").get_data(as_text=True)
     today = cards["今日"]["text"]
-    today_label = f"{panel_app.day_start(datetime.now()).month}月{panel_app.day_start(datetime.now()).day}日"
+    today_label = f"{panel_ranges.day_start(datetime.now()).month}月{panel_ranges.day_start(datetime.now()).day}日"
 
     matches_page = client.get(f"/matches?open={win}").get_data(as_text=True)
     review_page = client.get(f"/matches?open={review}").get_data(as_text=True)

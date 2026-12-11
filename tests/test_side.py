@@ -23,6 +23,7 @@ from fake_game import report  # 要在项目代码之前导入（设置临时数
 from _bootstrap import panel_css
 
 import panel_app
+import seasons
 import app_settings
 import storage
 
@@ -90,7 +91,7 @@ def main():
         and re.search(r'class="on" aria-current="page">我的</a>', stats_tabs[0]) is not None)
     out["侧边栏里没有赛季倒计时了，总览页左列有赛季倒计时卡片（每页都有的只剩 Evo 占用、素材池）"] = (
         all("season-cd" not in s for s in sides.values())
-        and ('id="season-cd"' in pages["/"]) == (panel_app.seasons.countdown_card() is not None))
+        and ('id="season-cd"' in pages["/"]) == (seasons.countdown_card() is not None))
 
     came = client.get("/", headers={"Referer": "http://localhost/settings"}).get_data(as_text=True)
     same = client.get("/", headers={"Referer": "http://localhost/"}).get_data(as_text=True)

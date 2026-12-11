@@ -29,6 +29,7 @@ import app_settings
 import evo_usage
 import game_aspect
 import panel_app
+import panel_rows
 import pc_info
 import storage
 import telemetry
@@ -164,7 +165,7 @@ def send_checks(conn):
     # 战绩页改了伤害：再发这一局，带上改了哪一项（不发原来的值）
     client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
     row = storage.get_match(conn, first)
-    form = {k: "" if row[k] is None else str(row[k]) for k in panel_app.EDITABLE}
+    form = {k: "" if row[k] is None else str(row[k]) for k in panel_rows.EDITABLE}
     client.post(f"/matches/{first}/update", data={"token": token, **form, "damage": "1300", "next": "/matches"})
     out["战绩页改了伤害：数据库记下改了 damage"] = storage.get_match(conn, first)["edited"] == "damage"
     client.post(f"/matches/{first}/update", data={"token": token, **form, "damage": "1300", "kills": "5",

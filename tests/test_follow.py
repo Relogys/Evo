@@ -1,4 +1,4 @@
-"""总览页"关注我"：开发者的 B 站、小黑盒主页、Evo 官网和 Oopz 频道（panel_app.FOLLOW_LINKS、overview.html、panel/static/brands/）。
+"""总览页"关注我"：开发者的 B 站、小黑盒主页、Evo 官网和 Oopz 频道（panel_overview.FOLLOW_LINKS、overview.html、panel/static/brands/）。
 不用截图，不开浏览器（用 Flask 自带的测试客户端）。
 
 - 总览页"关注我"那一栏有四个按钮（Oopz 频道是 2026-11-21 用户要求加的），地址是正式地址（不带分享追踪参数），交给系统浏览器打开（target="_blank"、rel="noopener noreferrer"）；
@@ -26,6 +26,7 @@ from pathlib import Path
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import panel_app
+import panel_overview
 import panel_settings
 import storage
 from paths import PANEL_DIR
@@ -68,7 +69,7 @@ def main():
     panel_app.app.config["DB"] = path
 
     icons = {}
-    for f in panel_app.FOLLOW_LINKS:
+    for f in panel_overview.FOLLOW_LINKS:
         text = (PANEL_DIR / "static" / f["icon"]).read_text(encoding="utf-8")
         try:
             root = ET.fromstring(text)

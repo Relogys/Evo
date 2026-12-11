@@ -27,6 +27,7 @@ import live_aspects  # 每个截图文件夹当时的游戏画面比例
 from PIL import Image  # noqa: E402
 
 import panel_app
+import panel_rows
 import storage
 from post_match import XP_ONLY_NOTE
 
@@ -208,7 +209,7 @@ def panel_checks():
     bare_page = get(f"/matches?open={bare}")
     old_page = get(f"/matches?open={old_map}&detail=1")
     old_form = {k: "" if storage.get_match(conn, old_map)[k] is None else str(storage.get_match(conn, old_map)[k])
-                for k in panel_app.EDITABLE}
+                for k in panel_rows.EDITABLE}
     client.post(f"/matches/{old_map}/update", data={"token": token, **old_form, "kills": "4", "mode": "ranked",
                                                      "map": "旧地图", "next": "/matches"})
     kept_old = storage.get_match(conn, old_map)
@@ -217,7 +218,7 @@ def panel_checks():
     font_cache = font.headers.get("Cache-Control", "")
     font.close()
     form = {k: "" if storage.get_match(conn, normal)[k] is None else str(storage.get_match(conn, normal)[k])
-            for k in panel_app.EDITABLE}
+            for k in panel_rows.EDITABLE}
     saved = client.post(f"/matches/{normal}/update", data={"token": token, **form, "mode": "ranked",
                                                              "map": "奥林匹斯", "next": "/matches"})
     updated = storage.get_match(conn, normal)

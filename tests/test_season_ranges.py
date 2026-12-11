@@ -17,6 +17,9 @@ from fake_game import TEST_SEASONS, report  # 要在项目代码之前导入（�
 
 import calibration  # noqa: E402
 import panel_app  # noqa: E402
+import panel_overview
+import panel_ranges
+import panel_share
 import seasons  # noqa: E402
 import storage  # noqa: E402
 
@@ -185,22 +188,22 @@ def panel_checks():
 
 
 def custom_range_checks():
-    """自选日期（任选一段日期看 RP 走势和统计）：panel_app.custom_dates，总览页、数据页"我的"范围按钮后面的"自选日期"。
+    """自选日期（任选一段日期看 RP 走势和统计）：panel_ranges.custom_dates，总览页、数据页"我的"范围按钮后面的"自选日期"。
     网址里写成 range=起~止（都含），每天从早上 5 点算起；日期框提交的 from / to 换成 range 再打开。"""
     out = {}
     d = lambda text: datetime.strptime(text, "%Y-%m-%d").date()  # noqa: E731
     out["范围键：起~止，前后写反了照样认，日期写错了、不是自选日期的不认"] = (
-        panel_app.custom_dates("2026-10-20~2026-10-24") == (d("2026-10-20"), d("2026-10-24"))
-        and panel_app.custom_dates("2026-10-24~2026-10-20") == (d("2026-10-20"), d("2026-10-24"))
-        and panel_app.custom_dates("2026-13-01~2026-10-20") is None and panel_app.custom_dates("season") is None
-        and panel_app.custom_dates("2026-10-20") is None and panel_app.custom_dates(None) is None)
+        panel_ranges.custom_dates("2026-10-20~2026-10-24") == (d("2026-10-20"), d("2026-10-24"))
+        and panel_ranges.custom_dates("2026-10-24~2026-10-20") == (d("2026-10-20"), d("2026-10-24"))
+        and panel_ranges.custom_dates("2026-13-01~2026-10-20") is None and panel_ranges.custom_dates("season") is None
+        and panel_ranges.custom_dates("2026-10-20") is None and panel_ranges.custom_dates(None) is None)
     out["每天从早上 5 点算起：10-20~10-24 是 10-20 05:00 到 10-25 05:00"] = (
-        panel_app.custom_bounds(d("2026-10-20"), d("2026-10-24")) == ("2026-10-20 05:00:00", "2026-10-25 05:00:00"))
-    label = panel_app.range_label("2026-10-20~2026-10-24")
-    out[f"名字写成哪几天（{label}），只选一天的写一天（{panel_app.range_label('2026-10-26~2026-10-26')}）"] = (
+        panel_ranges.custom_bounds(d("2026-10-20"), d("2026-10-24")) == ("2026-10-20 05:00:00", "2026-10-25 05:00:00"))
+    label = panel_ranges.range_label("2026-10-20~2026-10-24")
+    out[f"名字写成哪几天（{label}），只选一天的写一天（{panel_ranges.range_label('2026-10-26~2026-10-26')}）"] = (
         "10/20" in label and "10/24" in label and "–" in label
-        and panel_app.range_label("2026-10-26~2026-10-26").endswith("10/26")
-        and "–" not in panel_app.range_label("2026-10-26~2026-10-26"))
+        and panel_ranges.range_label("2026-10-26~2026-10-26").endswith("10/26")
+        and "–" not in panel_ranges.range_label("2026-10-26~2026-10-26"))
 
     client = make_db()
     get = lambda url: client.get(url).get_data(as_text=True)  # noqa: E731
@@ -229,8 +232,8 @@ def custom_range_checks():
     far = [client.get(url) for url in ("/?range=2026-01-01~9999-12-31", "/stats?range=0001-01-01~2026-10-24",
                                        "/radar?range=2026-01-01~9999-12-31")]
     out[f"年份太早、太晚（9999-12-31、0001-01-01）：当作写错了、回到本赛季，不报错（{[r.status_code for r in far]}）"] = (
-        all(r.status_code == 200 for r in far) and panel_app.custom_dates("2026-01-01~9999-12-31") is None
-        and panel_app.custom_dates("0001-01-01~2026-10-24") is None and on(far[0].get_data(as_text=True)) == ["本赛季"])
+        all(r.status_code == 200 for r in far) and panel_ranges.custom_dates("2026-01-01~9999-12-31") is None
+        and panel_ranges.custom_dates("0001-01-01~2026-10-24") is None and on(far[0].get_data(as_text=True)) == ["本赛季"])
 
     moved = client.get("/?from=2026-11-04&to=2026-11-03")
     moved_stats = client.get("/stats/legends?from=2026-11-03&to=2026-11-04&mode=ranked")
@@ -239,7 +242,7 @@ def custom_range_checks():
         and moved_stats.status_code == 302
         and moved_stats.headers["Location"].endswith("/stats/legends?mode=ranked&range=2026-11-03~2026-11-04"))
     stats = get("/stats?range=2026-11-03~2026-11-04")
-    s31 = panel_app.range_label("2026-11-03~2026-11-04")
+    s31 = panel_ranges.range_label("2026-11-03~2026-11-04")
     out["数据页\"我的\"：也有自选日期，卡片标题写着哪几天，打开完整表格、换模式的链接带着这段日期"] = (
         f"传奇表现 · {s31}" in stats and "<span>自选日期</span>" not in stats and f"<span>{s31}</span>" in stats
         and 'href="/stats/legends?range=2026-11-03~2026-11-04"' in stats
@@ -263,8 +266,10 @@ def today_range_checks():
     """"今天"（2026-12-10 用户要的，看今天的发挥）：总览页、数据页"我的"的范围按钮，和"今日"一样从早上 5 点算起。
     "现在"定在 11-05 03:30：今天是 11-04 这一天（11-04 05:00 到 11-05 05:00），有 11-04 21:00 和凌晨 01:00 两局。"""
     out = {}
-    real = panel_app.datetime
-    panel_app.datetime = FakeNow
+    clocks = (panel_ranges, panel_overview, panel_share)  # 原来都在 panel_app 里，用的同一个 datetime
+    real = [m.datetime for m in clocks]
+    for m in clocks:
+        m.datetime = FakeNow
     try:
         client = make_db(extra_games=[("2026-11-05 01:00:00", "黄金", "IV", 120, 90, 5)])
         get = lambda url: client.get(url).get_data(as_text=True)  # noqa: E731
@@ -289,7 +294,8 @@ def today_range_checks():
             and re.search(r'range-empty-links">看看<a[^>]*href="/"[^>]*>本赛季</a>、<a[^>]*href="/\?range=last"[^>]*>上赛季</a>'
                           r'或<a[^>]*href="/\?range=all"', empty) is not None)
     finally:
-        panel_app.datetime = real
+        for m, was in zip(clocks, real):
+            m.datetime = was
         FakeNow.NOW = datetime(2026, 11, 5, 3, 30)
     return out
 

@@ -24,7 +24,7 @@ from fake_game import BLACK, MissingShots, SHOTS, load, report, run_collect  # è
 
 import fake_game
 import layout
-import panel_app
+import panel_charts
 import ranks
 import storage
 import xp_page
@@ -287,7 +287,7 @@ def season31_checks():
     watcher.update(detector.detect(after), after, t0 + timedelta(minutes=17))
     watcher.update(detector.detect(after), after, t0 + timedelta(minutes=17, seconds=1))
     lobbies = storage.lobby_readings(conn)
-    card = panel_app.rank_card([], lobbies)
+    card = panel_charts.rank_card([], lobbies)
     values = [(r["rank_tier"], r["rank_division"], r["rank_progress"]) for r in lobbies]
     conn.close()
     conn = storage.connect(":memory:")

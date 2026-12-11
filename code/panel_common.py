@@ -31,6 +31,40 @@ ACCOUNT_DISPLAY_NAME_MAX = 32
 app = None  # panel_app 设：面板的 Flask 应用（db_path 在网页请求以外也会用到，比如账户页的云备份、测试）
 
 
+class Routes:
+    """总览、战绩、数据页用的路由登记（2026-12-11 从 panel_app.py 拆到 panel_overview / panel_matches / panel_stats 等时加的）：
+    写法和 Blueprint 一样（@routes.route、@routes.get、@routes.post、@routes.template_global()），但端点名不加前缀，
+    模板里的 url_for("matches")、url_for("stats") 和以前一样。panel_app 里调 routes.register(app) 登记到应用上。"""
+
+    def __init__(self):
+        self.rules = []  # (网址, 函数, 参数)
+        self.globals = []  # 模板里能直接用的函数
+
+    def route(self, rule, **options):
+        def add(func):
+            self.rules.append((rule, func, options))
+            return func
+        return add
+
+    def get(self, rule, **options):
+        return self.route(rule, methods=["GET"], **options)
+
+    def post(self, rule, **options):
+        return self.route(rule, methods=["POST"], **options)
+
+    def template_global(self):
+        def add(func):
+            self.globals.append(func)
+            return func
+        return add
+
+    def register(self, flask_app):
+        for rule, func, options in self.rules:
+            flask_app.add_url_rule(rule, func.__name__, func, **options)
+        for func in self.globals:
+            flask_app.add_template_global(func)
+
+
 # ---------- 数据库连接：每次网页请求打开一次，请求结束时关闭（panel_app.close_db） ----------
 
 _CLEARED = set()  # 已经取消过旧的大厅校准待确认、补过段位的数据库（每个进程每个数据库只做一次）

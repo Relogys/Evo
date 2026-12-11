@@ -18,6 +18,7 @@ from pathlib import Path
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import panel_app  # noqa: E402
+import panel_charts
 import ranks  # noqa: E402
 import storage  # noqa: E402
 from xp_page import current_rank  # noqa: E402
@@ -137,11 +138,11 @@ def card_checks():
 def chart_checks():
     def lines(games):
         rows = [{"rank_tier": t, "rank_division": d, "rank_progress": p} for t, d, p in games]
-        return [line["name"] for line in panel_app.rp_chart(rows)["lines"]]
+        return [line["name"] for line in panel_charts.rp_chart(rows)["lines"]]
 
     games = [{"ended_at": f"2026-10-17 2{i}:00:00", "rank_tier": "钻石", "rank_division": "II", "rank_progress": p}
              for i, p in enumerate((900, 930))]
-    chart = panel_app.rp_chart(games, [{"read_at": "2026-10-17 21:30:00", "score": 14955}])
+    chart = panel_charts.rp_chart(games, [{"read_at": "2026-10-17 21:30:00", "score": 14955}])
     with_lobby = (len(chart["line"].split()), chart["count"])
     return {
         "走势图分界线按配置画（黄金 IV 700 → 黄金 III 100，中间是黄金 III 的 6250）": "黄金 III" in lines(

@@ -52,6 +52,7 @@ from _bootstrap import panel_css
 
 import app_settings
 import panel_app
+import panel_matches
 import obs_engine
 import panel_recordings
 import recorder
@@ -2227,19 +2228,19 @@ def checks(extra=None):
     # 战绩页翻到后面几页看录像再切回（2026-12-04）：补足超过一页的对局，让三天前的那一局落到第 2 页
     older = storage.insert_match(conn, {"player_name": "Me", "ended_at": f"{NOW - timedelta(days=3):%Y-%m-%d %H:%M:%S}",
                                         "placement": 5, "kills": 3, "damage": 900, "mode": "ranked", "legend": "恶灵"})
-    for i in range(panel_app.PER_PAGE + 2):
+    for i in range(panel_matches.PER_PAGE + 2):
         stamp = NOW - timedelta(minutes=1 + i)
         storage.insert_match(conn, {"player_name": "Me", "ended_at": f"{stamp:%Y-%m-%d %H:%M:%S}",
                                     "placement": 10, "mode": "ranked", "legend": "班加罗尔"})
     idx = storage.match_index(conn, older)
-    want_page = (idx // panel_app.PER_PAGE + 1) if idx is not None else 0
+    want_page = (idx // panel_matches.PER_PAGE + 1) if idx is not None else 0
     opened_old = client.get("/matches", query_string={"open": str(older)}).get_data(as_text=True)
     explicit_p1 = client.get("/matches", query_string={"open": str(older), "page": "1"}).get_data(as_text=True)
     out[f"战绩页：/matches?open= 指向后面页的对局时自动跳到第 {want_page} 页并展开、保留页码（不再跳回第一页）"] = (
         want_page >= 2 and storage.match_index(conn, 999999) is None
         and storage.match_index(conn, older, legend="班加罗尔") is None
         and f'id="m{older}"' in opened_old and f'aria-expanded="true" aria-label="收起第 {older} 号对局的队友"' in opened_old
-        and f"当前显示 {(want_page - 1) * panel_app.PER_PAGE + 1}–" in opened_old
+        and f"当前显示 {(want_page - 1) * panel_matches.PER_PAGE + 1}–" in opened_old
         and f"page={want_page}" in opened_old and f"page={want_page - 1}" in opened_old
         and f'id="m{older}"' not in explicit_p1 and "当前显示 1–20" in explicit_p1
         and '"evo-matches-back"' in opened_old and '"/recordings/watch?"' in opened_old)
