@@ -1,5 +1,5 @@
 """按赛季看（2026-11-03 用户决定：新赛季从 0 开始算，能切到上赛季）：config/seasons.json、code/seasons.py，
-总览页、数据页"我的"的范围按钮（本赛季 / 上赛季 / 近 30 局 / 全部，默认本赛季），战绩页的赛季筛选。
+总览页、数据页"我的"的范围按钮（本赛季 / 上赛季 / 近 30 局 / 今天 / 全部，默认本赛季），战绩页的赛季筛选。
 "全体玩家"的本赛季见 tests/test_global_stats.py；统计服务器那边（server/stats/worker.js）没有自动测试，见 docs/底座.md。
 
 用的是临时数据库（第 30 赛季打了 3 局、读过一次大厅；第 31 赛季读过一次大厅、打了 2 局），不用截图。
@@ -84,10 +84,10 @@ def calibration_checks():
     return out
 
 
-def make_db(with_s31_games=True):
+def make_db(with_s31_games=True, extra_games=()):
     path = Path(tempfile.mkdtemp(prefix="evo-seasons-")) / "evo.db"
     conn = storage.connect(path)
-    games = S30_GAMES + (S31_GAMES if with_s31_games else [])
+    games = S30_GAMES + (S31_GAMES if with_s31_games else []) + list(extra_games)
     for i, (when, tier, division, progress, rp, place) in enumerate(games):
         storage.insert_match(conn, {"ended_at": when, "player_name": "Me", "mode": "ranked", "map": "风暴点",
                                     "legend": "亡灵", "placement": place, "kills": i, "assists": 1, "knockdowns": 2,
@@ -250,6 +250,50 @@ def custom_range_checks():
     return out
 
 
+class FakeNow(datetime):
+    """把"现在"定在 NOW（"今天"范围按 datetime.now() 算）。"""
+    NOW = datetime(2026, 11, 5, 3, 30)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.NOW
+
+
+def today_range_checks():
+    """"今天"（2026-12-10 用户要的，看今天的发挥）：总览页、数据页"我的"的范围按钮，和"今日"一样从早上 5 点算起。
+    "现在"定在 11-05 03:30：今天是 11-04 这一天（11-04 05:00 到 11-05 05:00），有 11-04 21:00 和凌晨 01:00 两局。"""
+    out = {}
+    real = panel_app.datetime
+    panel_app.datetime = FakeNow
+    try:
+        client = make_db(extra_games=[("2026-11-05 01:00:00", "黄金", "IV", 120, 90, 5)])
+        get = lambda url: client.get(url).get_data(as_text=True)  # noqa: E731
+        home, today = get("/"), get("/?range=today")
+        out["总览页：范围按钮本赛季 / 上赛季 / 近 30 局 / 今天 / 全部，悬停写着从早上 5 点算起"] = (
+            re.findall(r'>(本赛季|上赛季|近 30 局|今天|全部)</a>', home)[:5] == ["本赛季", "上赛季", "近 30 局", "今天", "全部"]
+            and 'href="/?range=today"' in home and "11/04 早上 5 点起" in home)
+        out[f"今天：只算 11-04 晚上和凌晨 01:00 那 2 局（{stat(today, '统计局数')}），打到凌晨的局仍算这一天；段位卡片只写\"今日 RP\"，不重复写\"今天 RP\""] = (
+            stat(today, "统计局数") == "2" and recent_count(today) == 2 and on(today) == ["今天"]
+            and "今天 RP" not in today and "今日 RP" in today and "+163" in today)
+        out["今天：段位卡片是现在的段位；走势图两头写时间（不写\"N 局前\"）；\"查看全部\"去战绩页的本赛季"] = (
+            "当前段位" in today and "黄金 IV" in today and "<polyline" in today and "21:00" in today and "01:00" in today
+            and "局前" not in today and 'href="/matches">查看全部' in today)
+        stats = get("/stats?range=today")
+        out["数据页\"我的\"：也有\"今天\"，卡片标题写\"今天\"，链接带着 range=today"] = (
+            on(stats)[-1:] == ["今天"] and "传奇表现 · 今天" in stats and "range=today" in stats)
+        out["战绩页没有\"今天\"（列表本来就是从新到旧分页的）"] = ">今天</a>" not in get("/matches")
+        FakeNow.NOW = datetime(2026, 11, 6, 12, 0)
+        empty = get("/?range=today")
+        out["今天还没打：写明今天还没有对局、打完一局就会算进来，给本赛季、上赛季、全部的链接；段位卡片照样是现在的段位"] = (
+            "还没有对局，打完一局就会算进来" in empty and stat(empty, "统计局数") == "0" and "黄金 IV" in empty
+            and re.search(r'range-empty-links">看看<a[^>]*href="/"[^>]*>本赛季</a>、<a[^>]*href="/\?range=last"[^>]*>上赛季</a>'
+                          r'或<a[^>]*href="/\?range=all"', empty) is not None)
+    finally:
+        panel_app.datetime = real
+        FakeNow.NOW = datetime(2026, 11, 5, 3, 30)
+    return out
+
+
 def countdown_checks():
     """总览页"赛季倒计时"（seasons.countdown_card、panel/templates/_season_countdown.html）：
     Split 1 / Split 2 切换、最后 24 小时精确到秒、已结束不出现负数、缺省配置隐藏、总览页左列「当前地图」下面（2026-12-03 从侧边栏挪回来）、
@@ -331,7 +375,7 @@ def main():
     seasons.SEASONS[:] = SEASONS
     try:
         checks = {**module_checks(), **calibration_checks(), **panel_checks(), **custom_range_checks(),
-                  **countdown_checks()}
+                  **today_range_checks(), **countdown_checks()}
     finally:
         seasons.SEASONS[:] = TEST_SEASONS
     return report(checks)

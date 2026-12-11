@@ -119,7 +119,10 @@
     <div class="rank-empty">{{ '本赛季还没有读到段位。回到大厅，或者' if range_key == 'season' else '还没有段位数据。' }}每局结束后切到经验值页、等数字停下再离开，这里就会显示段位。</div>
     {% endif %}
     <div class="mini-stats">
+      {# 选了"今天"时这一格和"今日 RP"是同一个数：只留"今日 RP"（它每 10 秒自动刷新） #}
+      {% if range_key != 'today' %}
       <div><div class="label">{{ ranges[range_key] }} RP</div><div class="mini num {{ 'rp-good' if range_rp.good else ('rp-bad' if range_rp.good is false else 'rp-none') }}" data-count>{{ range_rp.text }}</div></div>
+      {% endif %}
       <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日 RP</div><div class="mini num {{ 'rp-good' if today.rp.good else ('rp-bad' if today.rp.good is false else 'rp-none') }}" data-count>{{ today.rp.text }}</div></div>
       <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日局数</div><div class="mini num" data-count>{{ today.games }}</div></div>
     </div>
@@ -134,7 +137,7 @@
     <div class="chart-empty">RP 走势按账号分开。在右上角选一个账号查看。</div>
     {% elif chart %}
     <div class="chart">
-      <svg viewBox="0 0 {{ chart.w }} {{ chart.h }}" preserveAspectRatio="none" role="img" aria-label="{{ ranges[range_key] if custom else '最近' }} {{ chart.count }} 局的段位分数走势">
+      <svg viewBox="0 0 {{ chart.w }} {{ chart.h }}" preserveAspectRatio="none" role="img" aria-label="{{ ranges[range_key] if dated else '最近' }} {{ chart.count }} 局的段位分数走势">
         {% for l in chart.lines %}
         <line class="chart-target" x1="0" x2="{{ chart.w }}" y1="{{ l.y }}" y2="{{ l.y }}"></line>
         {% endfor %}
@@ -145,10 +148,10 @@
       <span class="chart-dot" style="top: {{ chart.end_top }}%"></span>
     </div>
     <div class="chart-foot">
-      {# 自选日期：两头写第一局、最后一局是什么时候打的 #}
-      <span>{{ chart.first_at if custom else (chart.count - 1) ~ ' 局前' }}</span>
+      {# 自选日期、今天：两头写第一局、最后一局是什么时候打的 #}
+      <span>{{ chart.first_at if dated else (chart.count - 1) ~ ' 局前' }}</span>
       {% if chart.lines %}<span class="chart-legend">虚线 = 段位分界线</span>{% endif %}
-      <span>{{ chart.last_at if custom else '最近一局' }}</span>
+      <span>{{ chart.last_at if dated else '最近一局' }}</span>
     </div>
     {% else %}
     <div class="chart-empty">至少要有 2 局带段位的数据才能画走势图</div>
@@ -186,7 +189,7 @@
   <section class="card list-card" aria-label="最近对局">
     <div class="card-head">
       <h2>最近对局</h2>
-      {# 战绩页没有"近 30 局"、自选日期：近 30 局、自选日期、全部都去全部赛季 #}
+      {# 战绩页没有"近 30 局"、自选日期、今天：近 30 局、自选日期、全部都去全部赛季，今天去本赛季（最新的局在最前面） #}
       <a class="muted small" href="{{ url_for('matches', range={'last': 'last', '30': 'all', 'all': 'all'}.get(range_key, 'all' if custom else none)) }}">查看全部 →</a>
     </div>
     {% if not recent %}

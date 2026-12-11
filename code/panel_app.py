@@ -130,8 +130,9 @@ try:  # 段位图标的铭牌位置（python code/icons.py 生成）；没有图
 except (OSError, ValueError):
     RANK_PLATES = {}
 DAY_START_HOUR = 5  # "今日"从早上 5 点算起：打到凌晨的局仍算前一天
-# 总览页、数据页的范围（2026-11-03 用户决定：新赛季从 0 开始算，默认本赛季，能切到上赛季；赛季见 seasons.py）
-RANGES = {"season": "本赛季", "last": "上赛季", "30": "近 30 局", "all": "全部"}
+# 总览页、数据页的范围（2026-11-03 用户决定：新赛季从 0 开始算，默认本赛季，能切到上赛季；赛季见 seasons.py）。
+# "今天"（2026-12-10 用户要的，看今天的发挥）和"今日"一样从早上 5 点算起，打到凌晨的局仍算前一天（DAY_START_HOUR）
+RANGES = {"season": "本赛季", "last": "上赛季", "30": "近 30 局", "today": "今天", "all": "全部"}
 DEFAULT_RANGE = "season"
 SHARE_RANGES = ("30", "all")  # 分享的概况卡片照旧只有近 30 局 / 全部（用户没要求按赛季）
 CHART_W, CHART_H = 600, 200  # 走势图的坐标范围（网页上会按卡片宽度拉伸）
@@ -166,6 +167,7 @@ def range_titles(range_key=None):
             start, end = seasons.bounds(number)
             out[key] = f"{seasons.label(number)}：{start[5:10].replace('-', '/')} 起" + (
                 f"，到 {end[5:10].replace('-', '/')}" if end else "")
+    out["today"] = f"{day_start(datetime.now()):%m/%d} 早上 5 点起，打到凌晨的局仍算这一天"
     picked = custom_dates(range_key)
     if picked:
         first, last = (f"{d:%Y/%m/%d}" for d in picked)
@@ -250,13 +252,16 @@ def range_ended(range_key):
 
 def range_scope(rows, lobby, range_key):
     """一个范围里的局，和段位卡片、走势图、六维图分段用的局和大厅读数：
-    赛季（本赛季 / 上赛季）只用这个赛季的（上赛季的段位卡片就是上赛季结束时的段位）；近 30 局、全部用全部的；
+    赛季（本赛季 / 上赛季）只用这个赛季的（上赛季的段位卡片就是上赛季结束时的段位）；近 30 局、今天、全部用全部的
+    （今天还没打或今天没读到段位时，段位卡片照样是现在的段位）；
     自选日期只用这几天的（段位卡片是这段时间最后读到的段位）。
     返回 (范围里的局, 段位用的局, 段位用的大厅读数)。"""
     if range_key == "30":
         return rows[-30:], rows, lobby
     if range_key == "all":
         return rows, rows, lobby
+    if range_key == "today":
+        return today_matches(rows), rows, lobby
     picked = custom_dates(range_key)
     if picked:
         start, end = custom_bounds(*picked)
@@ -1405,10 +1410,11 @@ def overview():
              "review": sum(1 for r in shared if r["needs_review"])},
         ]}
     custom = custom_dates(range_key) is not None
+    dated = custom or range_key == "today"  # 走势图两头写时间，不写"N 局前"
     # 上赛季（自选日期整段都过去了）的走势图不画现在的猎杀线
     chart = rp_chart(in_range, rank_lobby,
                      None if range_key == "last" or range_ended(range_key) else predator_line.chart_line(predator))
-    if chart and custom:  # 自选日期：图下面两头写第一局、最后一局是什么时候打的（不写"N 局前"）
+    if chart and dated:  # 自选日期、今天：图下面两头写第一局、最后一局是什么时候打的（不写"N 局前"）
         scored = [r for r in in_range if rank_score(r) is not None]
         chart.update(first_at=time_text(scored[0]["ended_at"]), last_at=time_text(scored[-1]["ended_at"]))
 
@@ -1419,6 +1425,7 @@ def overview():
         range_titles=range_titles(range_key),
         range_pick=range_pick(range_key, rows),  # 范围按钮旁边的"自选日期"
         custom=custom,
+        dated=dated,
         season_label=seasons.label(range_season(range_key)) if range_season(range_key) else None,
         rank=rank_card(rank_rows, rank_lobby),
         chart=chart,
@@ -1590,8 +1597,8 @@ def matches():
 
 
 def match_ranges():
-    """战绩页的赛季筛选：本赛季 / 上赛季 / 全部（没有"近 30 局"：列表本来就是从新到旧分页的）。"""
-    return {k: v for k, v in ranges_now().items() if k != "30"}
+    """战绩页的赛季筛选：本赛季 / 上赛季 / 全部（没有"近 30 局"、"今天"：列表本来就是从新到旧分页的）。"""
+    return {k: v for k, v in ranges_now().items() if k not in ("30", "today")}
 
 
 def match_range(args, open_id=None, only_review=False):
