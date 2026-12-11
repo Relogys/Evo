@@ -5,8 +5,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from fake_game import CODE
-
 import cv2
 import numpy as np
 

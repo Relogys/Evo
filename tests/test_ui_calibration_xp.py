@@ -3,7 +3,6 @@
 import unittest
 from unittest.mock import patch
 
-from fake_game import CODE
 from test_ui_calibration_lobby import MarkerOCR, NO_BARS
 
 import cv2

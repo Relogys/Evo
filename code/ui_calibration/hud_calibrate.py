@@ -4,7 +4,6 @@ from itertools import islice
 from statistics import mean
 
 import game_lang
-import layout
 from hud import KP_ROW, Hud, best_match
 
 from .auto_calibrate import _engine, _image
