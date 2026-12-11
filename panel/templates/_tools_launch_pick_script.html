@@ -1,0 +1,270 @@
+<script>
+  // 启动项：点一下装进框、再点拿出来；同一组"选一个"的互相替换；要填数字的选上以后才出现输入框。
+  // 框里的一整行按页面上的顺序拼，再接选上的「非官方」（按选的先后），最后接"自己加"。
+  // 选了什么记在 localStorage 的 evo-launch（读写不了就只在这次打开里有效）；非官方的连启动项一起记（tips: [{id, args}]），列表读不到时照样拼得出来
+  (function () {
+    var KEY = "evo-launch";
+    var tipsOn = [], tipListeners = [];
+    var items = Array.prototype.slice.call(document.querySelectorAll(".lo-item"));
+    var cmd = document.getElementById("lo-cmd"), count = document.getElementById("lo-count");
+    var warn = document.getElementById("lo-warn"), extra = document.getElementById("lo-extra");
+    var copyBtn = document.getElementById("lo-copy"), copyText = document.getElementById("lo-copy-text");
+    var copied = document.getElementById("lo-copied"), clearBtn = document.getElementById("lo-clear");
+    var EMPTY = cmd.textContent;
+    var importForm = document.getElementById("lo-import-form"), importInput = document.getElementById("lo-import");
+    var importStatus = document.getElementById("lo-import-status"), undoButton = document.getElementById("lo-import-undo");
+    var preImport = null;
+
+    function load() {
+      try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { return {}; }
+    }
+    function stateNow() {
+      var state = { on: [], vals: {}, extra: extra.value, tips: tipsOn.map(function (t) { return { id: t.id, args: t.args }; }) };
+      items.forEach(function (it) {
+        if (isOn(it)) state.on.push(it.dataset.id);
+        inputs(it).forEach(function (inp) { state.vals[it.dataset.id + "." + inp.dataset.key] = inp.value; });
+      });
+      return state;
+    }
+    function save() {
+      try { localStorage.setItem(KEY, JSON.stringify(stateNow())); } catch (e) { /* 存不了：只在这次打开里有效 */ }
+    }
+    function inputs(it) { return Array.prototype.slice.call(it.querySelectorAll("input[data-key]")); }
+    function isOn(it) { return it.querySelector(".lo-pick").getAttribute("aria-pressed") === "true"; }
+    function setOn(it, on) {
+      it.querySelector(".lo-pick").setAttribute("aria-pressed", on ? "true" : "false");
+      it.classList.toggle("on", on);
+      var box = it.querySelector(".lo-fields");
+      if (box) box.hidden = !on;
+    }
+
+    // 要填数字的那一项：数字都对时返回拼好的参数，不对时返回 null，并在输入框下面写原因
+    function argsOf(it) {
+      var text = it.dataset.args, bad = "";
+      inputs(it).forEach(function (inp) {
+        var v = inp.value.trim(), lo = Number(inp.dataset.min), hi = Number(inp.dataset.max);
+        var ok = /^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi;
+        inp.setAttribute("aria-invalid", ok ? "false" : "true");
+        if (!ok && !bad) bad = "填 " + lo + "–" + hi + " 之间的整数";
+        text = text.split("{" + inp.dataset.key + "}").join(ok ? String(Number(v)) : "X");
+      });
+      var view = it.querySelector("[data-args-view]");
+      if (view) view.textContent = text;
+      var err = it.querySelector(".lo-err");
+      if (err) err.textContent = bad;
+      return bad ? null : text;
+    }
+
+    function render() {
+      var parts = [], n = 0, broken = [];
+      items.forEach(function (it) {
+        var text = argsOf(it);
+        if (!isOn(it)) return;
+        n += 1;
+        if (text === null) broken.push(it.querySelector(".lo-label").textContent);
+        else parts.push(text);
+      });
+      tipsOn.forEach(function (t) { parts.push(t.args); n += 1; });
+      var more = extra.value.trim();
+      if (more) parts.push(more);
+      var line = parts.join(" ");
+      cmd.textContent = line || EMPTY;
+      cmd.dataset.empty = line ? "false" : "true";
+      count.textContent = n;
+      warn.textContent = broken.length ? "「" + broken.join("」「") + "」的数字不对，先没放进框里" : "";
+      copyBtn.disabled = !line;
+      clearBtn.disabled = !n && !more;
+      copied.textContent = "";
+      copyText.textContent = "复制";
+      return line;
+    }
+
+    items.forEach(function (it) {
+      it.querySelector(".lo-pick").addEventListener("click", function () {
+        var on = !isOn(it);
+        if (on && it.dataset.set) {  // 同一组"选一个"：换掉原来选的那个
+          items.forEach(function (other) {
+            if (other !== it && other.dataset.set === it.dataset.set) setOn(other, false);
+          });
+        }
+        setOn(it, on);
+        if (on) { var first = it.querySelector("input[data-key]"); if (first && first.getAttribute("aria-invalid") === "true") first.focus(); }
+        render(); save();
+      });
+      inputs(it).forEach(function (inp) {
+        inp.addEventListener("input", function () { render(); save(); });
+      });
+    });
+    extra.addEventListener("input", function () { render(); save(); });
+
+    clearBtn.addEventListener("click", function () {
+      items.forEach(function (it) { setOn(it, false); });
+      tipsOn = [];
+      extra.value = "";
+      render(); save(); tipsChanged();
+    });
+    function tipsChanged() { tipListeners.forEach(function (fn) { fn(); }); }
+
+    copyBtn.addEventListener("click", function () {
+      var line = render();
+      if (!line) return;
+      function done(text) { copied.textContent = text; copyText.textContent = "已复制"; }
+      (navigator.clipboard ? navigator.clipboard.writeText(line) : Promise.reject()).then(function () {
+        done("去 Steam 或 EA App 里粘贴就行");
+      }, function () {  // 剪贴板接口用不了：选中那一行用老办法复制；还不行就让玩家自己按 Ctrl+C
+        var range = document.createRange();
+        range.selectNodeContents(cmd);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        var ok = false;
+        try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+        if (ok) done("去 Steam 或 EA App 里粘贴就行");
+        else copied.textContent = "已选中，按 Ctrl+C 复制";
+      });
+    });
+
+    // 换成一份选法：先填数字，再选上（同一组"选一个"的只认第一个）。打开时用上次存的，抄作业、撤销时也用它
+    function applyState(state) {
+      var sets = {};
+      items.forEach(function (it) {
+        inputs(it).forEach(function (inp) {
+          var v = state.vals && state.vals[it.dataset.id + "." + inp.dataset.key];
+          if (typeof v === "string") inp.value = v;
+        });
+        var want = Array.isArray(state.on) && state.on.indexOf(it.dataset.id) >= 0;
+        if (want && it.dataset.set) { if (sets[it.dataset.set]) want = false; else sets[it.dataset.set] = true; }
+        setOn(it, want);
+      });
+      if (typeof state.extra === "string") extra.value = state.extra;
+      tipsOn = (Array.isArray(state.tips) ? state.tips : []).filter(function (t) {
+        return t && typeof t.id === "number" && typeof t.args === "string" && t.args;
+      }).map(function (t) { return { id: t.id, args: t.args }; });
+      render();
+      tipsChanged();
+    }
+    applyState(load());
+    save();
+
+    function parseLaunch(line) {
+      // 每个词保留引号内的空格。无法放进清单的词按原来的顺序留在「自己加」。
+      var words = line.match(/(?:[^\s"]|"(?:\\.|[^"\\])*"|\\")+/g) || [];
+      var oneLine = words.join(" ");
+      if (oneLine.replace(/\s+/g, " ") !== line.replace(/\s+/g, " ")) return null;
+      var matches = [], counts = Object.create(null);
+      var patterns = items.map(function (item) {
+        return { item: item, words: item.dataset.args.split(" "), inputs: inputs(item) };
+      }).sort(function (a, b) { return b.words.length - a.words.length; });
+
+      for (var pos = 0; pos < words.length;) {
+        var values, match = patterns.find(function (pattern) {
+          values = {};
+          return pattern.words.every(function (word, i) {
+            var value = words[pos + i];
+            if (word.charAt(0) !== "{") return value === word;
+            var key = word.slice(1, -1);
+            var field = pattern.inputs.find(function (input) { return input.dataset.key === key; });
+            if (!/^\d+$/.test(value || "") || Number(value) < Number(field.dataset.min) || Number(value) > Number(field.dataset.max)) return false;
+            values[pattern.item.dataset.id + "." + key] = value;
+            return true;
+          });
+        });
+        var key = match && (match.item.dataset.set || match.item.dataset.id);
+        var length = match ? match.words.length : 1;
+        if (key) counts[key] = (counts[key] || 0) + 1;
+        matches.push({ match: match, key: key, values: values });
+        pos += length;
+      }
+
+      // 遇到未识别的写法时保留整行，避免把某个已识别的参数移到原有冲突项前面。
+      var state = stateNow();
+      state.on = [];
+      if (matches.some(function (part) { return !part.match || counts[part.key] > 1; })) {
+        state.extra = line;
+        return state;
+      }
+      state.extra = "";
+      matches.forEach(function (part) {
+        state.on.push(part.match.item.dataset.id);
+        Object.assign(state.vals, part.values);
+      });
+      return state;
+    }
+
+    function importLaunch(text) {
+      var line = text.trim();
+      if (line.length > 2000 || /[\r\n]/.test(line)) throw new Error("启动项须为一行文字，最多 2000 字符");
+      var next = parseLaunch(line);
+      if (!next) throw new Error("请检查启动项的引号有没有闭合");
+      preImport = stateNow();
+      applyState(next); save();
+      undoButton.hidden = false;
+      return next.extra ? "含自定义或冲突参数，整行已放到「自己加」。" : "已导入 " + next.on.length + " 项。";
+    }
+    importForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      try {
+        if (!importInput.value.trim()) throw new Error("请粘贴要导入的启动项");
+        importStatus.textContent = importLaunch(importInput.value);
+        importStatus.dataset.error = "false";
+      } catch (error) {
+        importStatus.textContent = error.message;
+        importStatus.dataset.error = "true";
+      }
+    });
+    undoButton.addEventListener("click", function () {
+      if (!preImport) return;
+      applyState(preImport); save();
+      preImport = null;
+      undoButton.hidden = true;
+      importStatus.dataset.error = "false";
+      importStatus.textContent = "已恢复导入前的选择。";
+    });
+
+    // 给「抄作业」用（下面那段脚本）：现在选的（数字对的才算，不含"自己加"）、现在的整份选法、换成一份选法（会存下来）
+    window.EvoLaunch = {
+      picked: function () {
+        var out = [];
+        items.forEach(function (it) {
+          if (!isOn(it)) return;
+          var text = argsOf(it);
+          if (text === null) return;
+          var values = {};
+          inputs(it).forEach(function (inp) { values[inp.dataset.key] = Number(inp.value.trim()); });
+          out.push({ id: it.dataset.id, values: values, args: text, label: it.querySelector(".lo-label").textContent });
+        });
+        return out;
+      },
+      extra: function () { return extra.value.trim(); },
+      state: stateNow,
+      apply: function (state) { applyState(state); save(); },
+      has: function (id) { return items.some(function (it) { return it.dataset.id === id; }); },
+      import: importLaunch,
+      // 「非官方」（下面最后一段脚本用）：选没选上、点一下装进 / 拿出、选上了几项、
+      // 列表读到以后对一遍（已经不在列表里的拿掉，返回拿掉的启动项）、选上的变了时叫一声
+      tipOn: function (id) { return tipsOn.some(function (t) { return t.id === id; }); },
+      toggleTip: function (id, args) {
+        var had = tipsOn.some(function (t) { return t.id === id; });
+        tipsOn = had ? tipsOn.filter(function (t) { return t.id !== id; }) : tipsOn.concat([{ id: id, args: args }]);
+        render(); save(); tipsChanged();
+        return !had;
+      },
+      tipCount: function () { return tipsOn.length; },
+      syncTips: function (list) {
+        var now = {}, gone = [];
+        list.forEach(function (t) { now[t.id] = t.args; });
+        tipsOn = tipsOn.filter(function (t) {
+          if (!(t.id in now)) { gone.push(t.args); return false; }
+          t.args = now[t.id];
+          return true;
+        });
+        render(); save(); tipsChanged();
+        return gone;
+      },
+      onTips: function (fn) { tipListeners.push(fn); },
+    };
+  })();
+</script>
+{#- 启动项页的脚本：点选装进框、拼一整行、复制，选了什么记在 localStorage。
+   从 tools_launch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_tools_launch_pick_script.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

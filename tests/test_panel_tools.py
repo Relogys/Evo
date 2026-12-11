@@ -13,6 +13,8 @@
   Steam 启动项只读（2026-12-05 用户定的：只读取 + 复制），没有预览、写入的接口
 - 匿名统计的页面时长里有这两页
 
+- 模板拆成了这些片段（只改其中某个片段时，run_all --quick 靠这一行认出来要跑这组）：`_tools_launch_mine.html`、`_tools_launch_copy.html`、`_tools_launch_dialogs.html`、`_tools_launch_pick_script.html`、`_tools_launch_copy_script.html`、`_tools_launch_tips_script.html`
+
 运行：python tests/test_panel_tools.py
 """
 

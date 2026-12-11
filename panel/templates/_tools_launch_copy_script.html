@@ -1,0 +1,312 @@
+<script>
+  // 「自己配」「抄作业」两栏（地址栏 #copy 是抄作业）；抄作业的列表第一次打开那一栏时才问（会联网），换排法时再问。
+  // 玩家分享的东西（方案名、昵称、命令）一律用 textContent 放，不当网页代码
+  (function () {
+    var TOKEN = {{ token|tojson }}, LABELS = {{ labels|tojson }}, PER = {{ per_account }};
+    var NAME_BLOCKED = {{ name_blocked|tojson }};
+    var URLS = { list: "{{ url_for('tools.presets') }}", share: "{{ url_for('tools.share') }}", base: "{{ url_for('tools.presets') }}/" };
+    var tabs = { mine: document.getElementById("lo-tab-mine"), copy: document.getElementById("lo-tab-copy") };
+    var panels = { mine: document.getElementById("lo-panel-mine"), copy: document.getElementById("lo-panel-copy") };
+    var cards = document.getElementById("lo-cards"), stateBox = document.getElementById("lo-state");
+    var stateText = document.getElementById("lo-state-text"), retry = document.getElementById("lo-retry");
+    var msg = document.getElementById("lo-msg"), msgText = document.getElementById("lo-msg-text");
+    var msgUndo = document.getElementById("lo-msg-undo"), msgLogin = document.getElementById("lo-msg-login");
+    var mineBox = document.getElementById("lo-mine"), mineList = document.getElementById("lo-mine-list");
+    var mineCount = document.getElementById("lo-mine-count");
+    var sort = "hot", loaded = false, undoState = null, msgTimer = 0;
+    var data = { presets: [], me: null, signed_in: {{ 'true' if signed_in else 'false' }} };
+
+    function el(tag, cls, text) {
+      var e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+    function post(url, fields) {
+      var body = new FormData();
+      body.append("token", TOKEN);
+      Object.keys(fields || {}).forEach(function (k) { body.append(k, fields[k]); });
+      return fetch(url, { method: "POST", body: body }).then(function (r) { return r.json(); });
+    }
+    function say(text, opts) {
+      opts = opts || {};
+      clearTimeout(msgTimer);
+      msgText.textContent = text;
+      msgUndo.hidden = !opts.undo;
+      msgLogin.hidden = !opts.login;
+      msg.hidden = false;
+      msgTimer = setTimeout(function () { msg.hidden = true; }, opts.undo ? 10000 : 6000);
+    }
+
+    // ---- 两栏 ----
+    function show(which, focus) {
+      Object.keys(tabs).forEach(function (k) {
+        var on = k === which;
+        tabs[k].setAttribute("aria-selected", on ? "true" : "false");
+        tabs[k].tabIndex = on ? 0 : -1;
+        panels[k].hidden = !on;
+      });
+      if (focus) tabs[which].focus();
+      try { history.replaceState(null, "", which === "copy" ? "#copy" : location.pathname + location.search); } catch (e) { /* 不要紧 */ }
+      if (which === "copy" && !loaded) load(false);
+    }
+    Object.keys(tabs).forEach(function (k) {
+      tabs[k].addEventListener("click", function () { show(k); });
+      tabs[k].addEventListener("keydown", function (e) {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); show(k === "mine" ? "copy" : "mine", true); }
+      });
+    });
+
+    // ---- 列表 ----
+    function load(force) {
+      loaded = true;
+      stateBox.hidden = false;
+      stateBox.setAttribute("aria-busy", "true");
+      stateText.textContent = "正在读取别的玩家分享的方案…";
+      retry.hidden = true;
+      fetch(URLS.list + "?sort=" + sort + (force ? "&force=1&t=" + encodeURIComponent(TOKEN) : "")).then(function (r) { return r.json(); }).then(function (res) {
+        stateBox.setAttribute("aria-busy", "false");
+        if (!res.ok) {
+          cards.textContent = "";
+          stateText.textContent = (res.offline ? "连不上方案分享的服务器：" : "没读到：") + res.error;
+          retry.hidden = false;
+          return;
+        }
+        data = res;
+        draw();
+      }, function () {
+        stateBox.setAttribute("aria-busy", "false");
+        stateText.textContent = "没读到（Evo 窗口和后台断开了），过一会儿再试";
+        retry.hidden = false;
+      });
+    }
+    retry.addEventListener("click", function () { load(true); });
+    function pressSort(value) {
+      sort = value;
+      document.querySelectorAll(".lo-sort button").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.sort === value ? "true" : "false"); });
+    }
+    document.querySelectorAll(".lo-sort button").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.sort === sort) return;
+        pressSort(b.dataset.sort);
+        load(false);
+      });
+    });
+
+    function chipsOf(items) {
+      var box = el("div", "lo-chips");
+      (items || []).forEach(function (it) {
+        var known = LABELS[it.id], values = it.values || {};
+        var vals = known ? known.keys.filter(function (k) { return k in values; }).map(function (k) { return values[k]; }) : [];  // 按清单的顺序（面板转发时字段会按字母排）
+        box.appendChild(el("span", "lo-chip" + (known ? "" : " lo-chip-new"),
+          known ? known.label + (vals.length ? " " + vals.join("×") : "") : it.args));
+      });
+      return box;
+    }
+    var THUMB = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v11"></path><path d="M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 7A2 2 0 0 1 17.5 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9Z"></path></svg>';
+
+    function voteButton(p, value, own) {
+      var b = el("button", "lo-vote" + (value < 0 ? " lo-vote-down" : ""));
+      b.type = "button";
+      b.innerHTML = THUMB;  // 只是图标，不含玩家写的字
+      var n = el("span", "num", String(value > 0 ? p.up : p.down));
+      b.appendChild(n);
+      var my = data.me && data.me.votes ? data.me.votes[p.id] : 0;
+      b.setAttribute("aria-pressed", my === value ? "true" : "false");
+      b.setAttribute("aria-label", (value > 0 ? "赞" : "踩") + "（现在 " + n.textContent + " 人）");
+      if (own) { b.disabled = true; b.title = "自己的方案不能投"; }
+      b.addEventListener("click", function () { vote(p, value); });
+      return b;
+    }
+
+    function draw() {
+      cards.textContent = "";
+      var mineIds = {};
+      ((data.me && data.me.presets) || []).forEach(function (p) { mineIds[p.id] = true; });
+      drawMine();
+      stateBox.hidden = data.presets.length > 0;
+      if (!data.presets.length) {
+        stateText.textContent = "还没有人分享方案。在「自己配」里选好，点「分享我的方案」，来当第一个吧";
+        return;
+      }
+      data.presets.forEach(function (p) {
+        var li = el("li", "card lo-card");
+        var head = el("div", "lo-card-head");
+        head.appendChild(el("h3", "lo-card-title", p.title));
+        if (mineIds[p.id]) head.appendChild(el("span", "lo-tag", "我的"));
+        li.appendChild(head);
+        li.appendChild(el("span", "lo-card-by", p.author ? "作者 " + p.author : "匿名"));
+        li.appendChild(chipsOf(p.items));
+        li.appendChild(el("code", "lo-card-cmd", p.command));
+        var foot = el("div", "lo-card-foot");
+        foot.appendChild(voteButton(p, 1, mineIds[p.id]));
+        foot.appendChild(voteButton(p, -1, mineIds[p.id]));
+        foot.appendChild(el("span", "grow"));
+        var take = el("button", "btn btn-primary lo-take", "抄作业");
+        take.type = "button";
+        take.setAttribute("aria-label", "抄作业：" + p.title);
+        take.addEventListener("click", function () { copyPreset(p); });
+        foot.appendChild(take);
+        li.appendChild(foot);
+        cards.appendChild(li);
+      });
+    }
+
+    var STATE_TEXT = { hidden: "被开发者藏起来了，别人看不到", buried: "踩比赞多太多，自动藏起来了", banned: "你暂时不能分享，别人看不到" };
+    var NAME_TEXT = { pending: "名字审核中", rejected: "名字没通过审核" };
+    function drawMine() {
+      var mine = (data.me && data.me.presets) || [];
+      mineBox.hidden = !mine.length;
+      mineList.textContent = "";
+      mineCount.textContent = mine.length + "/" + PER;
+      mine.forEach(function (p) {
+        var li = el("li", "lo-mine-row");
+        var text = el("div", "lo-mine-text");
+        text.appendChild(el("span", "lo-mine-name", p.name || p.title));
+        var notes = [];
+        if (NAME_TEXT[p.name_state]) notes.push(NAME_TEXT[p.name_state] + (p.name_state === "pending" ? "，大家现在看到的是「" + p.title + "」" : ""));
+        if (STATE_TEXT[p.state]) notes.push(STATE_TEXT[p.state]);
+        notes.push((p.signed ? "署名" : "匿名") + " · 赞 " + p.up + " · 踩 " + p.down);
+        text.appendChild(el("span", "lo-mine-note" + (p.state ? " is-warn" : ""), notes.join("；")));
+        li.appendChild(text);
+        var del = el("button", "btn btn-danger lo-mine-del", "删除");
+        del.type = "button";
+        del.setAttribute("aria-label", "删除：" + (p.name || p.title));
+        del.addEventListener("click", function () {
+          if (!confirm("确定删除「" + (p.name || p.title) + "」吗？赞和踩也会一起没了。")) return;
+          post(URLS.base + p.id + "/delete").then(function (res) {
+            if (!res.ok) return say("没删掉：" + res.error);
+            say("删掉了");
+            load(true);
+          });
+        });
+        li.appendChild(del);
+        mineList.appendChild(li);
+      });
+    }
+
+    function vote(p, value) {
+      if (!data.signed_in) return say("登录 Evo 账户以后才能点赞、点踩", { login: true });
+      var my = (data.me && data.me.votes && data.me.votes[p.id]) || 0;
+      var next = my === value ? 0 : value;  // 再点一下取消
+      post(URLS.base + p.id + "/vote", { value: next }).then(function (res) {
+        if (!res.ok) return say("没投上：" + res.error, { login: res.code === "signed_out" });
+        p.up = res.up;
+        p.down = res.down;
+        if (data.me) {
+          data.me.votes = data.me.votes || {};
+          if (next) data.me.votes[p.id] = next; else delete data.me.votes[p.id];
+        }
+        draw();
+      });
+    }
+
+    // ---- 抄作业：复制那一行，也换进「自己配」（数字照着填，"自己加"不动），能撤销 ----
+    function copyPreset(p) {
+      var api = window.EvoLaunch, before = api.state(), next = { on: [], vals: {}, extra: before.extra, tips: before.tips }, skipped = 0;
+      Object.keys(before.vals).forEach(function (k) { next.vals[k] = before.vals[k]; });
+      (p.items || []).forEach(function (it) {
+        if (!api.has(it.id)) { skipped += 1; return; }
+        next.on.push(it.id);
+        Object.keys(it.values || {}).forEach(function (k) { next.vals[it.id + "." + k] = String(it.values[k]); });
+      });
+      api.apply(next);
+      undoState = before;
+      var tail = skipped ? "（其中 " + skipped + " 项你的 Evo 还没有，没换进来，更新 Evo 后再抄）" : "";
+      function done(ok) {
+        say((ok ? "已复制「" + p.title + "」，去 Steam 或 EA App 里粘贴就行；也换进了「自己配」里"
+          : "已换进「自己配」里，复制没成功：到「自己配」里点「复制」") + tail, { undo: true });
+      }
+      copyText(p.command).then(done);
+    }
+    // 复制一段字：先用剪贴板接口，不行就放进一个看不见的输入框、选中、用老办法复制
+    function copyText(text) {
+      function old() {
+        var box = el("textarea", "sr-only");
+        box.value = text;
+        document.body.appendChild(box);
+        box.select();
+        var ok = false;
+        try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+        box.remove();
+        return ok;
+      }
+      return (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { return true; }, old);
+    }
+    msgUndo.addEventListener("click", function () {
+      if (!undoState) return;
+      window.EvoLaunch.apply(undoState);
+      undoState = null;
+      say("撤销了：「自己配」回到了原来的样子");
+    });
+
+    // ---- 分享现在选的 ----
+    var dialog = document.getElementById("lo-share-dialog"), form = document.getElementById("lo-share-form");
+    var nameInput = document.getElementById("lo-share-name"), nameLen = document.getElementById("lo-share-len");
+    var err = document.getElementById("lo-share-err"), go = document.getElementById("lo-share-go");
+    var signNo = form.querySelector('input[name="lo-signed"][value="0"]'), signYes = document.getElementById("lo-sign-yes");
+    var signDesc = document.getElementById("lo-sign-desc"), signBase = signDesc.textContent;
+    function part(which) {
+      dialog.querySelectorAll(".lo-share-part").forEach(function (x) { x.hidden = x.dataset.part !== which; });
+    }
+    document.querySelectorAll("[data-share-open]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        err.textContent = "";
+        go.disabled = false;
+        var picked = window.EvoLaunch.picked();
+        if (!data.signed_in) part("signed-out");
+        else if (!picked.length) part("empty");
+        else {
+          part("ready");
+          document.getElementById("lo-share-n").textContent = picked.length;
+          var old = document.getElementById("lo-share-chips"), chips = chipsOf(picked);
+          chips.id = "lo-share-chips";
+          old.replaceWith(chips);
+          document.getElementById("lo-share-cmd").textContent = picked.map(function (x) { return x.args; }).join(" ");
+          var left = [];
+          if (window.EvoLaunch.tipCount()) left.push("「非官方」的 " + window.EvoLaunch.tipCount() + " 项");
+          if (window.EvoLaunch.extra()) left.push("「自己加」里写的");
+          var leftNote = document.getElementById("lo-share-extra");
+          leftNote.textContent = left.join("和") + "不会分享出去，只分享正式清单里的启动项。";
+          leftNote.hidden = !left.length;
+          var block = data.me && data.me.account ? data.me.account.name_block : "";
+          signYes.disabled = !!block;
+          if (block) signNo.checked = true;
+          signDesc.textContent = block ? (NAME_BLOCKED[block] || "你的昵称不能公开") + "，只能匿名（去账户页改个昵称就能署名）" : signBase;
+          var count = ((data.me && data.me.presets) || []).length;
+          if (count >= PER) {
+            err.textContent = "你已经分享了 " + PER + " 份，先在「抄作业」里删掉一份旧的";
+            go.disabled = true;
+          }
+        }
+        dialog.showModal();
+      });
+    });
+    dialog.querySelectorAll("[data-share-close]").forEach(function (b) { b.addEventListener("click", function () { dialog.close(); }); });
+    nameInput.addEventListener("input", function () { nameLen.textContent = Array.from(nameInput.value).length + "/" + nameInput.maxLength; });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      err.textContent = "";
+      go.disabled = true;
+      var picked = window.EvoLaunch.picked().map(function (x) { return { id: x.id, values: x.values }; });
+      var signed = form.querySelector('input[name="lo-signed"]:checked').value;
+      post(URLS.share, { name: nameInput.value.trim(), signed: signed, items: JSON.stringify(picked) }).then(function (res) {
+        go.disabled = false;
+        if (!res.ok) { err.textContent = "没分享出去：" + res.error; return; }
+        dialog.close();
+        nameInput.value = "";
+        nameLen.textContent = "0/" + nameInput.maxLength;
+        pressSort("new");
+        show("copy");
+        say(res.preset && res.preset.name_state === "pending"
+          ? "分享好了！方案名审核通过以前，大家看到的是「" + res.preset.title + "」" : "分享好了！");
+        load(true);
+      }, function () { go.disabled = false; err.textContent = "没分享出去（Evo 窗口和后台断开了），过一会儿再试"; });
+    });
+
+    if (location.hash === "#copy") show("copy");
+  })();
+</script>
+{#- 启动项页的脚本：「自己配」「抄作业」两栏切换，抄作业的列表、分享方案。
+   从 tools_launch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_tools_launch_copy_script.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

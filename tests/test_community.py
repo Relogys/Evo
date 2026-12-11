@@ -13,6 +13,8 @@
   投稿只传整理过的启动项和效果说明（空的本机挡住），服务器挡回来的说成给玩家看的话、对得上是哪一栏；投稿以后列表作废；
   赞踩删发对的请求；连不上说清楚；页面上的卡片（用户写的那句免责说明）、投稿弹窗、打开页面就读、分享时不带
 
+- 模板拆成了这些片段（只改其中某个片段时，run_all --quick 靠这一行认出来要跑这组）：`_tools_launch_mine.html`、`_tools_launch_copy.html`、`_tools_launch_dialogs.html`、`_tools_launch_pick_script.html`、`_tools_launch_copy_script.html`、`_tools_launch_tips_script.html`
+
 运行：python tests/test_community.py
 """
 
@@ -23,6 +25,7 @@ import threading
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_template
 
 import account
 import community
@@ -195,7 +198,7 @@ def checks(base):
     out["页面：署名那一项写着自己的昵称"] = "显示你的 Evo 账户昵称「黄指导」" in html
     out["页面：\"自己加\"下面提示没有的启动项到「非官方」投稿（点了打开投稿弹窗）"] = re.search(
         r'有这里没有展示的启动项？欢迎在「非官方」里<button type="button" class="lo-link-btn" data-tip-open', html) is not None
-    own = (ROOT / "panel" / "templates" / "tools_launch.html").read_text(encoding="utf-8")
+    own = panel_template("tools_launch.html")
     out["页面：玩家写的字用 textContent 放，不用 innerHTML（只有图标用：两处拇指、一处勾）"] = (
         own.count(".innerHTML") == 3 and own.count("b.innerHTML = THUMB;") == 2 and "tick.innerHTML = TICK;" in own)
     out["页面：「非官方」卡片，写着用户定的那句免责说明，有投稿按钮"] = (

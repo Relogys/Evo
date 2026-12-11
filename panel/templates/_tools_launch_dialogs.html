@@ -1,0 +1,91 @@
+<dialog class="dialog lo-share-dialog" id="lo-share-dialog" aria-labelledby="h-lo-share">
+  <form id="lo-share-form" novalidate>
+    <h2 id="h-lo-share" tabindex="-1" autofocus>分享我的方案</h2>
+    <div class="lo-share-part" data-part="signed-out" hidden>
+      <p class="dialog-desc">登录 Evo 账户以后才能分享方案、点赞、点踩。看和抄别人的方案不用登录。</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-text" data-share-close>取消</button>
+        <a class="btn btn-primary" href="{{ url_for('account.page') }}">去登录</a>
+      </div>
+    </div>
+    <div class="lo-share-part" data-part="empty" hidden>
+      <p class="dialog-desc">先在「自己配」里选好正式清单里的启动项（要填的数字填对），再来分享。「非官方」的不能分享。</p>
+      <div class="dialog-actions"><button type="button" class="btn btn-primary" data-share-close>知道了</button></div>
+    </div>
+    <div class="lo-share-part" data-part="ready" hidden>
+      <div class="lo-share-preview">
+        <span class="label">分享这些（共 <span class="num" id="lo-share-n">0</span> 项）</span>
+        <div class="lo-chips" id="lo-share-chips"></div>
+        <code class="lo-share-cmd" id="lo-share-cmd"></code>
+      </div>
+      <p class="lo-share-extra" id="lo-share-extra" hidden></p>
+      <label class="lo-share-name">
+        <span class="label">方案名（选填，最多 {{ name_max }} 个字）</span>
+        <span class="lo-share-name-row">
+          <input type="text" id="lo-share-name" maxlength="{{ name_max }}" autocomplete="off" spellcheck="false" aria-describedby="lo-share-hint">
+          <span class="muted num" id="lo-share-len" aria-hidden="true">0/{{ name_max }}</span>
+        </span>
+      </label>
+      <p class="dialog-desc lo-share-hint" id="lo-share-hint">方案名要等开发者审核过才公开；在那之前大家看到的是「昵称 的方案」，匿名的是「方案 #编号」。</p>
+      <fieldset class="choices">
+        <legend class="label lo-share-legend">署名</legend>
+        <label class="choice">
+          <input type="radio" name="lo-signed" value="0" checked>
+          <span class="choice-body"><span class="choice-title">匿名</span><span class="choice-desc">不显示你是谁</span></span>
+        </label>
+        <label class="choice" id="lo-sign-choice">
+          <input type="radio" name="lo-signed" value="1" id="lo-sign-yes">
+          <span class="choice-body"><span class="choice-title">署名</span><span class="choice-desc" id="lo-sign-desc">显示你的 Evo 账户昵称{% if nickname %}「{{ nickname }}」{% endif %}</span></span>
+        </label>
+      </fieldset>
+      <p class="lo-share-err" id="lo-share-err" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-text" data-share-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="lo-share-go">分享</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog lo-share-dialog lo-tip-dialog" id="lo-tip-dialog" aria-labelledby="h-lo-tip">
+  <form id="lo-tip-form" novalidate>
+    <h2 id="h-lo-tip" tabindex="-1" autofocus>投稿启动项</h2>
+    <div class="lo-share-part" data-tpart="signed-out" hidden>
+      <p class="dialog-desc">登录 Evo 账户以后才能投稿、点赞、点踩。看「非官方」里的启动项、把它们装进框里不用登录。</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-text" data-tip-close>取消</button>
+        <a class="btn btn-primary" href="{{ url_for('account.page') }}">去登录</a>
+      </div>
+    </div>
+    <div class="lo-share-part" data-tpart="ready" hidden>
+      <p class="dialog-desc">正式清单里没有的启动项，写清楚它有什么效果。开发者审核过才会出现在「非官方」里，由大家点赞点踩；投稿不署名。每人最多 {{ tips_per_account }} 条。</p>
+      <div class="lo-tip-field">
+        <label class="label" for="lo-tip-args">启动项</label>
+        <span class="lo-share-name-row">
+          <input type="text" id="lo-tip-args" class="lo-tip-args-input" maxlength="{{ args_max }}" autocomplete="off" spellcheck="false"
+                 placeholder="比如 +cl_xxx 1" aria-describedby="lo-tip-args-hint lo-tip-args-err">
+          <span class="muted num" id="lo-tip-args-len" aria-hidden="true">0/{{ args_max }}</span>
+        </span>
+        <span class="lo-tip-hint" id="lo-tip-args-hint">以 + 或 - 开头，只能有英文字母、数字和 + - _ . =</span>
+        <span class="lo-err" id="lo-tip-args-err"></span>
+      </div>
+      <div class="lo-tip-field">
+        <label class="label" for="lo-tip-effect">效果说明</label>
+        <span class="lo-share-name-row">
+          <input type="text" id="lo-tip-effect" maxlength="{{ effect_max }}" autocomplete="off" aria-describedby="lo-tip-effect-err"
+                 placeholder="它有什么用，比如：大厅里不再锁帧">
+          <span class="muted num" id="lo-tip-effect-len" aria-hidden="true">0/{{ effect_max }}</span>
+        </span>
+        <span class="lo-err" id="lo-tip-effect-err"></span>
+      </div>
+      <p class="lo-share-err" id="lo-tip-err" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-text" data-tip-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="lo-tip-go">投稿</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+{#- 启动项页：分享方案、投稿非官方启动项的两个弹窗。
+   从 tools_launch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_tools_launch_dialogs.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

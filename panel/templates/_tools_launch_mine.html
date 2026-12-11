@@ -1,0 +1,110 @@
+<div class="lo-layout" id="lo-panel-mine" role="tabpanel" aria-labelledby="lo-tab-mine">
+  <div class="lo-main">
+    <details class="card apex-launch-import" id="apex-steam-options"
+             data-config-url="{{ url_for('tools.local_config', scope='steam', action='action') }}" data-token="{{ token }}">
+      <summary>读取 Steam 里的启动项</summary>
+      <div class="apex-tool-bar lo-steam-tools">
+        <button class="btn" id="apex-steam-read" type="button" aria-haspopup="dialog" aria-controls="apex-steam-dialog">读取 Steam 账号</button>
+        <div id="apex-steam-controls" class="apex-tool-bar" hidden>
+          <label class="apex-tool-field">Steam 账号<select id="apex-steam-account"></select></label>
+          <button class="btn" type="button" id="apex-steam-load" disabled>读取启动项</button>
+        </div>
+        <p class="apex-tool-status" id="apex-steam-status" role="status"></p>
+      </div>
+    </details>
+    <details class="card apex-launch-import">
+      <summary>导入已有启动项</summary>
+      <form id="lo-import-form">
+        <label class="apex-tool-field">从 Steam 或 EA App 复制的启动项
+          <textarea id="lo-import" rows="2" maxlength="2000" spellcheck="false" required></textarea>
+        </label>
+        <div class="apex-tool-bar">
+          <button class="btn btn-primary" type="submit">导入并替换当前选择</button>
+          <button class="btn" type="button" id="lo-import-json">读取方案 JSON</button>
+          <input type="file" id="lo-import-file" accept=".json,application/json" hidden>
+          <p class="apex-tool-status" id="lo-import-status" role="status"></p>
+        </div>
+      </form>
+    </details>
+    {% for g in groups %}
+    <section class="card lo-group" aria-labelledby="lo-g-{{ g.id }}">
+      <h2 class="lo-group-title" id="lo-g-{{ g.id }}">{{ g.title }}</h2>
+      {% for s in g.sets %}
+      <div class="lo-set" role="group" aria-labelledby="lo-s-{{ s.id }}">
+        <h3 class="lo-set-title" id="lo-s-{{ s.id }}">{{ s.title }}<span class="lo-set-tag">选一个</span></h3>
+        {% if s.note %}<p class="lo-set-note">{% if s.note_link and s.note_link[0] in s.note %}{% set parts = s.note.split(s.note_link[0], 1) %}{{ parts[0] }}<a class="text-link" href="{{ url_for(s.note_link[1]) }}">{{ s.note_link[0] }}</a>{{ parts[1] }}{% else %}{{ s.note }}{% endif %}</p>{% endif %}
+        <div class="lo-grid">{% for o in s.options %}{{ item(o, s.id) }}{% endfor %}</div>
+      </div>
+      {% endfor %}
+      {% if g['items'] %}
+      <div class="lo-grid">{% for o in g['items'] %}{{ item(o) }}{% endfor %}</div>
+      {% endif %}
+    </section>
+    {% endfor %}
+
+    {# 非官方：网友投稿的启动项（2026-12-04 用户定的；先审后发、赞踩、踩多自动藏、开发者手动转正）。内容都是脚本画的（textContent） #}
+    <section class="card lo-group lo-tips" id="lo-tips" aria-labelledby="lo-g-tips">
+      <div class="lo-tips-head">
+        <h2 class="lo-group-title" id="lo-g-tips">非官方</h2>
+        <button type="button" class="btn lo-tip-open" data-tip-open aria-haspopup="dialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+          投稿
+        </button>
+      </div>
+      <p class="lo-tips-note">以下启动项为网友提供，不保证其有效性，获赞多的启动项将并入正式启动项。</p>
+      <div class="lo-tips-mine" id="lo-tips-mine" hidden>
+        <h3 class="lo-set-title">我投稿的 <span class="num" id="lo-tips-mine-count"></span></h3>
+        <ul class="lo-mine-list" id="lo-tips-mine-list" role="list"></ul>
+      </div>
+      <p class="lo-tips-msg" id="lo-tips-msg" role="status"></p>
+      <div class="lo-tips-state" id="lo-tips-state" aria-busy="true">
+        <p class="muted" id="lo-tips-state-text">正在读取网友提供的启动项…</p>
+        <button type="button" class="btn" id="lo-tips-retry" hidden>再试一次</button>
+      </div>
+      <div class="lo-grid" id="lo-tips-list" aria-label="网友提供的启动项"></div>
+      <details class="lo-tips-promoted" id="lo-tips-promoted" hidden>
+        <summary>转正了的 <span class="num" id="lo-tips-promoted-count"></span> 条（核实过，已经加进上面的正式清单）</summary>
+        <div class="lo-grid" id="lo-tips-promoted-list"></div>
+      </details>
+    </section>
+  </div>
+
+  <aside class="card lo-basket" aria-labelledby="lo-basket-title">
+    <div class="lo-basket-head">
+      <h2 class="lo-basket-title" id="lo-basket-title">已选 <span class="num" id="lo-count">0</span> 项</h2>
+      <div class="apex-tool-bar">
+        <button class="btn lo-clear" type="button" id="lo-import-undo" hidden>撤销导入</button>
+        <button type="button" class="btn lo-clear" id="lo-clear" disabled>清空</button>
+      </div>
+    </div>
+    <div class="lo-cmd" id="lo-cmd" data-empty="true" aria-label="拼好的启动项">还是空的：点左边的启动项，会一项一项装进这里</div>
+    <p class="lo-warn" id="lo-warn" role="status"></p>
+    <label class="lo-extra">
+      <span class="label">自己加（选填）</span>
+      <input type="text" id="lo-extra" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="别处看到的启动项，原样接在最后">
+    </label>
+    <p class="lo-extra-hint">有这里没有展示的启动项？欢迎在「非官方」里<button type="button" class="lo-link-btn" data-tip-open aria-haspopup="dialog">投稿</button></p>
+    <div class="lo-copy-row">
+      <button type="button" class="btn btn-primary lo-copy" id="lo-copy" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>
+        <span id="lo-copy-text">复制</span>
+      </button>
+      <span class="lo-copied" id="lo-copied" role="status"></span>
+      <button type="button" class="btn lo-share-open" data-share-open aria-haspopup="dialog">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"></path><path d="m7 8 5-5 5 5"></path><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"></path></svg>
+        分享我的方案
+      </button>
+    </div>
+    <div class="lo-where">
+      <h3 class="lo-where-title">贴到哪儿</h3>
+      <ol class="lo-where-list">
+        {% for name, path in where %}
+        <li><span class="lo-where-name">{{ name }}</span><span class="lo-where-path">{{ path }}</span></li>
+        {% endfor %}
+      </ol>
+    </div>
+  </aside>
+</div>
+{#- 启动项页：「自己配」一栏（左边按类别点选、Steam 读取、非官方；右边的框）。
+   从 tools_launch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_tools_launch_mine.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

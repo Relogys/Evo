@@ -30,3 +30,17 @@ def panel_css(read=None) -> str:
     if read is None:
         read = lambda name: (static / name).read_text(encoding="utf-8")
     return re.sub(r'@import url\("([^"]+)"\);[^\n]*\n', lambda m: read(m.group(1)), read("style.css"))
+
+
+def panel_template(name: str) -> str:
+    """面板模板的源码，拆出去的片段拼回原处：大模板只是入口，几段搬进了同目录的 _<页面>_*.html，
+    在原处用顶格的一行 {% include "片段" %} 放回去；这里把那一行换回片段的内容（去掉片段末尾的 {#- 说明 #}），
+    和拆开以前的那一整份一样读。"""
+    import re
+    templates = ROOT / "panel" / "templates"
+
+    def fragment(m):
+        text = panel_template(m.group(1))
+        return re.sub(r"\{#-(?:(?!#\}).)*#\}\n?\Z", "", text, flags=re.S)
+    text = (templates / name).read_text(encoding="utf-8")
+    return re.sub(r'^\{% include "(_[^"]+)" %\}\n', fragment, text, flags=re.M)

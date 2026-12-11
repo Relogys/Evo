@@ -1,0 +1,30 @@
+<section class="lo-copy-panel" id="lo-panel-copy" role="tabpanel" aria-labelledby="lo-tab-copy" hidden>
+  <div class="lo-copy-bar">
+    <div class="seg lo-sort" role="group" aria-label="排序">
+      <button type="button" data-sort="hot" aria-pressed="true">最热</button>
+      <button type="button" data-sort="new" aria-pressed="false">最新</button>
+    </div>
+    <p class="lo-copy-note muted">别的玩家分享的方案：点「抄作业」就复制好，也换进「自己配」里，还能再改。</p>
+    <button type="button" class="btn btn-primary" data-share-open aria-haspopup="dialog">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"></path><path d="m7 8 5-5 5 5"></path><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"></path></svg>
+      分享我的方案
+    </button>
+  </div>
+  <div class="banner-info lo-msg" id="lo-msg" role="status" hidden>
+    <span class="grow" id="lo-msg-text"></span>
+    <a class="btn lo-msg-btn" id="lo-msg-login" href="{{ url_for('account.page') }}" hidden>去登录</a>
+    <button type="button" class="btn lo-msg-btn" id="lo-msg-undo" hidden>撤销</button>
+  </div>
+  <section class="card lo-mine" id="lo-mine" aria-labelledby="lo-mine-title" hidden>
+    <h2 class="lo-mine-title" id="lo-mine-title">我分享的 <span class="muted num" id="lo-mine-count"></span></h2>
+    <ul class="lo-mine-list" id="lo-mine-list" role="list"></ul>
+  </section>
+  <div class="card lo-state" id="lo-state" aria-busy="true">
+    <p class="muted" id="lo-state-text">正在读取别的玩家分享的方案…</p>
+    <button type="button" class="btn" id="lo-retry" hidden>再试一次</button>
+  </div>
+  <ul class="lo-cards" id="lo-cards" role="list" aria-label="玩家分享的方案"></ul>
+</section>
+{#- 启动项页：「抄作业」一栏（玩家分享的方案列表，第一次打开这一栏时才问服务器）。
+   从 tools_launch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_tools_launch_copy.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}

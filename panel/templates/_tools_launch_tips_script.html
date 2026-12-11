@@ -1,0 +1,243 @@
+<script>
+  // 「非官方」：网友投稿的启动项（2026-12-04 用户定的）。打开页面时读一次；能点选装进框（选上的记在 EvoLaunch 里）；
+  // 登录了能点赞点踩（再点一下取消，自己投的不能投）、投稿（先审后发）、删自己投的。转正了的收在下面折叠起来，不再投票。
+  // 网友写的字（启动项、效果说明）一律用 textContent 放
+  (function () {
+    var TOKEN = {{ token|tojson }}, PER = {{ tips_per_account }}, EFFECT_MIN = {{ effect_min }};
+    var URLS = { list: "{{ url_for('tools.tips') }}", submit: "{{ url_for('tools.submit_tip') }}", base: "{{ url_for('tools.tips') }}/" };
+    var ARGS = /^[+-][A-Za-z0-9_.=+\- ]*[A-Za-z0-9_]$/;  // 同服务器（community.js 的 ARGS_CHARS）
+    var api = window.EvoLaunch;
+    var list = document.getElementById("lo-tips-list"), stateBox = document.getElementById("lo-tips-state");
+    var stateText = document.getElementById("lo-tips-state-text"), retry = document.getElementById("lo-tips-retry");
+    var msg = document.getElementById("lo-tips-msg");
+    var promoted = document.getElementById("lo-tips-promoted"), promotedList = document.getElementById("lo-tips-promoted-list");
+    var mineBox = document.getElementById("lo-tips-mine"), mineList = document.getElementById("lo-tips-mine-list");
+    var data = { tips: [], me: null, signed_in: {{ 'true' if signed_in else 'false' }} };
+    var THUMB = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v11"></path><path d="M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 7A2 2 0 0 1 17.5 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9Z"></path></svg>';
+    var TICK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 10 17.5 19 7"></path></svg>';
+
+    function el(tag, cls, text) {
+      var e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+    function post(url, fields) {
+      var body = new FormData();
+      body.append("token", TOKEN);
+      Object.keys(fields || {}).forEach(function (k) { body.append(k, fields[k]); });
+      return fetch(url, { method: "POST", body: body }).then(function (r) { return r.json(); });
+    }
+    function say(text) { msg.textContent = text; }
+    // 每人最多投几条：以服务器回的为准（服务器改了上限不用等 Evo 发版），读不到时用这一版 Evo 带的
+    function limit() { return (data.me && data.me.limits && data.me.limits.tips_per_account) || PER; }
+
+    function load(force) {
+      stateBox.hidden = false;
+      stateBox.setAttribute("aria-busy", "true");
+      stateText.textContent = "正在读取网友提供的启动项…";
+      retry.hidden = true;
+      fetch(URLS.list + (force ? "?force=1&t=" + encodeURIComponent(TOKEN) : "")).then(function (r) { return r.json(); }).then(function (res) {
+        stateBox.setAttribute("aria-busy", "false");
+        if (!res.ok) {
+          stateText.textContent = (res.offline ? "连不上服务器：" : "没读到：") + res.error + "（已经选上的照样在框里）";
+          retry.hidden = false;
+          return;
+        }
+        data = res;
+        var gone = api.syncTips(data.tips);
+        if (gone.length) say("「" + gone.join("」「") + "」已经不在「非官方」里了（可能被藏起来或删了），从框里拿掉了");
+        draw();
+      }, function () {
+        stateBox.setAttribute("aria-busy", "false");
+        stateText.textContent = "没读到（Evo 窗口和后台断开了），过一会儿再试";
+        retry.hidden = false;
+      });
+    }
+    retry.addEventListener("click", function () { load(true); });
+
+    function voteButton(t, value, own) {
+      var b = el("button", "lo-vote" + (value < 0 ? " lo-vote-down" : ""));
+      b.type = "button";
+      b.innerHTML = THUMB;  // 只是图标，不含网友写的字
+      var n = el("span", "num", String(value > 0 ? t.up : t.down));
+      b.appendChild(n);
+      var my = data.me && data.me.tip_votes ? data.me.tip_votes[t.id] : 0;
+      b.setAttribute("aria-pressed", my === value ? "true" : "false");
+      b.setAttribute("aria-label", (value > 0 ? "有效，点赞" : "没用，点踩") + "：" + t.args + "（现在 " + n.textContent + " 人）");
+      if (own) { b.disabled = true; b.title = "自己投的不能投"; }
+      b.addEventListener("click", function () { vote(t, value); });
+      return b;
+    }
+
+    // 一条：上面整块能点（装进框 / 拿出来），下面赞踩（转正了的没有）
+    function tipItem(t, mine) {
+      var box = el("div", "lo-item lo-tip");
+      box.dataset.tip = t.id;
+      var pick = el("button", "lo-pick");
+      pick.type = "button";
+      var tick = el("span", "lo-tick");
+      tick.setAttribute("aria-hidden", "true");
+      tick.innerHTML = TICK;  // 只是图标
+      pick.appendChild(tick);
+      pick.appendChild(el("code", "lo-label lo-tip-args", t.args));
+      pick.appendChild(el("span", "lo-note", t.effect));
+      pick.setAttribute("aria-label", t.args + "：" + t.effect);
+      pick.addEventListener("click", function () { api.toggleTip(t.id, t.args); });
+      box.appendChild(pick);
+      var foot = el("div", "lo-tip-foot");
+      if (t.review === "promoted") foot.appendChild(el("span", "lo-tip-badge", "已转正"));
+      else {
+        foot.appendChild(voteButton(t, 1, mine));
+        foot.appendChild(voteButton(t, -1, mine));
+      }
+      if (mine) foot.appendChild(el("span", "lo-tag", "我投的"));
+      box.appendChild(foot);
+      return box;
+    }
+
+    function markPicked() {
+      document.querySelectorAll(".lo-tip").forEach(function (box) {
+        var on = api.tipOn(Number(box.dataset.tip));
+        box.classList.toggle("on", on);
+        box.querySelector(".lo-pick").setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+    api.onTips(markPicked);
+
+    function draw() {
+      var mineIds = {};
+      ((data.me && data.me.tips) || []).forEach(function (t) { mineIds[t.id] = true; });
+      drawMine();
+      list.textContent = "";
+      promotedList.textContent = "";
+      var open = data.tips.filter(function (t) { return t.review !== "promoted"; });
+      var done = data.tips.filter(function (t) { return t.review === "promoted"; });
+      open.forEach(function (t) { list.appendChild(tipItem(t, mineIds[t.id])); });
+      done.forEach(function (t) { promotedList.appendChild(tipItem(t, mineIds[t.id])); });
+      promoted.hidden = !done.length;
+      document.getElementById("lo-tips-promoted-count").textContent = done.length;
+      stateBox.hidden = open.length > 0;
+      if (!open.length) stateText.textContent = "还没有网友提供的启动项。知道正式清单里没有的？点右上角「投稿」";
+      markPicked();
+    }
+
+    var REVIEW = { pending: "审核中，通过了才公开", rejected: "没通过审核，别人看不到", promoted: "转正了：已经加进正式清单" };
+    var STATE = { hidden: "被开发者藏起来了，别人看不到", buried: "踩比赞多太多，自动藏起来了", banned: "你暂时不能投稿，别人看不到" };
+    function drawMine() {
+      var mine = (data.me && data.me.tips) || [];
+      mineBox.hidden = !mine.length;
+      mineList.textContent = "";
+      document.getElementById("lo-tips-mine-count").textContent = mine.length + "/" + limit();
+      mine.forEach(function (t) {
+        var li = el("li", "lo-mine-row");
+        var text = el("div", "lo-mine-text");
+        text.appendChild(el("code", "lo-mine-name lo-tip-args", t.args));
+        text.appendChild(el("span", "lo-mine-note", t.effect));
+        var notes = [];
+        if (REVIEW[t.review]) notes.push(REVIEW[t.review]);
+        else notes.push("已公开");
+        if (STATE[t.state]) notes.push(STATE[t.state]);
+        if (t.review === "approved" || t.review === "promoted") notes.push("赞 " + t.up + " · 踩 " + t.down);
+        text.appendChild(el("span", "lo-mine-note" + (t.state || t.review === "rejected" ? " is-warn" : ""), notes.join("；")));
+        li.appendChild(text);
+        var del = el("button", "btn btn-danger lo-mine-del", "删除");
+        del.type = "button";
+        del.setAttribute("aria-label", "删除我投稿的：" + t.args);
+        del.addEventListener("click", function () {
+          if (!confirm("确定删除「" + t.args + "」吗？赞和踩也会一起没了。")) return;
+          post(URLS.base + t.id + "/delete").then(function (res) {
+            if (!res.ok) return say("没删掉：" + res.error);
+            say("删掉了「" + t.args + "」");
+            load(true);
+          });
+        });
+        li.appendChild(del);
+        mineList.appendChild(li);
+      });
+    }
+
+    function vote(t, value) {
+      if (!data.signed_in) return say("登录 Evo 账户以后才能点赞、点踩（在账户页登录）");
+      var my = (data.me && data.me.tip_votes && data.me.tip_votes[t.id]) || 0;
+      var next = my === value ? 0 : value;  // 再点一下取消
+      post(URLS.base + t.id + "/vote", { value: next }).then(function (res) {
+        if (!res.ok) return say("没投上：" + res.error);
+        say("");
+        t.up = res.up;
+        t.down = res.down;
+        if (data.me) {
+          data.me.tip_votes = data.me.tip_votes || {};
+          if (next) data.me.tip_votes[t.id] = next; else delete data.me.tip_votes[t.id];
+        }
+        draw();
+      });
+    }
+
+    // ---- 投稿 ----
+    var dialog = document.getElementById("lo-tip-dialog"), form = document.getElementById("lo-tip-form");
+    var argsIn = document.getElementById("lo-tip-args"), effectIn = document.getElementById("lo-tip-effect");
+    var argsErr = document.getElementById("lo-tip-args-err"), effectErr = document.getElementById("lo-tip-effect-err");
+    var err = document.getElementById("lo-tip-err"), go = document.getElementById("lo-tip-go");
+    function part(which) { dialog.querySelectorAll("[data-tpart]").forEach(function (x) { x.hidden = x.dataset.tpart !== which; }); }
+    function fieldError(input, box, text) {
+      box.textContent = text || "";
+      input.setAttribute("aria-invalid", text ? "true" : "false");
+    }
+    function counts() {
+      document.getElementById("lo-tip-args-len").textContent = Array.from(argsIn.value).length + "/" + argsIn.maxLength;
+      document.getElementById("lo-tip-effect-len").textContent = Array.from(effectIn.value).length + "/" + effectIn.maxLength;
+    }
+    [argsIn, effectIn].forEach(function (x) { x.addEventListener("input", counts); });
+    document.querySelectorAll("[data-tip-open]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        err.textContent = "";
+        fieldError(argsIn, argsErr, "");
+        fieldError(effectIn, effectErr, "");
+        go.disabled = false;
+        if (!data.signed_in) part("signed-out");
+        else {
+          part("ready");
+          var count = ((data.me && data.me.tips) || []).length;
+          if (count >= limit()) {
+            err.textContent = "你已经投了 " + limit() + " 条，先在「我投稿的」里删掉一条";
+            go.disabled = true;
+          }
+        }
+        counts();
+        dialog.showModal();
+      });
+    });
+    dialog.querySelectorAll("[data-tip-close]").forEach(function (b) { b.addEventListener("click", function () { dialog.close(); }); });
+    var ARGS_CODES = { args_bad: 1, args_long: 1, official: 1, duplicate: 1 }, EFFECT_CODES = { effect_short: 1, effect_long: 1 };
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      err.textContent = "";
+      var args = argsIn.value.trim().replace(/\s+/g, " "), effect = effectIn.value.trim().replace(/\s+/g, " ");
+      fieldError(argsIn, argsErr, !args ? "写上启动项" : ARGS.test(args) ? "" : "以 + 或 - 开头，只能有英文字母、数字和 + - _ . =");
+      fieldError(effectIn, effectErr, Array.from(effect).length < EFFECT_MIN ? "写一句它有什么用（至少 " + EFFECT_MIN + " 个字）" : "");
+      if (argsErr.textContent) { argsIn.focus(); return; }
+      if (effectErr.textContent) { effectIn.focus(); return; }
+      go.disabled = true;
+      post(URLS.submit, { args: args, effect: effect }).then(function (res) {
+        go.disabled = false;
+        if (!res.ok) {
+          if (ARGS_CODES[res.code]) { fieldError(argsIn, argsErr, res.error); argsIn.focus(); }
+          else if (EFFECT_CODES[res.code]) { fieldError(effectIn, effectErr, res.error); effectIn.focus(); }
+          else err.textContent = "没投出去：" + res.error;
+          return;
+        }
+        dialog.close();
+        argsIn.value = "";
+        effectIn.value = "";
+        say("投稿好了！开发者审核过以后，「" + args + "」会出现在这里");
+        load(true);
+      }, function () { go.disabled = false; err.textContent = "没投出去（Evo 窗口和后台断开了），过一会儿再试"; });
+    });
+
+    load(false);
+  })();
+</script>
+{#- 启动项页的脚本：「非官方」网友投稿的启动项（读取、点选、点赞点踩、投稿、删自己投的）。
+   从 tools_launch.html 拆出来的，原样搬过来没改；在那里用顶格的 {% include "_tools_launch_tips_script.html" %} 放回原处。
+   开头的减号吃掉上面多出的一个换行，拆分前后渲染出来的页面逐字节一样 #}
