@@ -1,6 +1,6 @@
 {% macro resolution_alert(status=none) %}
 <div class="banner-info cal-res-banner" role="status"{% if status %} data-cal-res-alert{% endif %}>
-  <strong>检测到游戏分辨率变更为 <span class="num" data-cal-resolution>{{ status.current_screen_size|join('×') if status and status.current_screen_size else '—' }}</span></strong>
+  <strong>当前游戏分辨率 <span class="num" data-cal-resolution>{{ status.current_screen_size|join('×') if status and status.current_screen_size else '—' }}</span></strong>
   <p>以下区域将自动重新校准，并将 OpenCV 识别区域保存到本机。</p>
   <ul class="cal-res-pending" aria-label="待重新校准区域">
     <li data-cal-pending="summary"{% if status and 'summary' not in status.pending_types %} hidden{% endif %}>战绩总结页区域（下一局总结页）</li>
@@ -9,9 +9,13 @@
 </div>
 {% endmacro %}
 
-{% macro unadapted_aspect_alert(status=none) %}
+{% macro ranked_calibration_alert(status=none) %}
 <div class="banner-info cal-res-banner" role="status"{% if status %} data-cal-aspect-alert{% endif %}>
-  <p>检测到非官方适配画面比例 <strong class="num" data-cal-aspect-label>{{ status.detected_aspect_label if status else '—' }}</strong>，已将不匹配的旧本机校准置为不适用，请打 1 把排位赛完成大厅、对局 HUD、总结页与经验值页自动适配。</p>
+  <p>
+    <span data-cal-shifted-lobby{% if not status or not status.official_aspect_supported %} hidden{% endif %}>检测到大厅识别区域偏移。</span>
+    <span data-cal-unadapted-aspect{% if status and status.official_aspect_supported %} hidden{% endif %}>检测到非官方适配画面比例 <strong class="num" data-cal-aspect-label>{{ status.detected_aspect_label if status else '—' }}</strong>。<span data-cal-ignored-profiles{% if not status or not status.ignored_profile_count %} hidden{% endif %}>已跳过不匹配的本机校准。</span></span>
+    请打 1 把排位赛完成战绩页面适配。
+  </p>
   <ul class="cal-res-pending" aria-label="待适配页面">
     {% for key, label in (('lobby', '大厅'), ('hud', '对局 HUD'), ('summary', '总结页'), ('xp', '经验值页')) %}
     <li data-cal-core-pending="{{ key }}"{% if status and key not in status.pending_core_types %} hidden{% endif %}>{{ label }}</li>
@@ -22,7 +26,7 @@
 
 <div class="cal-notices" data-cal-status-url="{{ url_for('ui_calibration_api.onboarding_status') }}">
 {% if cal_onboarding.needs_ranked_calibration %}
-  {{ unadapted_aspect_alert(cal_onboarding) }}
+  {{ ranked_calibration_alert(cal_onboarding) }}
 {% elif cal_onboarding.should_show_onboarding %}
   <section class="card cal-onboarding" data-cal-onboarding aria-labelledby="cal-onboarding-title">
     <h2 id="cal-onboarding-title">首次使用自适应校准：请先打 1 把游戏并开 1 个箱子</h2>
@@ -58,6 +62,6 @@
   <p class="num">本局战绩区域已自动适配完成，请前往游戏内「组合包」页面开启 1 个组合包以自动完成开箱适配</p>
 </div>
 <template data-cal-res-template>{{ resolution_alert() }}</template>
-<template data-cal-aspect-template>{{ unadapted_aspect_alert() }}</template>
+<template data-cal-aspect-template>{{ ranked_calibration_alert() }}</template>
 </div>
 <script defer src="{{ url_for('static', filename='calibration_notices.js') }}"></script>

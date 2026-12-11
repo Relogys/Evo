@@ -62,9 +62,7 @@
 
 <main class="page{{ ' page-enter' if switch.enter }}">
 {% block calibration_notices %}
-{% if cal_onboarding.should_show_onboarding or cal_onboarding.resolution_changed or cal_onboarding.prompt_pack_after_match %}
 {% include "_calibration_notices.html" %}
-{% endif %}
 {% endblock %}
 {% import "_update.html" as upd with context %}
 {% if update_result %}

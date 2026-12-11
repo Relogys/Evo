@@ -548,6 +548,7 @@ def save_profile():
         profile = CalibrationProfile.from_dict(data)
         if page_type in OFFICIAL_PAGE_BOXES and profile.fields.keys() - set(EDITABLE_FIELDS[page_type]):
             return _error("识别字段必须属于当前页面")
+        profile.metadata["saved_in_calibration_center"] = True
         store.save(profile)
         count = len(store.list_backups(profile.profile_id))
     return jsonify(ok=True, profile=profile.to_dict(), backups_count=count)

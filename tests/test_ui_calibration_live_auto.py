@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import ExitStack, closing
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -27,8 +28,9 @@ import live_collect
 import screens
 import storage
 from legends import LegendDetector
-from pack_vision import PackScreenDetector
 from pack_ocr import Screen
+from pack_vision import PackScreenDetector
+from pack_watcher import PackWatcher
 from ui_calibration import (CalibrationProfile, FieldCalibration, ProfileStore, RoiResolver,
                             build_calibration_status, image_to_normalized, official_lobby_boxes,
                             official_summary_fingerprint, official_xp_boxes, set_onboarding_dismissed)
@@ -38,6 +40,7 @@ from ui_calibration.resolver import PAGE_FINGERPRINTS
 
 HD = (1920, 1080)
 QHD = (2560, 1440)
+UNADAPTED = 16 / 11
 
 
 def pack_image(size, page):
@@ -93,6 +96,104 @@ class LiveAutoTests(unittest.TestCase):
         self.enterContext(patch.object(detector.reader, "read_suffixes",
                                        side_effect=lambda key, image, **_: [labels["title"]] if image.size else []))
         return detector, labels
+
+    def observe(self, frame, *, aspect=UNADAPTED, language="en"):
+        return self.manager.on_frame(frame, language=language, aspect=aspect, inspect_video_config=False)
+
+    def test_official_native_lobby_disables_all_live_calibration(self):
+        blank = np.full((*HD[::-1], 3), 38, np.uint8)
+        old = mock_summary(blank, language="en").profile
+        old_path = self.store.save(old)
+        old_contents = old_path.read_bytes()
+        callback = self.manager.on_milestone = Mock()
+        with (patch.object(live_collect, "RoiResolver", return_value=self.resolver),
+              patch.object(live_collect, "LiveCalibrationManager", return_value=self.manager),
+              patch.object(game_lang, "choice", return_value="en"),
+              patch.object(screens.GameScreens, "detect", side_effect=["lobby", None, None, "summary", "xp"]),
+              patch.object(self.manager, "_calibrate_page", wraps=self.manager._calibrate_page) as calibrate,
+              patch.object(self.manager, "_summary_candidate") as summary,
+              patch.object(self.manager, "maybe_calibrate_xp", wraps=self.manager.maybe_calibrate_xp) as xp,
+              patch.object(self.store, "save", wraps=self.store.save) as save):
+            run_collect(["大厅", "未知1", "未知2", "总结", "经验值"], lambda _: blank, game_aspect="16:9")
+            hud, replay = Mock(), Mock()
+            self.assertFalse(self.manager.buffer_hud_frame(blank, hud=hud, in_match=True, confirmed_alive=True))
+            self.assertIsNone(self.manager.maybe_calibrate_buffered_hud(replay=replay))
+            self.assertIsNone(self.manager.maybe_calibrate_pack(blank, None, None))
+            self.manager.finish_match_calibration()
+        self.assertTrue(state.load_state(self.state_path)["official_lobby_verified"])
+        self.assertFalse(self.manager.auto_calibration_active)
+        self.assertFalse(self.resolver.resolve_summary(HD, "en", 16 / 9).active)
+        self.assertEqual(old_path.read_bytes(), old_contents)
+        self.assertEqual(self.manager._hud_frames, [])
+        self.assertIsNone(self.manager._hud_last_frame)
+        hud.spectating.assert_not_called()
+        calibrate.assert_not_called()
+        summary.assert_not_called()
+        self.assertFalse(any(item.kwargs["screen"] is None for item in xp.call_args_list))
+        save.assert_not_called()
+        replay.assert_not_called()
+        callback.assert_not_called()
+        same_shape = self.observe(blank, aspect=4 / 3)
+        self.assertFalse(same_shape["official_lobby_verified"])
+        self.assertFalse(same_shape["resolution_changed"])
+        self.manager.note_official_lobby(blank)
+        new_size = self.observe(pack_image(QHD, "other"), aspect=4 / 3)
+        self.assertFalse(new_size["official_lobby_verified"])
+        self.assertFalse(new_size["resolution_changed"])
+
+    def test_official_pack_keeps_manual_regions_and_general_fixes(self):
+        class ResizeImgError(Exception):
+            pass
+
+        size = (3840, 2160)
+        frame = np.zeros((*size[::-1], 3), np.uint8)
+        self.observe(frame, aspect=16 / 9)
+        self.manager.note_official_lobby(frame)
+        seed = mock_summary(frame, language="en").profile
+        title = (130, 130, 1000, 96)
+        field = FieldCalibration("pack_title", image_to_normalized(title, size), title, verified=True)
+        self.store.save(replace(seed, page_type="pack", source="manual", fields={"pack_title": field},
+                                official_fingerprint=state.packs_rule_fingerprint()))
+        self.assertEqual(self.resolver.resolve_pack(size).field_rois, {"pack_title": title})
+        frame[160:162, 150:591] = 255
+        engine = Mock(side_effect=ResizeImgError)
+        detector = PackScreenDetector(engine, roi_resolver=self.resolver, auto_calibrator=self.manager)
+        self.assertEqual(detector.read(frame).page, "other")
+        engine.assert_not_called()
+
+        batch = np.zeros((*HD[::-1], 3), np.uint8)
+        for y in (160, 275):
+            for x in range(60, 60 + 5 * 115, 115):
+                cv2.rectangle(batch, (x, y), (x + 98, y + 97), (255, 255, 255), 2)
+        title_ink, number_ink = (145, 145, 145), (245, 245, 245)
+        batch[387:399, 78:150] = title_ink
+        batch[419:434, 104:124] = number_ink
+        batch[419:431, 84:99] = (240, 235, 145)
+        self.observe(batch, aspect=16 / 9)
+
+        def read(_key, image, **_kwargs):
+            if (image == title_ink).all(axis=2).any():
+                return "奖励货币"
+            if (image == number_ink).all(axis=2).any():
+                return "15"
+            return ""
+
+        moment = datetime(2026, 12, 12, 12)
+        log_path = self.state_path.with_name("packs.log")
+        with closing(storage.connect(":memory:")) as conn:
+            watcher = PackWatcher(engine, conn, Mock(), log_path=log_path, roi_resolver=self.resolver,
+                                  auto_calibrator=self.manager)
+            with (patch.object(watcher.detector, "scores", return_value={"batch": 0}),
+                  patch.object(watcher.detector.reader, "read", side_effect=read),
+                  patch.object(self.manager, "maybe_calibrate_pack") as auto):
+                watcher.update(batch, moment)
+                currency = watcher.detector.last_discovered_rois["pack_reward_currency"]
+                self.assertEqual(watcher.detector.read_calibration_roi(batch, "pack_reward_currency", currency), 15)
+                auto.assert_not_called()
+        log = log_path.read_text(encoding="utf-8")
+        self.assertIn("尚未进入选择页", log)
+        self.assertIn("识别到多包奖励页", log)
+        self.assertEqual(len(self.store.list_profiles()), 1)
 
     def test_collect_uses_first_summary_rois_immediately(self):
         self.check_collect_first_summary("summary", "16:9")
@@ -240,6 +341,16 @@ class LiveAutoTests(unittest.TestCase):
         loaded_template = screens.load_template
         first_summary_box = []
         record_summary = live_collect.read_summary
+        ratio = game_aspect.CHOICES[aspect]
+        self.observe(blank, aspect=ratio)
+        seed = mock_summary(blank, language="en").profile
+        lobby = replace(seed, profile_id="auto-lobby-1920x1080-en", page_type="lobby",
+                        fields={"lobby_screen": replace(seed.fields["screen_summary"], field="lobby_screen")},
+                        official_fingerprint=PAGE_FINGERPRINTS["lobby"]("en"))
+        with patch("ui_calibration.lobby_calibrate.auto_calibrate_lobby",
+                   return_value=SimpleNamespace(mode="auto", profile=lobby)):
+            self.manager.maybe_calibrate_lobby(blank, screen=None, language="en", now_ts=0)
+            self.assertTrue(self.manager.maybe_calibrate_lobby(blank, screen=None, language="en", now_ts=1).active)
 
         def detect(detector, image):
             return {"开局": "match_start", "总结候选": initial_screen, "总结": "summary",
@@ -256,6 +367,7 @@ class LiveAutoTests(unittest.TestCase):
         with (patch.object(live_collect, "RoiResolver", return_value=self.resolver),
               patch.object(live_collect, "LiveCalibrationManager", side_effect=manager),
               patch.object(game_lang, "choice", return_value="en"),
+              patch.object(layout, "game_aspect", return_value=ratio),
               patch.object(screens.GameScreens, "detect", detect),
               patch.object(screens, "load_template", side_effect=lambda name, lang: template
                            if (name, lang) == ("summary", "en") else loaded_template(name, lang)),
@@ -343,6 +455,7 @@ class LiveAutoTests(unittest.TestCase):
         self.assertEqual(seen["detected_aspect"], ratio)
         self.assertEqual(seen["detected_aspect_label"], "16:11")
         self.assertIs(seen["official_aspect_supported"], False)
+        self.assertTrue(seen["auto_calibration_needed"])
         self.assertEqual(seen["ignored_profile_count"], 4)
         self.assertEqual(self.logs, ["检测到非官方适配画面比例 16:11（1920×1320），已将 4 份不匹配的"
                                      "本机校准配置置为不适用，请打 1 把排位赛自动完成全页面适配"])
@@ -383,7 +496,10 @@ class LiveAutoTests(unittest.TestCase):
         self.assertIs(switched["official_aspect_supported"], True)
         self.assertEqual(switched["detected_aspect_label"], "4:3")
         self.assertEqual(switched["ignored_profile_count"], 0)
-        self.assertEqual(self.resolver.resolve_summary(QHD, "en", 4 / 3).profile_ids, ("auto-summary-2560x1440-en",))
+        self.assertFalse(self.resolver.resolve_summary(QHD, "en", 4 / 3).active)
+        self.assertFalse(switched["auto_calibration_needed"])
+        self.assertFalse(switched["resolution_changed"])
+        self.assertFalse(switched["official_lobby_verified"])
 
     def test_collect_applies_fullscreen_aspect_before_screen_detection(self):
         frame = np.full((1440, 2560, 3), 38, dtype=np.uint8)
@@ -437,8 +553,11 @@ class LiveAutoTests(unittest.TestCase):
                 return None
             return float(np.shares_memory(frame, expected[name]) and detector.roi_overrides[name] == box["pixel_roi"])
 
-        self.manager.on_frame(blank, language="zh-CN", bars=margins)
+        self.manager.on_frame(blank, language="zh-CN", aspect=16 / 9, bars=margins, inspect_video_config=False)
+        self.assertFalse(self.manager.auto_calibration_active)
         with patch.object(screens.ScreenDetector, "similarity", autospec=True, side_effect=similarity) as template:
+            self.assertIsNone(self.manager.maybe_calibrate_xp(xp, screen=None, language="en"))
+            template.assert_not_called()
             for page, probe, frame, language in (
                 ("lobby", self.manager.maybe_calibrate_lobby, lobby, "zh-CN"),
                 ("xp", self.manager.maybe_calibrate_xp, xp, "en"),
@@ -457,9 +576,31 @@ class LiveAutoTests(unittest.TestCase):
                     self.assertIsNone(probe(frame, now_ts=4, **options))
                     resolved = probe(frame, now_ts=5, **options)
                     self.assertTrue(resolved.active)
+                    self.assertTrue(self.manager.auto_calibration_active)
+                    saved_state = state.load_state(self.state_path)
+                    self.assertTrue(saved_state["auto_calibration_needed"])
+                    self.assertFalse(saved_state["official_lobby_verified"])
                     self.assertGreater(ocr.call_count, 0)
                     self.assertEqual(self.manager.fitted_geometry(HD, language=language), (ratio, margins))
+        seed = mock_summary(blank, language="en")
+        field = replace(seed.profile.fields["screen_summary"], field="hud_own_legend")
+        hud = replace(seed.profile, profile_id="auto-hud-1920x1080-en", page_type="hud",
+                      official_fingerprint=PAGE_FINGERPRINTS["hud"]("en"), fields={field.field: field})
+        with (patch.object(auto_calibrate, "auto_calibrate_summary", return_value=seed),
+              patch("ui_calibration.hud_calibrate.auto_calibrate_hud",
+                    return_value=SimpleNamespace(mode="auto", profile=hud))):
+            self.assertTrue(self.manager.maybe_calibrate_summary(
+                blank, screen="summary", in_match=False, language="en").active)
+            self.assertTrue(self.manager.buffer_hud_frame(blank, hud=Mock(spectating=lambda _: False,
+                                                                         knocked=lambda _: False),
+                                                          in_match=True, confirmed_alive=True))
+            self.assertTrue(self.manager.maybe_calibrate_buffered_hud().active)
+        detector, _ = self.pack_detector()
+        self.assertEqual(detector.read(pack_image(HD, "chooser")).page, "chooser")
+        self.assertTrue(self.resolver.resolve_pack(HD).active)
         restarted = LiveCalibrationManager(self.store, state_path=self.state_path)
+        restarted.on_frame(blank, language="en", aspect=16 / 9, inspect_video_config=False)
+        self.assertTrue(restarted.auto_calibration_active)
         self.assertEqual(restarted.fitted_geometry(HD, language="en"), (ratio, margins))
         self.assertIsNone(restarted.fitted_geometry(HD, language="zh-TW"))
         self.assertIsNone(restarted.fitted_geometry(QHD, language="en"))
@@ -516,14 +657,14 @@ class LiveAutoTests(unittest.TestCase):
         callback = self.manager.on_milestone = Mock()
         for size, reward_first in ((HD, False), (QHD, True)):
             frame = np.full((*size[::-1], 3), 38, np.uint8)
-            self.manager.on_frame(frame, language="en")
+            self.observe(frame)
             seed = mock_summary(frame, language="en").profile
             anchor = seed.fields["screen_summary"]
 
             def save(page, *names):
                 fingerprint = (state.packs_rule_fingerprint() if page == "pack" else PAGE_FINGERPRINTS[page]("en"))
                 profile = replace(seed, page_type=page, profile_id=f"milestone-{page}-{size[0]}",
-                                  official_fingerprint=fingerprint,
+                                  official_fingerprint=fingerprint, game_aspect=UNADAPTED if page != "pack" else None,
                                   fields={name: replace(anchor, field=name) for name in names})
                 self.store.save(profile, overwrite=True)
                 self.manager._record_calibrated(page, profile, self.resolver.resolve_summary(size, "en"),
@@ -548,7 +689,7 @@ class LiveAutoTests(unittest.TestCase):
         self.assertEqual(callback.call_args_list, [call("core_ready", HD), call("full_ready", HD), call("full_ready", QHD)])
         restarted_callback = Mock()
         restarted = LiveCalibrationManager(self.store, state_path=self.state_path, on_milestone=restarted_callback)
-        restarted.on_frame(frame, language="en")
+        restarted.on_frame(frame, language="en", aspect=UNADAPTED, inspect_video_config=False)
         restarted_callback.assert_not_called()
 
     def test_stretched_chooser_with_overlay_learns_title_and_button(self):
@@ -561,7 +702,7 @@ class LiveAutoTests(unittest.TestCase):
         frame[58:121, 103:110] = 240
         frame[1200:1204, 1234:1804] = 225
         frame[1316:1320, 1258:1780] = (138, 136, 152)
-        self.manager.on_frame(frame, language="zh-CN", aspect=4 / 3)
+        self.observe(frame, language="zh-CN")
         with (patch.object(detector, "scores", return_value={"chooser": 0}),
               patch.object(detector.reader, "read_suffixes", side_effect=lambda key, image, **_: (
                   ["开启组合包"] if image.shape[0] == 40 else ["监控开启组合包"]))):
@@ -579,9 +720,9 @@ class LiveAutoTests(unittest.TestCase):
 
     def test_single_anchor_stays_pending_until_button_is_verified(self):
         detector, labels = self.pack_detector()
-        self.manager.on_frame(pack_image(HD, "other"), language="en")
+        self.observe(pack_image(HD, "other"))
         frame, single = (pack_image(QHD, page) for page in ("chooser", "single"))
-        self.manager.on_frame(single, language="en")
+        self.observe(single)
         self.assertEqual(detector.read(single).page, "single")
         profile = self.store.load("auto-pack-2560x1440")
         self.assertEqual(set(profile.fields), {"pack_single_anchor"})
@@ -593,7 +734,7 @@ class LiveAutoTests(unittest.TestCase):
         self.assertIn("奖励货币", status["pack_reward_missing"])
         self.assertFalse(build_calibration_status(self.store, self.state_path, screen_size=HD)["pack_single_ready"])
         self.assertIn("新增或更新：单包标题与剩余数", status["last_event"])
-        self.assertTrue(self.manager.on_frame(single)["resolution_changed"])
+        self.assertTrue(self.observe(single)["resolution_changed"])
         with patch.object(auto_calibrate, "auto_calibrate_summary", side_effect=mock_summary):
             self.assertTrue(self.manager.maybe_calibrate_summary(
                 frame, screen="summary", in_match=False, language="en").active)
@@ -620,7 +761,7 @@ class LiveAutoTests(unittest.TestCase):
     def test_first_pack_and_incremental_single_then_fast_path(self):
         detector, labels = self.pack_detector()
         chooser, single = (pack_image(HD, page) for page in ("chooser", "single"))
-        self.manager.on_frame(chooser, language="en")
+        self.observe(chooser)
         selected = detector.read(chooser)
         self.assertEqual((selected.page, selected.quantity, selected.pack_type), ("chooser", 1, "稀有"))
         first = self.store.load("auto-pack-1920x1080")
@@ -651,7 +792,7 @@ class LiveAutoTests(unittest.TestCase):
     def test_batch_reward_fields_merge_with_chooser_and_record_readiness(self):
         detector, labels = self.pack_detector()
         chooser, reward = (pack_image(QHD, page) for page in ("chooser", "batch"))
-        self.manager.on_frame(chooser, language="en")
+        self.observe(chooser)
         self.assertEqual(detector.read(chooser).page, "chooser")
         first = self.store.load("auto-pack-2560x1440")
         for n, count in enumerate((5, 3)):
@@ -704,8 +845,8 @@ class LiveAutoTests(unittest.TestCase):
 
     def test_new_readiness_keeps_summary_and_chooser_onboarding_contract(self):
         frame = np.full((*HD[::-1], 3), 38, np.uint8)
-        self.manager.on_frame(frame, language="en")
-        self.store.save(mock_summary(frame, language="en").profile)
+        self.observe(frame)
+        self.store.save(replace(mock_summary(frame, language="en").profile, game_aspect=UNADAPTED))
         detector, _ = self.pack_detector()
         detector.read(pack_image(HD, "chooser"))
         status = build_calibration_status(self.store, self.state_path)
@@ -716,7 +857,7 @@ class LiveAutoTests(unittest.TestCase):
             profile = mock_summary(frame, language="en").profile
             field = replace(profile.fields["screen_summary"], field=name)
             self.store.save(replace(profile, profile_id=f"status-{page}", page_type=page, fields={name: field},
-                                    official_fingerprint=PAGE_FINGERPRINTS[page]("en")))
+                                    official_fingerprint=PAGE_FINGERPRINTS[page]("en"), game_aspect=UNADAPTED))
         pack = self.store.load("auto-pack-1920x1080")
         seed = pack.fields["pack_title"]
         self.store.save(replace(pack, fields={**pack.fields, **{
@@ -729,7 +870,9 @@ class LiveAutoTests(unittest.TestCase):
 
     def test_pack_resolver_matches_exact_environment_and_rule_version(self):
         detector, _ = self.pack_detector()
-        detector.read(pack_image(HD, "chooser"))
+        frame = pack_image(HD, "chooser")
+        self.observe(frame)
+        detector.read(frame)
         self.assertTrue(self.resolver.resolve_pack(HD, bars=(0, 2 / HD[1], 0, 0), language="zh-TW").active)
         self.assertFalse(self.resolver.resolve_pack(HD, bars=(0, 3 / HD[1], 0, 0)).active)
         self.assertFalse(self.resolver.resolve_pack(QHD).active)
@@ -745,12 +888,12 @@ class LiveAutoTests(unittest.TestCase):
         first, second = (pack_image(size, "chooser") for size in (HD, QHD))
         with (patch.object(auto_calibrate, "auto_calibrate_summary", side_effect=mock_summary) as auto,
               patch.object(migration, "revalidate_migrated_profile", return_value=SimpleNamespace(ok=False)) as migrate):
-            self.assertFalse(self.manager.on_frame(first, language="en")["resolution_changed"])
+            self.assertFalse(self.observe(first)["resolution_changed"])
             self.assertTrue(summary(first).active)
             self.assertEqual(detector.read(first).page, "chooser")
             old_files = {path: path.read_bytes() for path in (self.store.root / "profiles").glob("*.json")}
             self.assertEqual(len(old_files), 2)
-            changed = self.manager.on_frame(second, language="en")
+            changed = self.observe(second)
             self.assertTrue(changed["resolution_changed"])
             self.assertEqual(changed["previous_screen_size"], list(HD))
             self.assertIn("待重新校准", changed["last_event"])
@@ -765,19 +908,21 @@ class LiveAutoTests(unittest.TestCase):
             self.assertEqual(status["summary_sizes"], [list(HD), list(QHD)])
             self.assertEqual(status["pack_sizes"], [list(HD), list(QHD)])
             self.assertEqual(state.load_state(self.state_path)["last_screen_size"], list(QHD))
-            self.assertFalse(self.manager.on_frame(first, language="en")["resolution_changed"])
+            self.assertFalse(self.observe(first)["resolution_changed"])
             self.assertIsNone(summary(first))
             self.assertEqual(detector.read(first).quantity, 1)
             self.assertEqual(detector.fast_path_hits, 1)
             self.assertEqual(auto.call_count, 2)
             self.assertEqual({path: path.read_bytes() for path in old_files}, old_files)
             restarted = LiveCalibrationManager(self.store, state_path=self.state_path)
-            self.assertFalse(restarted.on_frame(second)["resolution_changed"])
+            self.assertFalse(restarted.on_frame(second, aspect=UNADAPTED, inspect_video_config=False)["resolution_changed"])
             self.assertIn("已切换", state.load_state(self.state_path)["last_event"])
 
     def test_state_defaults_dynamic_path_and_light_import(self):
         status = build_calibration_status(self.store, self.state_path)
-        self.assertTrue(status["should_show_onboarding"])
+        for key in ("auto_calibration_needed", "official_lobby_verified", "official_native_active",
+                    "should_show_onboarding", "needs_ranked_calibration", "prompt_pack_after_match"):
+            self.assertFalse(status[key], key)
         self.assertEqual(status["pending_types"], ["summary", "pack"])
         with patch("paths.DATA_DIR", self.state_path.parent):
             set_onboarding_dismissed(True)
@@ -786,6 +931,13 @@ class LiveAutoTests(unittest.TestCase):
             self.assertFalse(build_calibration_status(self.store)["should_show_onboarding"])
             dynamic.write_text("{损坏", encoding="utf-8")
             self.assertEqual(state.load_state(), state.load_state(self.state_path))
+            dynamic.write_text('{"last_screen_size":[1920,1080],"detected_aspect":1.7777777778,'
+                               '"official_aspect_supported":true,"resolution_changed":true}', encoding="utf-8")
+            old = build_calibration_status(self.store)
+            self.assertTrue(old["official_native_active"])
+            self.assertFalse(old["should_show_onboarding"])
+            self.assertFalse(old["resolution_changed"])
+            self.assertFalse(old["official_lobby_verified"])
         script = ("import sys, ui_calibration, ui_calibration.state; "
                   "assert not set(sys.modules) & {'cv2', 'numpy', 'rapidocr', 'onnxruntime', 'dxcam'}")
         subprocess.run([sys.executable, "-c", script], cwd=CODE, check=True)
@@ -793,17 +945,18 @@ class LiveAutoTests(unittest.TestCase):
 
     def test_migration_projection_error_falls_back_to_auto(self):
         first, second = (np.full((h, w, 3), 38, dtype=np.uint8) for w, h in (HD, QHD))
-        self.store.save(mock_summary(first, language="en").profile)
+        self.store.save(replace(mock_summary(first, language="en").profile, game_aspect=UNADAPTED))
+        self.observe(second)
         with (patch.object(migration, "migrate_profile", side_effect=CalibrationValidationError("区域越界")),
               patch.object(auto_calibrate, "auto_calibrate_summary", side_effect=mock_summary) as auto):
             result = self.manager.maybe_calibrate_summary(second, screen="summary", in_match=False,
-                                                          language="en", aspect=4 / 3)
+                                                          language="en")
         self.assertTrue(result.active)
-        self.assertIsNone(auto.call_args.kwargs["aspect"])
+        self.assertEqual(auto.call_args.kwargs["aspect"], UNADAPTED)
 
     def test_verified_migration_short_circuits_full_summary_calibration(self):
         first, second = (np.full((h, w, 3), 38, dtype=np.uint8) for w, h in (HD, QHD))
-        self.store.save(mock_summary(first, language="en").profile)
+        self.store.save(replace(mock_summary(first, language="en").profile, game_aspect=UNADAPTED))
 
         def validate(candidate, *_args, **kwargs):
             self.assertFalse(kwargs["save_if_valid"])
@@ -812,9 +965,9 @@ class LiveAutoTests(unittest.TestCase):
 
         with (patch.object(migration, "revalidate_migrated_profile", side_effect=validate) as migrate,
               patch.object(auto_calibrate, "auto_calibrate_summary") as auto):
-            self.manager.on_frame(second, language="en")
+            self.observe(second)
             resolved = self.manager.maybe_calibrate_summary(second, screen="summary", in_match=False, language="en",
-                                                            aspect=4 / 3)
+                                                            aspect=UNADAPTED)
             self.assertTrue(resolved.active)
             migrate.assert_called_once()
             auto.assert_not_called()
@@ -822,7 +975,7 @@ class LiveAutoTests(unittest.TestCase):
         self.assertEqual({p.resolution for p in profiles}, {HD, QHD})
         saved = self.store.load(resolved.profile_ids[0])
         self.assertEqual(saved.metadata["migrated_from"], "summary-1920x1080")
-        self.assertIsNone(saved.game_aspect)
+        self.assertAlmostEqual(saved.game_aspect, UNADAPTED, places=6)
 
 
 def main():

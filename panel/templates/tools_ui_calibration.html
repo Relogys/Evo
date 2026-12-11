@@ -5,8 +5,6 @@
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='ui_calibration.css') }}">
 {% endblock %}
-{% block calibration_notices %}{% include "_calibration_notices.html" %}{% endblock %}
-
 {% block content %}
 <div id="ui-cal-app" class="ui-cal-app">
   <header class="ui-cal-heading">
@@ -16,26 +14,27 @@
 
   <section class="card ui-cal-local" aria-labelledby="ui-cal-local-title" data-cal-center-status>
     <header class="ui-cal-local-head">
-      <h2 id="ui-cal-local-title">本机自动校准状态</h2>
+      <h2 id="ui-cal-local-title">识别适配状态</h2>
       <dl class="ui-cal-env">
         <dt>当前分辨率</dt>
         <dd class="num" data-cal-center-resolution>{{ cal_onboarding.current_screen_size|join('×') if cal_onboarding.current_screen_size else '—' }}</dd>
       </dl>
-      <span class="ui-cal-aspect num{% if cal_onboarding.official_aspect_supported %} is-ready{% endif %}" data-cal-center-aspect{% if not cal_onboarding.detected_aspect_label %} hidden{% endif %}>{{ '官方已适配' if cal_onboarding.official_aspect_supported else '非官方比例 ' ~ cal_onboarding.detected_aspect_label }}</span>
+      {% set official = cal_onboarding.official_native_active %}
+      <span class="ui-cal-aspect num{% if official %} is-ready{% endif %}" data-cal-center-aspect{% if not cal_onboarding.detected_aspect_label %} hidden{% endif %}>{{ '官方已适配' if official else ('大厅偏移 ' if cal_onboarding.official_aspect_supported else '非官方比例 ') ~ cal_onboarding.detected_aspect_label }}</span>
     </header>
     <dl class="ui-cal-local-grid" aria-live="polite">
       {% for key, label in (('summary', '战绩总结页'), ('pack', '开箱页'), ('pack_reward', '组合包奖励页'),
                             ('xp', '经验值页'), ('lobby', '大厅'), ('hud', '对局界面')) %}
       {% set ready = cal_onboarding[key ~ '_ready'] %}
       {% set single_ready = key == 'pack_reward' and cal_onboarding.pack_single_ready %}
-      <div class="ui-cal-page-state{% if ready %} is-ready{% endif %}" data-cal-center-page="{{ key }}">
+      <div class="ui-cal-page-state{% if ready or official %} is-ready{% endif %}" data-cal-center-page="{{ key }}">
         <dt>{{ label }}</dt>
-        <dd class="ui-cal-state-badge" data-cal-center-badge>{{ '已校准' if ready else '单包已校准' if single_ready else '待校准' }}</dd>
+        <dd class="ui-cal-state-badge" data-cal-center-badge>{{ '已校准' if ready else '官方适配' if official else '单包已校准' if single_ready else '待校准' }}</dd>
         <dd class="num ui-cal-sizes" aria-label="已存分辨率" data-cal-sizes="{{ key }}">{{ cal_onboarding[key ~ '_sizes']|map('join', '×')|join('、') or '—' }}</dd>
         {% if key == 'pack_reward' %}
-        {% set missing = cal_onboarding.pack_reward_missing if not ready else [] %}
+        {% set missing = cal_onboarding.pack_reward_missing if not (ready or official) else [] %}
         {% set missing_text = '缺：' ~ missing|join('、') if missing else '' %}
-        {% set detail = '' if ready else missing_text if 0 < missing|length <= 2 else '待批量校准' if single_ready else '' %}
+        {% set detail = '' if ready or official else missing_text if 0 < missing|length <= 2 else '待批量校准' if single_ready else '' %}
         <dd class="ui-cal-sizes" data-cal-center-reward-detail title="{{ missing_text }}"{% if not detail %} hidden{% endif %}>{{ detail }}</dd>
         {% endif %}
       </div>

@@ -1,4 +1,4 @@
-/* 只在前台有校准提示或打开校准中心时读取本机进度。 */
+/* 回到面板时检查一次，有校准提示或打开校准中心时持续读取进度。 */
 (() => {
   const notices = document.querySelector("[data-cal-status-url]");
   const center = notices.parentElement?.querySelector("[data-cal-center-status]");
@@ -49,23 +49,25 @@
       setText(center.querySelector("[data-cal-center-resolution]"), size);
       setText(center.querySelector("[data-cal-center-event]"), status.last_event || "—");
       const aspect = center.querySelector("[data-cal-center-aspect]");
-      const supported = Boolean(status.official_aspect_supported);
+      const official = Boolean(status.official_native_active);
       aspect.hidden = !status.detected_aspect_label;
-      aspect.classList.toggle("is-ready", supported);
-      setText(aspect, supported ? "官方已适配" : `非官方比例 ${status.detected_aspect_label || "—"}`);
+      aspect.classList.toggle("is-ready", official);
+      const aspectPrefix = status.official_aspect_supported ? "大厅偏移" : "非官方比例";
+      setText(aspect, official ? "官方已适配" : `${aspectPrefix} ${status.detected_aspect_label || "—"}`);
       center.querySelectorAll("[data-cal-center-page]").forEach((page) => {
         const key = page.dataset.calCenterPage;
         const ready = Boolean(status[`${key}_ready`]);
         const sizes = status[`${key}_sizes`] || [];
         const singleReady = key === "pack_reward" && Boolean(status.pack_single_ready);
-        page.classList.toggle("is-ready", ready);
-        setText(page.querySelector("[data-cal-center-badge]"), ready ? "已校准" : singleReady ? "单包已校准" : "待校准");
+        page.classList.toggle("is-ready", ready || official);
+        const badge = ready ? "已校准" : official ? "官方适配" : singleReady ? "单包已校准" : "待校准";
+        setText(page.querySelector("[data-cal-center-badge]"), badge);
         setText(page.querySelector("[data-cal-sizes]"), sizes.map((resolution) => resolution.join("×")).join("、") || "—");
         if (key === "pack_reward") {
           const detail = page.querySelector("[data-cal-center-reward-detail]");
-          const missing = ready ? [] : (status.pack_reward_missing || []);
+          const missing = ready || official ? [] : (status.pack_reward_missing || []);
           const missingText = missing.length ? `缺：${missing.join("、")}` : "";
-          const pendingText = !ready && singleReady ? "待批量校准" : "";
+          const pendingText = !ready && !official && singleReady ? "待批量校准" : "";
           const text = missing.length <= 2 ? missingText || pendingText : pendingText;
           setText(detail, text);
           detail.hidden = !text;
@@ -81,6 +83,9 @@
         aspectAlert.setAttribute("data-cal-aspect-alert", "");
       }
       setText(aspectAlert.querySelector("[data-cal-aspect-label]"), status.detected_aspect_label || "—");
+      aspectAlert.querySelector("[data-cal-shifted-lobby]").hidden = !status.official_aspect_supported;
+      aspectAlert.querySelector("[data-cal-unadapted-aspect]").hidden = Boolean(status.official_aspect_supported);
+      aspectAlert.querySelector("[data-cal-ignored-profiles]").hidden = !status.ignored_profile_count;
       aspectAlert.querySelectorAll("[data-cal-core-pending]").forEach((item) => {
         item.hidden = !status.pending_core_types.includes(item.dataset.calCorePending);
       });
@@ -129,8 +134,8 @@
     if (!pollRequest && !dismissing && canPoll()) timer = setTimeout(poll, 5000);
   }
 
-  async function poll() {
-    if (!canPoll()) return;
+  async function poll(refresh = false) {
+    if (pollRequest || dismissing || document.visibilityState !== "visible" || (!refresh && !canPoll())) return;
     const controller = pollRequest = new AbortController();
     try {
       const status = await requestStatus(notices.dataset.calStatusUrl, { signal: controller.signal });
@@ -170,5 +175,6 @@
     if (document.visibilityState !== "visible") pollRequest?.abort();
     schedulePoll();
   });
+  window.addEventListener("focus", () => { if (!canPoll()) return poll(true); });
   schedulePoll();
 })();

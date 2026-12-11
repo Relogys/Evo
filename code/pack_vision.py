@@ -606,15 +606,16 @@ class PackScreenDetector:
                 if detected.page != "other":
                     self.fast_path_hits += 1
         calibrator = self.auto_calibrator
+        calibrating = calibrator is not None and calibrator.auto_calibration_active
         if detected.page == "other":
             self.fallback_hits += 1
-            detected = self._read_standard(frame, missing_title=calibrator is not None and not
+            detected = self._read_standard(frame, missing_title=calibrating and not
                                            {"pack_title", "pack_reward_title"} <= rois.keys(),
-                                           missing_single=calibrator is not None and "pack_single_anchor" not in rois)
+                                           missing_single=calibrating and "pack_single_anchor" not in rois)
         reward_missing = (detected.page == "batch"
                           and (not _REWARD_FIELDS <= rois.keys() or "batch" not in heirloom_rois)
                           or detected.page == "single" and detected.heirloom and "single" not in heirloom_rois)
-        if (calibrator is not None and (reward_missing or self.last_discovered_rois.keys() - rois.keys())
+        if (calibrating and (reward_missing or self.last_discovered_rois.keys() - rois.keys())
                 and is_pack_calibration_frame(detected, self.last_discovered_rois)):
             calibrator.maybe_calibrate_pack(frame, self, detected, bars=bars, aspect=aspect)
         return detected

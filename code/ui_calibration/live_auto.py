@@ -15,8 +15,8 @@ from .models import PAGE_FIELDS, SUMMARY_FIELDS, CalibrationValidationError
 from .page_calibrate import candidate_aspects, tag_auto_profile, template_screen_candidates
 from .profile_store import ProfileStore
 from .resolver import (PAGE_FINGERPRINTS, ResolvedCalibration, RoiResolver, count_inapplicable_profiles,
-                       detect_target_aspect, fullscreen_video_size, is_official_aspect, matches_environment,
-                       matches_profile_aspect)
+                       detect_target_aspect, fullscreen_video_size, is_official_aspect, is_user_calibration,
+                       matches_environment, matches_profile_aspect)
 
 HUD_FRAME_LIMIT = 3
 HUD_FRAME_SPACING = 10.0
@@ -48,6 +48,8 @@ class LiveCalibrationManager:
         self._milestones_announced = set()
         self._match_calibrated = set()
         self._state = state.load_state(state_path)
+        self._official_lobby_verified = False
+        self.resolver.allow_auto_profiles = False
         self._last_size = None
         self._last_aspect = None
         self._next_video_check = float("-inf")
@@ -74,6 +76,10 @@ class LiveCalibrationManager:
         self._hud_profiles = ()
         self._geometry_profiles = {}
         self.refresh_hud_profiles()
+
+    @property
+    def auto_calibration_active(self) -> bool:
+        return self.resolver.allow_auto_profiles
 
     def refresh_hud_profiles(self):
         """在对局外更新 HUD 和画面比例索引。"""
@@ -113,7 +119,8 @@ class LiveCalibrationManager:
         """返回当前尺寸和语言的已验证比例、黑边。查询只读内存。"""
         aspect = self._aspect_for(size, aspect)
         for profile, ratio, bars in self._geometry_profiles.get((tuple(size), language or self._language), ()):
-            if profile.profile_id not in self.resolver.suspended_profiles and matches_profile_aspect(profile, aspect):
+            if (profile.profile_id not in self.resolver.suspended_profiles and matches_profile_aspect(profile, aspect)
+                    and (self.auto_calibration_active or is_user_calibration(profile))):
                 return ratio, bars
         return None
 
@@ -135,7 +142,8 @@ class LiveCalibrationManager:
             self._summary_key = key
             self._refresh_summary = False
             if (self._summary.active and self._state["resolution_changed"]
-                    and self._state["last_screen_size"] == list(size)):
+                    and self._last_aspect is not None and state.same_capture_environment(
+                        self._state, size, self._last_aspect)):
                 pack = self.resolver.resolve_pack(size, bars=bars, aspect=aspect)
                 if state.pack_is_ready(pack):
                     self._record_resolution(size, has_summary=True, has_pack=True)
@@ -181,12 +189,16 @@ class LiveCalibrationManager:
             layout.set_game_aspect(aspect)
         if (size, ratio) == (self._last_size, self._last_aspect):
             return self._state
+        supported = is_official_aspect(ratio)
+        same_environment = state.same_capture_environment(self._state, size, ratio)
+        self._official_lobby_verified = supported and same_environment and self._state["official_lobby_verified"]
+        self.resolver.allow_auto_profiles = not supported or (
+            same_environment and self._state["auto_calibration_needed"])
+        if not same_environment:
+            self.discard_hud_frames()
+            self._match_calibrated.clear()
+        self.refresh()
         self._last_size, self._last_aspect = size, ratio
-        self.discard_hud_frames_if_size_changed(size)
-        if self._hud_environment is not None and self.target_aspect is not None:
-            buffered_aspect = self._hud_environment[3]
-            if buffered_aspect is None or abs(buffered_aspect - ratio) >= layout.SAME_ASPECT:
-                self.discard_hud_frames()
         self._page_probes.clear()
         self._last_probe = float("-inf")
         self.reset_probe_baseline()
@@ -217,6 +229,17 @@ class LiveCalibrationManager:
                 self.log(prefix + "，请打 1 把排位赛自动完成全页面适配")
         return self._state
 
+    def note_official_lobby(self, frame):
+        """只记录当前环境中由原生区域识别的大厅。"""
+        if (self.auto_calibration_active or self._official_lobby_verified or self._last_aspect is None
+                or frame is None or frame.shape[1::-1] != self._last_size):
+            return
+        try:
+            self._state = state.record_official_lobby(self.state_path)
+            self._official_lobby_verified = True
+        except OSError as exc:
+            self.log(f"无法保存官方大厅识别状态：{exc}")
+
     def _milestone_environment(self, size):
         return size, game_aspect.name(self._last_aspect or size[0] / size[1])
 
@@ -231,7 +254,7 @@ class LiveCalibrationManager:
             self._check_milestones(size, after_match=True)
 
     def _check_milestones(self, size, *, announce=True, after_match=False):
-        if self.on_milestone is None:
+        if not self.auto_calibration_active or self.on_milestone is None:
             return
         status = state.build_calibration_status(self.store, self.state_path, screen_size=size)
         environment = self._milestone_environment(size)
@@ -260,7 +283,9 @@ class LiveCalibrationManager:
         try:
             previous = self._state["last_event"]
             self._state = state.record_resolution_seen(size, has_summary=has_summary, has_pack=has_pack,
-                                                       state_path=self.state_path, aspect_detection=aspect_detection)
+                                                       state_path=self.state_path, aspect_detection=aspect_detection,
+                                                       auto_calibration_needed=self.auto_calibration_active,
+                                                       official_lobby_verified=self._official_lobby_verified)
             event = self._state["last_event"]
             if event and event != previous:
                 suffix = "，将在下一局总结页或下次开箱时校准" if self._state["resolution_changed"] else ""
@@ -268,11 +293,11 @@ class LiveCalibrationManager:
         except OSError as exc:
             self.log(f"无法保存分辨率校准状态：{exc}")
 
-    def _record_calibrated(self, page_type, profile, summary, pack, *, detail=""):
+    def _record_calibrated(self, page_type, profile, summary, pack, *, detail="", activate=False):
         try:
             self._state = state.record_calibrated(page_type, profile.resolution, profile.profile_id,
                                                   has_summary=summary.active, has_pack=state.pack_is_ready(pack),
-                                                  state_path=self.state_path, detail=detail)
+                                                  state_path=self.state_path, detail=detail, activate=activate)
             self.log(self._state["last_event"])
         except OSError as exc:
             self.log(f"校准配置已保存，无法更新状态：{exc}")
@@ -329,9 +354,14 @@ class LiveCalibrationManager:
 
     def _save_page_profile(self, profile):
         existing = self.store.load(profile.profile_id)
-        if existing is not None and (existing.source != "auto" or existing.page_type != profile.page_type
+        if existing is not None and (existing.source != "auto" or is_user_calibration(existing)
+                                     or existing.page_type != profile.page_type
                                      or not matches_profile_aspect(existing, profile.game_aspect)):
             return False
+        if "saved_in_calibration_center" in profile.metadata:
+            metadata = dict(profile.metadata)
+            del metadata["saved_in_calibration_center"]
+            profile = replace(profile, metadata=metadata)
         self.store.save(profile, overwrite=existing is not None)
         return True
 
@@ -345,6 +375,8 @@ class LiveCalibrationManager:
 
     def maybe_calibrate_summary(self, frame, *, screen, in_match, language, bars=None, aspect=None,
                                 now_ts=None) -> ResolvedCalibration | None:
+        if not self.auto_calibration_active:
+            return None
         if in_match:
             self.reset_probe_baseline()
             return None
@@ -390,6 +422,8 @@ class LiveCalibrationManager:
             return None
 
     def maybe_calibrate_pack(self, frame, detector, detected, *, bars=None, aspect=None) -> ResolvedCalibration | None:
+        if not self.auto_calibration_active:
+            return None
         from .pack_calibrate import PACK_FIELD_LABELS, calibrate_pack_frame
 
         size = frame.shape[1], frame.shape[0]
@@ -461,7 +495,7 @@ class LiveCalibrationManager:
         return stable
 
     def _calibrate_page(self, page, frame, calibrate, *, language, bars, aspect, now_ts=None, force=False,
-                        unknown_screen=False):
+                        unknown_screen=False, activate=False):
         if frame is None:
             return None
         now_ts = time.monotonic() if now_ts is None else now_ts
@@ -486,11 +520,13 @@ class LiveCalibrationManager:
             profile = tag_auto_profile(profile, aspect)
             if not self._save_page_profile(profile):
                 return None
+            if activate:
+                self.resolver.allow_auto_profiles = True
             self.refresh()
-            aspect = self._use_learned_aspect(frame, profile, aspect, detected_bars)
             summary = self._resolve_summary(size, language, aspect, detected_bars)
             pack = self.resolver.resolve_pack(size, bars=detected_bars, aspect=aspect)
-            self._record_calibrated(page, profile, summary, pack)
+            self._record_calibrated(page, profile, summary, pack, activate=activate)
+            aspect = self._use_learned_aspect(frame, profile, aspect, detected_bars)
             resolved = resolve(size, language, aspect, detected_bars)
             return resolved if resolved.active else None
         except (OSError, CalibrationValidationError) as exc:
@@ -500,16 +536,24 @@ class LiveCalibrationManager:
     def maybe_calibrate_lobby(self, frame, *, screen, language, bars=None, aspect=None, now_ts=None):
         if screen not in (None, "lobby", "lobby_pubs", "lobby_s30"):
             return None
+        activate = not self.auto_calibration_active
+        if activate:
+            if screen == "lobby":
+                self.note_official_lobby(frame)
+                return None
+            if (screen is not None or self._official_lobby_verified or self._last_aspect is None
+                    or frame is None or frame.shape[1::-1] != self._last_size):
+                return None
         from .lobby_calibrate import auto_calibrate_lobby
 
         unknown = screen is None
         return self._calibrate_page("lobby", frame,
                                     lambda **opts: auto_calibrate_lobby(frame, require_template=unknown, **opts),
                                     language=language or self._language, aspect=aspect, bars=bars, now_ts=now_ts,
-                                    unknown_screen=unknown)
+                                    unknown_screen=unknown, activate=activate)
 
     def maybe_calibrate_xp(self, frame, *, screen, language, bars=None, aspect=None, now_ts=None, exiting=False):
-        if screen not in (None, "xp"):
+        if not self.auto_calibration_active or screen not in (None, "xp"):
             return None
         from .xp_calibrate import auto_calibrate_xp
 
@@ -531,11 +575,11 @@ class LiveCalibrationManager:
     def buffer_hud_frame(self, frame, *, hud, in_match, confirmed_alive=False, spectating=False, knocked=False,
                          language=None, bars=None, aspect=None, now_ts=None):
         """只用内存内的模板，留三张间隔采样和一张最近的存活截图。"""
-        if frame is None:
+        if not self.auto_calibration_active or frame is None:
             return False
         size = frame.shape[1], frame.shape[0]
         self.discard_hud_frames_if_size_changed(size)
-        if not in_match or spectating or knocked:
+        if size != self._last_size or not in_match or spectating or knocked:
             return False
         language = language or self._language
         aspect = self._aspect_for(size, aspect)
@@ -580,6 +624,8 @@ class LiveCalibrationManager:
 
     def maybe_calibrate_buffered_hud(self, *, language=None, bars=None, aspect=None, now_ts=None, replay=None):
         """赛后保存校准并回读末帧，无论结果如何都释放截图。"""
+        if not self.auto_calibration_active:
+            return None
         replay_frame = self._hud_last_frame
         if replay_frame is None:
             return None

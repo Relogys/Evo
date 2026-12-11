@@ -101,17 +101,21 @@ class HudCalibrationTests(unittest.TestCase):
             engine = Mock(wraps=self.engine)
             hud = Hud(engine)
             manager = LiveCalibrationManager(store, engine=engine, state_path=root / "state.json")
+            ratio = 16 / 11
+            self.enterContext(patch.multiple(layout, _game_aspect=None, _bars=None))
+            manager.on_frame(self.frame, aspect=ratio, inspect_video_config=False)
             with (patch.object(store, "revision_token", side_effect=AssertionError("对局中读取配置仓库")),
                   patch.object(store, "save", side_effect=AssertionError("对局中保存配置")),
                   patch("ui_calibration.hud_calibrate.auto_calibrate_hud",
                         side_effect=AssertionError("对局中拟合 HUD"))):
                 def buffer(frame, tick, **opts):
-                    return manager.buffer_hud_frame(frame, hud=hud, now_ts=tick, aspect=16 / 9, **opts)
+                    return manager.buffer_hud_frame(frame, hud=hud, now_ts=tick, aspect=ratio, **opts)
 
                 self.assertFalse(buffer(self.frame, 0, in_match=False))
                 self.assertFalse(buffer(self.spectate, 0, in_match=True))
                 self.assertFalse(buffer(self.knocked, 10, in_match=True))
-                self.assertIsNone(hud.own_legend(self.frame))
+                with patch.object(layout, "_game_aspect", None):
+                    self.assertIsNone(hud.own_legend(self.frame))
                 for tick in (20, 30, 40):
                     self.assertTrue(buffer(self.frame, tick, in_match=True))
                 self.assertFalse(buffer(self.frame, 42, in_match=True, confirmed_alive=True))
@@ -133,7 +137,7 @@ class HudCalibrationTests(unittest.TestCase):
             def replay(frame, *, field_rois):
                 self.assertIs(frame, manager._hud_last_frame)
                 self.assertTrue(store.list_profiles("hud")[0].verified)
-                self.assertEqual(field_rois, manager.resolver.resolve_hud(self.size, aspect=16 / 9).field_rois)
+                self.assertEqual(field_rois, manager.resolver.resolve_hud(self.size, aspect=ratio).field_rois)
                 self.assertIsNotNone(hud.own_legend(frame, field_rois))
                 self.assertEqual(hud.read_top(hud.top_snip(frame, field_rois))[0]["squads_left"], 8)
 
@@ -158,14 +162,16 @@ class HudCalibrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             manager = LiveCalibrationManager(ProfileStore(folder), state_path=Path(folder) / "state.json")
             hud = Hud(self.engine)
-            manager.buffer_hud_frame(self.frame, hud=hud, in_match=True, now_ts=0)
+            self.enterContext(patch.multiple(layout, _game_aspect=None, _bars=None))
+            manager.on_frame(self.frame, aspect=16 / 11, inspect_video_config=False)
+            self.assertTrue(manager.buffer_hud_frame(self.frame, hud=hud, in_match=True, now_ts=0))
             with (patch("ui_calibration.hud_calibrate.auto_calibrate_hud", side_effect=OSError("校准失败")),
                   patch.object(manager, "log") as log):
                 self.assertIsNone(manager.maybe_calibrate_buffered_hud())
                 log.assert_called_once()
             self.assertEqual(manager._hud_frames, [])
             self.assertIsNone(manager._hud_last_frame)
-            manager.buffer_hud_frame(self.frame, hud=hud, in_match=True, now_ts=10)
+            self.assertTrue(manager.buffer_hud_frame(self.frame, hud=hud, in_match=True, now_ts=10))
             manager.discard_hud_frames_if_size_changed((1280, 720))
             self.assertEqual(manager._hud_frames, [])
             self.assertIsNone(manager._hud_last_frame)

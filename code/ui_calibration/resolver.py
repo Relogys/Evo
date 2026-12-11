@@ -23,6 +23,12 @@ def is_official_aspect(aspect: float | None) -> bool:
             or game_aspect.WIDE[1] <= aspect <= game_aspect.WIDE[2])
 
 
+def is_user_calibration(profile) -> bool:
+    """区分实战自动保存与玩家主动保存的已验证区域。"""
+    return (profile.source in ("manual", "assisted") or profile.metadata.get("saved_in_calibration_center") is True
+            or profile.profile_id.startswith("manual-") or any(field.user_confirmed for field in profile.fields.values()))
+
+
 def fullscreen_video_size():
     """只读游戏的视频设置，仅采用有效的全屏分辨率。"""
     try:
@@ -309,6 +315,7 @@ class RoiResolver:
 
     def __init__(self, store=None):
         self.store = ProfileStore() if store is None else store
+        self.allow_auto_profiles = True
         self._revision = None
         self._profiles = []
         self.suspended_profiles: set[str] = set()
@@ -359,6 +366,8 @@ class RoiResolver:
             if profile.profile_id in self.suspended_profiles:
                 continue
             if not matches_environment(profile, page_type, resolution, language, aspect, bars, fingerprint):
+                continue
+            if not self.allow_auto_profiles and not is_user_calibration(profile):
                 continue
             contributed = False
             for name, field_cal in profile.fields.items():

@@ -139,28 +139,32 @@ class PanelTests(unittest.TestCase):
         ready = self.onboarding_status()
         state.record_calibrated(page, size, profile_id, has_summary=ready["summary_ready"], has_pack=ready["pack_ready"])
 
+    def observe_game(self, size=SIZE, *, aspect=16 / 11, auto=True):
+        ratio, label, supported = state.detect_target_aspect(size, runtime_aspect=aspect)
+        state.record_resolution_seen(size, has_summary=False, has_pack=False,
+                                     aspect_detection=(ratio, label, supported, 0), auto_calibration_needed=auto)
+
+    def save_core_profiles(self, size=SIZE, *, aspect=16 / 11):
+        for page in ("lobby", "summary", "hud", "xp"):
+            self.save_auto_profile(page, size, aspect=aspect)
+
     def test_first_open_and_onboarding_status(self):
         status = self.onboarding_status()
         self.assertIsNone(status["current_screen_size"])
-        self.assertTrue(status["should_show_onboarding"])
-        self.assertFalse(status["both_ready"])
-        for key in ("core_ready", "full_ready", "pack_any_reward_ready", "pack_single_ready", "prompt_pack_after_match"):
+        self.assertIsNone(status["detected_aspect"])
+        for key in ("auto_calibration_needed", "official_lobby_verified", "official_native_active",
+                    "should_show_onboarding", "needs_ranked_calibration", "resolution_changed", "both_ready",
+                    "core_ready", "full_ready", "pack_any_reward_ready", "pack_single_ready", "prompt_pack_after_match"):
             self.assertIs(status[key], False)
         self.assertEqual(status["pending_types"], ["summary", "pack"])
         page = self.client.get("/")
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
         main = html.split("<main ", 1)[1].split("</main>", 1)[0]
-        card = re.search(r"<section[^>]+data-cal-onboarding.*?</section>", main, re.S)[0]
-        for word in ("首次使用自适应校准：请先打 1 把游戏并开 1 个箱子", "停留 1–2 秒", "OpenCV", "OCR",
-                     "待校准（打 1 把游戏后自动完成）", "待校准（开 1 个箱子后自动完成）", "我知道了"):
-            self.assertIn(word, card)
-        self.assertIn('data-cal-dismiss', card)
-        self.assertIn(f'action="{ONBOARDING_DISMISS}"', card)
-        self.assertIn(f'name="token" value="{self.token}"', card)
-        self.assertIn(f'href="{URL}">识别校准中心</a>', card)
+        self.assertNotIn("data-cal-onboarding", main)
+        self.assertNotIn("data-cal-aspect-alert", main)
         self.assertNotIn("data-cal-res-alert", main)
-        self.assertNotRegex(card, r"(?i)\b(?:apex|legends)\b")
+        self.assertIn('data-cal-pack-prompt role="status" hidden', main)
 
         with self.app.test_request_context("/esports/test/watch"):
             watch = render_template("esports_watch.html", event={"name": "测试"}, page_data={"follow": {}},
@@ -169,7 +173,71 @@ class PanelTests(unittest.TestCase):
         self.assertNotIn("data-cal-res-alert", watch)
         self.assertNotIn("calibration_notices.js", watch)
 
+    def test_official_badges_and_explicitly_saved_regions(self):
+        from ui_calibration.live_auto import LiveCalibrationManager
+
+        frame = np.zeros((*SIZE[::-1], 3), np.uint8)
+        live = LiveCalibrationManager()
+        live.on_frame(frame, aspect=16 / 9, inspect_video_config=False)
+        live.note_official_lobby(frame)
+        self.save_auto_profile("summary", SIZE)
+        status = self.onboarding_status()
+        self.assertTrue(status["official_lobby_verified"])
+        self.assertTrue(status["official_native_active"])
+        self.assertFalse(status["summary_ready"])
+        self.assertFalse(live.resolver.resolve_summary(SIZE, "en", 16 / 9).active)
+
+        def center():
+            html = self.client.get(URL).get_data(as_text=True)
+            self.assertNotIn("data-cal-onboarding", html)
+            self.assertNotIn("data-cal-aspect-alert", html)
+            self.assertNotIn("data-cal-res-alert", html)
+            return re.search(r'<section class="card ui-cal-local".*?</section>', html, re.S)[0]
+
+        card = center()
+        self.assertEqual(card.count('data-cal-center-badge>官方适配</dd>'), 6)
+        self.assertEqual(card.count('ui-cal-page-state is-ready'), 6)
+        self.assertIn('data-cal-center-reward-detail title="" hidden>', card)
+        profile, = ProfileStore().list_profiles("summary")
+        self.result(self.post("/profile/save", profile=json.dumps(profile.to_dict())))
+        resolved = live.resolver.resolve_summary(SIZE, "en", 16 / 9)
+        self.assertEqual(resolved.field_rois, {"screen_summary": (100, 120, 220, 35)})
+        self.assertTrue(self.onboarding_status()["summary_ready"])
+        card = center()
+        self.assertEqual(card.count('data-cal-center-badge>官方适配</dd>'), 5)
+        self.assertEqual(card.count('data-cal-center-badge>已校准</dd>'), 1)
+        single = replace(profile.fields["screen_summary"], field="pack_single_anchor")
+        pack = replace(profile, page_type="pack", profile_id="saved-single", fields={single.field: single},
+                       official_fingerprint=packs_rule_fingerprint())
+        self.result(self.post("/profile/save", profile=json.dumps(pack.to_dict())))
+        card = center()
+        reward = re.search(r'data-cal-center-page="pack_reward">(.*?)</div>', card, re.S)[1]
+        self.assertIn('data-cal-center-badge>已校准</dd>', reward)
+        self.assertEqual(card.count('data-cal-center-badge>官方适配</dd>'), 4)
+
+    def test_shifted_official_lobby_shows_its_own_prompt(self):
+        self.observe_game(aspect=16 / 9)
+        self.save_auto_profile("lobby", SIZE)
+        status = self.onboarding_status()
+        self.assertTrue(status["official_aspect_supported"])
+        self.assertFalse(status["official_native_active"])
+        self.assertTrue(status["needs_ranked_calibration"])
+        html = self.client.get(URL).get_data(as_text=True)
+        banner = re.search(r'<div[^>]+data-cal-aspect-alert.*?</div>', html, re.S)[0]
+        self.assertIn('data-cal-shifted-lobby>检测到大厅识别区域偏移。', banner)
+        self.assertIn('data-cal-unadapted-aspect hidden', banner)
+        self.assertIn('data-cal-core-pending="lobby" hidden', banner)
+        self.assertIn('data-cal-center-aspect>大厅偏移 16:9<', html)
+        self.assertNotIn('data-cal-center-badge>官方适配', html)
+
     def test_dismiss_onboarding_requires_csrf_and_persists(self):
+        self.observe_game()
+        self.save_core_profiles()
+        card = self.client.get("/").get_data(as_text=True)
+        self.assertIn('data-cal-dismiss', card)
+        self.assertIn(f'action="{ONBOARDING_DISMISS}"', card)
+        self.assertIn(f'name="token" value="{self.token}"', card)
+        self.assertIn(f'href="{URL}">识别校准中心</a>', card)
         for fields in ({}, {"token": "wrong"}):
             denied = self.client.post(ONBOARDING_DISMISS, data=fields)
             self.assertEqual(denied.status_code, 403)
@@ -189,8 +257,8 @@ class PanelTests(unittest.TestCase):
         self.assertTrue(self.result(reopened)["status"]["should_show_onboarding"])
 
     def test_both_profiles_complete_onboarding_and_center_lists_saved_sizes(self):
-        state.record_resolution_seen(SIZE, has_summary=False, has_pack=False)
-        self.save_auto_profile("summary", SIZE)
+        self.observe_game()
+        self.save_core_profiles()
         status = self.onboarding_status()
         self.assertTrue(status["summary_ready"])
         self.assertFalse(status["pack_ready"])
@@ -211,7 +279,7 @@ class PanelTests(unittest.TestCase):
         self.assertNotIn("data-cal-onboarding", page)
         self.assertNotIn("data-cal-res-alert", page)
         card = re.search(r'<section class="card ui-cal-local".*?</section>', page, re.S)[0]
-        self.assertEqual(card.count('1920×1080</dd>'), 3)
+        self.assertEqual(card.count('1920×1080</dd>'), 6)
         self.assertIn('data-cal-center-status', card)
         self.assertIn('data-cal-center-aspect', card)
         self.assertIn('data-cal-center-resolution', card)
@@ -224,6 +292,7 @@ class PanelTests(unittest.TestCase):
         self.assertIn(status["last_event"], card)
 
     def test_reward_card_distinguishes_single_from_batch_calibration(self):
+        self.observe_game()
         self.save_auto_profile("pack", SIZE)
         store = ProfileStore()
         profile = store.list_profiles("pack")[0]
@@ -255,12 +324,12 @@ class PanelTests(unittest.TestCase):
 
     def test_resolution_change_after_dismissal_shows_pending_items(self):
         self.result(self.client.post(ONBOARDING_DISMISS, data={"token": self.token, "dismissed": "true"}))
-        state.record_resolution_seen(SIZE, has_summary=False, has_pack=False)
-        self.save_auto_profile("summary", SIZE)
+        self.observe_game()
+        self.save_core_profiles()
         self.save_auto_profile("pack", SIZE)
         new_size = (2560, 1440)
-        state.record_resolution_seen(new_size, has_summary=False, has_pack=False)
-        self.save_auto_profile("summary", new_size)
+        self.observe_game(new_size)
+        self.save_core_profiles(new_size)
         status = self.onboarding_status()
         self.assertTrue(status["resolution_changed"])
         self.assertFalse(status["should_show_onboarding"])
@@ -283,8 +352,8 @@ class PanelTests(unittest.TestCase):
 
     def test_pack_prompt_remains_visible_after_dismissing_onboarding(self):
         state.set_onboarding_dismissed(True)
-        state.record_resolution_seen(SIZE, has_summary=False, has_pack=False)
-        self.save_auto_profile("hud", SIZE)
+        self.observe_game()
+        self.save_core_profiles()
         status = self.onboarding_status()
         self.assertFalse(status["should_show_onboarding"])
         self.assertFalse(status["resolution_changed"])
@@ -293,14 +362,14 @@ class PanelTests(unittest.TestCase):
         self.assertNotIn("data-cal-onboarding", html)
         self.assertIn('data-cal-pack-prompt role="status">', html)
         self.save_auto_profile("pack", SIZE)
-        self.assertNotIn("data-cal-pack-prompt", self.client.get("/").get_data(as_text=True))
+        self.assertIn('data-cal-pack-prompt role="status" hidden', self.client.get("/").get_data(as_text=True))
 
     def test_unadapted_aspect_notice_after_dismissal(self):
         size, ratio = (2560, 1440), 16 / 11
         state.set_onboarding_dismissed(True)
         self.save_auto_profile("summary", size)
         state.record_resolution_seen(size, has_summary=False, has_pack=False,
-                                     aspect_detection=(ratio, "16:11", False, 1))
+                                     aspect_detection=(ratio, "16:11", False, 1), auto_calibration_needed=True)
         self.save_auto_profile("lobby", size, aspect=ratio)
         status = self.onboarding_status()
         self.assertIs(status["official_aspect_supported"], False)
@@ -341,7 +410,8 @@ function classList() {
   return list;
 }
 
-function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
+function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false,
+  hasResolutionAlert = !isOnboarding && !hasAspectAlert) {
   const makeStep = (calStep) => node({
     dataset: { calStep, pendingText: '待校准' }, textContent: '待校准', classList: classList(),
   });
@@ -350,9 +420,9 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
   const resolution = { textContent: '' };
   const pending = ['summary', 'pack'].map((calPending) => node({ dataset: { calPending } }));
   const onboarding = isOnboarding ? node({ querySelector: () => null, querySelectorAll: () => steps }) : null;
-  const alert = isOnboarding || hasAspectAlert ? null : node({
+  const alert = hasResolutionAlert ? node({
     isConnected: true, querySelector: () => resolution, querySelectorAll: () => pending,
-  });
+  }) : null;
   const centerPages = ['lobby', 'xp', 'hud', 'pack_reward'].map((calCenterPage) => {
     const badge = { textContent: '' }, sizes = { textContent: '' }, detail = { textContent: '' };
     return node({ dataset: { calCenterPage }, classList: classList(), badge, sizes, detail,
@@ -367,9 +437,13 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
     querySelectorAll: () => centerPages,
   }) : null;
   const aspectLabel = { textContent: '' };
+  const shiftedLobby = node(), unadaptedAspect = node(), ignoredProfiles = node();
   const pendingCore = ['lobby', 'hud', 'summary', 'xp'].map((calCorePending) => node({ dataset: { calCorePending } }));
   const aspectAlert = node({
-    isConnected: hasAspectAlert, querySelector: () => aspectLabel, querySelectorAll: () => pendingCore,
+    isConnected: hasAspectAlert,
+    querySelector: (selector) => ({ '[data-cal-aspect-label]': aspectLabel, '[data-cal-shifted-lobby]': shiftedLobby,
+      '[data-cal-unadapted-aspect]': unadaptedAspect, '[data-cal-ignored-profiles]': ignoredProfiles }[selector]),
+    querySelectorAll: () => pendingCore,
     setAttribute: () => {},
   });
   const aspectTemplate = { content: { firstElementChild: { cloneNode: () => aspectAlert } } };
@@ -382,7 +456,7 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
       '[data-cal-aspect-template]': aspectTemplate }[selector]),
     append: (item) => { item.isConnected = true; },
   };
-  let timer, visibilityChanged, status;
+  let timer, visibilityChanged, windowFocused, status;
   let requests = 0;
   const document = {
     visibilityState: 'hidden', querySelector: () => notices,
@@ -390,6 +464,7 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
   };
   runInNewContext(script, {
     document, AbortController, matchMedia: () => ({ matches: true }),
+    window: { addEventListener: (event, callback) => { assert.equal(event, 'focus'); windowFocused = callback; } },
     setTimeout: (callback, delay) => { assert.equal(delay, 5000); timer = callback; return 1; },
     clearTimeout: () => { timer = undefined; },
     fetch: async (url) => {
@@ -406,8 +481,12 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
     assert.equal(typeof timer, 'function');
     await timer();
   }
+  async function focus(nextStatus) {
+    status = nextStatus;
+    await windowFocused();
+  }
   return { onboarding, alert, packPrompt, steps, resolution, pending, centerPages, centerAspect, centerEvent, poll, setVisibility,
-    aspectAlert, aspectLabel, pendingCore,
+    aspectAlert, aspectLabel, pendingCore, shiftedLobby, unadaptedAspect, ignoredProfiles, focus,
     polling: () => Boolean(timer), requests: () => requests };
 }
 
@@ -445,10 +524,12 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
   assert.equal(switched.polling(), false);
 
   const aspectProgress = { ...finished, needs_ranked_calibration: true,
-    detected_aspect_label: '16:11', pending_core_types: ['hud', 'xp'] };
+    detected_aspect_label: '16:11', pending_core_types: ['hud', 'xp'], ignored_profile_count: 1 };
   const unadapted = openPage(false, false, true);
   await unadapted.poll(aspectProgress);
   assert.equal(unadapted.aspectLabel.textContent, '16:11');
+  assert.equal(unadapted.shiftedLobby.hidden, true);
+  assert.equal(unadapted.ignoredProfiles.hidden, false);
   assert.deepEqual(unadapted.pendingCore.map((item) => item.hidden), [true, false, true, false]);
   await unadapted.poll(finished);
   assert.equal(unadapted.aspectAlert.hidden, true);
@@ -458,6 +539,18 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
   await switchedAspect.poll(aspectProgress);
   assert.equal(switchedAspect.alert.hidden, true);
   assert.equal(switchedAspect.aspectAlert.isConnected, true);
+
+  const idle = openPage(false, false, false, false);
+  assert.equal(idle.polling(), false);
+  assert.equal(idle.requests(), 0);
+  await idle.focus({ ...aspectProgress, official_aspect_supported: true, detected_aspect_label: '16:9',
+    ignored_profile_count: 0 });
+  assert.equal(idle.aspectAlert.isConnected, true);
+  assert.equal(idle.shiftedLobby.hidden, false);
+  assert.equal(idle.unadaptedAspect.hidden, true);
+  assert.equal(idle.polling(), true);
+  await idle.poll(finished);
+  assert.equal(idle.polling(), false);
 
   const center = openPage(false, true);
   await center.poll({ ...finished, lobby_sizes: [[2560, 1440]], xp_sizes: [[1920, 1080]], lobby_ready: true,
@@ -478,8 +571,10 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
   assert.equal(center.centerAspect.textContent, '非官方比例 16:11');
   assert.equal(center.centerEvent.textContent, '已保存大厅校准');
   await center.poll({ ...finished, detected_aspect_label: '16:9', official_aspect_supported: true,
-    pack_single_ready: true, pack_reward_ready: true, pack_reward_missing: [] });
-  assert.equal(reward.badge.textContent, '已校准');
+    official_native_active: true, lobby_ready: true, pack_single_ready: true, pack_reward_missing: ['奖励货币'] });
+  assert.equal(center.centerPages[0].badge.textContent, '已校准');
+  assert.equal(center.centerPages[1].badge.textContent, '官方适配');
+  assert.equal(reward.badge.textContent, '官方适配');
   assert.equal(reward.classList.has('is-ready'), true);
   assert.equal(reward.detail.hidden, true);
   assert.equal(reward.detail.title, '');

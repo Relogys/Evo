@@ -1299,8 +1299,10 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
 
     def probe_unknown_page(frame, ratio, bars, tick):
         nonlocal live_cal
-        for page, probe, field in (("lobby", live_cal.maybe_calibrate_lobby, "lobby_screen"),
-                                   ("xp", live_cal.maybe_calibrate_xp, "xp_screen")):
+        probes = [("lobby", live_cal.maybe_calibrate_lobby, "lobby_screen")]
+        if live_cal.auto_calibration_active:
+            probes.append(("xp", live_cal.maybe_calibrate_xp, "xp_screen"))
+        for page, probe, field in probes:
             for candidate in season_languages():
                 calibrated = probe(frame, screen=None, language=candidate, bars=bars, aspect=ratio, now_ts=tick)
                 if calibrated is not None:
@@ -1478,9 +1480,12 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 calibrated_xp_rois = None
                 if not in_match.active and not sampled_hud and feed.fresh and not seasons.on and not packs.active:
                     if screen is None:
+                        was_calibrating = live_cal.auto_calibration_active
                         if found := probe_unknown_page(frame, game_ratio, bars, tick):
                             screen, language, rois = found
                             match_updated = False
+                            if not was_calibrating:
+                                refresh_summary_rois()
                             if language != lang:
                                 detector.lang = lang = language
                                 use_language(lang)
@@ -1490,11 +1495,14 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                             elif screen == "xp":
                                 calibrated_xp_rois = rois
                     elif screen == "lobby":
-                        calibrated = live_cal.maybe_calibrate_lobby(frame, screen=screen, language=lang, bars=bars,
-                                                                   aspect=game_ratio, now_ts=tick)
-                        if calibrated is not None:
-                            set_screen_roi(lang, calibrated, "lobby_screen")
-                            lobby_rois = calibrated.field_rois
+                        if live_cal.auto_calibration_active:
+                            calibrated = live_cal.maybe_calibrate_lobby(frame, screen=screen, language=lang, bars=bars,
+                                                                       aspect=game_ratio, now_ts=tick)
+                            if calibrated is not None:
+                                set_screen_roi(lang, calibrated, "lobby_screen")
+                                lobby_rois = calibrated.field_rois
+                        elif "lobby_screen" not in screen_rois.get(lang, {}):
+                            live_cal.note_official_lobby(frame)
                 if screen is not None or in_match.active or sampled_hud or seasons.on or packs.active:
                     live_cal.reset_page_probe_baseline()
                 if in_match.active or sampled_hud:
