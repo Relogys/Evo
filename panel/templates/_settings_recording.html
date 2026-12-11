@@ -386,7 +386,7 @@
     <div class="setting-actions">
       <form method="post" action="{{ url_for('recordings.show') }}">
         <input type="hidden" name="token" value="{{ token }}">
-        <input type="hidden" name="next" value="{{ url_for('settings') }}#h-video">
+        <input type="hidden" name="next" value="{{ url_for('settings.page') }}#h-video">
         <button type="submit" class="btn">打开文件夹</button>
       </form>
     </div>

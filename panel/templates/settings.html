@@ -37,7 +37,7 @@
           <option value="light">白天</option>
         </select>
       </div>
-      <form method="post" action="{{ url_for('sidebar_setting') }}" class="setting" id="sidebar-auto-form" data-autosave>
+      <form method="post" action="{{ url_for('settings.sidebar_setting') }}" class="setting" id="sidebar-auto-form" data-autosave>
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <label class="setting-name" for="sidebar-auto-seconds">侧边栏自动收起</label>
@@ -64,11 +64,11 @@
           {% endif %}
           {% if autostart.failed %}<div class="setting-desc update-error" id="autostart-error" role="alert">{{ autostart.failed }}</div>{% endif %}
         </div>
-        <form method="post" action="{{ url_for('autostart_setting') }}">
+        <form method="post" action="{{ url_for('settings.autostart_setting') }}">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="on" value="{{ '0' if autostart.on else '1' }}">
           <input type="hidden" name="inline" value="1">
-          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="next" value="{{ url_for('settings.page') }}">
           <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if autostart.on else 'false' }}"
                   aria-labelledby="autostart-name" {% if autostart.failed %}aria-describedby="autostart-error"{% endif %}
                   {{ 'disabled' if autostart.blocked }}>
@@ -82,9 +82,9 @@
         <div class="setting-text">
           <div class="setting-name" id="maps-name">总览页显示当前地图</div>
         </div>
-        <form method="post" action="{{ url_for('maps_setting') }}">
+        <form method="post" action="{{ url_for('settings.maps_setting') }}">
           <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="next" value="{{ url_for('settings.page') }}">
           <input type="hidden" name="on" value="{{ '0' if maps_on else '1' }}">
           <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if maps_on else 'false' }}"
                   aria-labelledby="maps-name">
@@ -99,9 +99,9 @@
         <div class="setting-text">
           <div class="setting-name" id="predator-name">总览页显示猎杀线</div>
         </div>
-        <form method="post" action="{{ url_for('predator_setting') }}">
+        <form method="post" action="{{ url_for('settings.predator_setting') }}">
           <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="next" value="{{ url_for('settings.page') }}">
           <input type="hidden" name="on" value="{{ '0' if predator_on else '1' }}">
           <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if predator_on else 'false' }}"
                   aria-labelledby="predator-name">
@@ -115,9 +115,9 @@
         <div class="setting-text">
           <div class="setting-name" id="season-cd-name">总览页显示赛季倒计时</div>
         </div>
-        <form method="post" action="{{ url_for('season_countdown_setting') }}">
+        <form method="post" action="{{ url_for('settings.season_countdown_setting') }}">
           <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="next" value="{{ url_for('settings.page') }}">
           <input type="hidden" name="on" value="{{ '0' if season_cd_on else '1' }}">
           <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if season_cd_on else 'false' }}"
                   aria-labelledby="season-cd-name">
@@ -138,7 +138,7 @@
         <div class="setting-text">
           <div class="setting-name" id="sounds-name">对局结束时的提示音</div>
         </div>
-        <form method="post" action="{{ url_for('sounds_setting') }}">
+        <form method="post" action="{{ url_for('sounds.sounds_setting') }}">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="on" value="{{ '0' if sounds_on else '1' }}">
           <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if sounds_on else 'false' }}"
@@ -149,7 +149,7 @@
         </form>
       </div>
       {% set custom = sound.pack == sound.custom %}
-      <form method="post" action="{{ url_for('sound_pack') }}" class="setting" id="sound-pack-form">
+      <form method="post" action="{{ url_for('sounds.sound_pack') }}" class="setting" id="sound-pack-form">
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <label class="setting-name" for="sound-pack">声音</label>
@@ -163,7 +163,7 @@
           <noscript><button type="submit" class="btn">保存</button></noscript>
         </div>
       </form>
-      <form method="post" action="{{ url_for('sound_volume') }}" class="setting" id="sound-volume-form">
+      <form method="post" action="{{ url_for('sounds.sound_volume') }}" class="setting" id="sound-volume-form">
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <label class="setting-name" for="sound-volume">音量</label>
@@ -190,20 +190,20 @@
           {% endif %}
         </div>
         <div class="setting-actions">
-          <form method="post" action="{{ url_for('sound_preview') }}" data-sound-preview>
+          <form method="post" action="{{ url_for('sounds.sound_preview') }}" data-sound-preview>
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="name" value="{{ one.key }}">
             <button type="submit" class="btn" aria-describedby="sound-{{ one.key }}">试听</button>
           </form>
           {% if custom %}
-          <form method="post" action="{{ url_for('sound_file') }}" enctype="multipart/form-data" data-sound-file>
+          <form method="post" action="{{ url_for('sounds.sound_file') }}" enctype="multipart/form-data" data-sound-file>
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="name" value="{{ one.key }}">
             <input type="file" name="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" hidden>
             <button type="button" class="btn" aria-describedby="sound-{{ one.key }} sound-file-{{ one.key }}">选择文件…</button>
           </form>
           {% if one.file %}
-          <form method="post" action="{{ url_for('sound_file_clear') }}">
+          <form method="post" action="{{ url_for('sounds.sound_file_clear') }}">
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="name" value="{{ one.key }}">
             <button type="submit" class="btn-text" aria-describedby="sound-{{ one.key }}">恢复默认</button>
@@ -227,7 +227,7 @@
         </div>
       </div>
       {# 游戏语言（game_lang.py）：默认自动识别；选了某种语言就只按它认。还没做好的语言显示但不能选（2026-10-24 用户决定）。记录程序每隔几秒看一眼 #}
-      <form method="post" action="{{ url_for('game_language_setting') }}" class="setting" id="language-form" data-autosave>
+      <form method="post" action="{{ url_for('settings.game_language_setting') }}" class="setting" id="language-form" data-autosave>
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <label class="setting-name" for="language-select">游戏语言</label>
@@ -245,7 +245,7 @@
         </div>
       </form>
       {# 游戏画面比例（game_aspect.py）：拉伸分辨率时截图还是显示器的比例，要另外知道游戏自己的比例。记录程序每隔几秒看一眼 #}
-      <form method="post" action="{{ url_for('game_aspect_setting') }}" class="setting" id="aspect-form" data-autosave>
+      <form method="post" action="{{ url_for('settings.game_aspect_setting') }}" class="setting" id="aspect-form" data-autosave>
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <label class="setting-name" for="aspect-select">游戏画面比例</label>
@@ -264,7 +264,7 @@
       </form>
       {# 截屏方式（2026-12-02 用户定的，wgc_capture.py）：默认截整个屏幕；只抓窗口在一些全屏、高刷新率的电脑上会让游戏卡（反馈版 #67、#78）。
          Windows 10 上只抓窗口有关不掉的黄框，不能选。名字下面不写说明（面板.md"设置名字下面不写说明"）。记录程序每隔几秒看一眼 #}
-      <form method="post" action="{{ url_for('capture_method_setting') }}" class="setting" id="capture-form" data-autosave>
+      <form method="post" action="{{ url_for('settings.capture_method_setting') }}" class="setting" id="capture-form" data-autosave>
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <label class="setting-name" for="capture-select">截屏方式</label>
@@ -279,7 +279,7 @@
         </div>
       </form>
       {# 录入历史赛季数据（2026-11-01 用户要的按钮，panel_seasons.py）：和"赛季"页面最上面同一块 #}
-      {{ import_box(season_mode(), url_for('settings'), on_settings=True) }}
+      {{ import_box(season_mode(), url_for('settings.page'), on_settings=True) }}
     </section>
 
     {# 录像（_settings_recording.html、panel_recordings.py；内测中）：开关默认关，打开以后才显示画质、硬盘上限、保存位置 #}
@@ -294,12 +294,12 @@
           <div class="setting-path">{{ data_dir }}</div>
         </div>
         <div class="setting-actions">
-          <form method="post" action="{{ url_for('open_folder') }}">
+          <form method="post" action="{{ url_for('data.open_folder') }}">
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="which" value="data">
             <button type="submit" class="btn">打开文件夹</button>
           </form>
-          <a class="btn" href="{{ url_for('export') }}">导出全部 CSV</a>
+          <a class="btn" href="{{ url_for('data.export') }}">导出全部 CSV</a>
         </div>
       </div>
       {# 更改数据位置（data_move.py）：平时收起；点了"下一步"检查过一次，回到这一页时展开、显示结果 #}
@@ -309,7 +309,7 @@
         {% if move.legacy %}
         <p class="setting-desc">数据还在 C 盘以前的默认位置。{% if move.auto_target %}Apex 没在运行时，Evo 会自动把它搬到程序旁边的 <span class="move-path">{{ move.auto_target }}</span>。{% elif move.auto_failed %}自动搬到程序旁边没成功（{{ move.auto_failed }}），可以在这里手动选一个位置。{% endif %}</p>
         {% endif %}
-        <form method="post" action="{{ url_for('check_data_move') }}" class="move-form" data-busy="正在检查…">
+        <form method="post" action="{{ url_for('data.check_data_move') }}" class="move-form" data-busy="正在检查…">
           <input type="hidden" name="token" value="{{ token }}">
           <label class="label" for="move-folder">放到哪个文件夹下面</label>
           <div class="move-input">
@@ -329,23 +329,23 @@
           {% elif c.existing %}
           <p><span class="move-path">{{ c.target }}</span> 里已经有一份 Evo 的数据（{% if c.existing.games is not none %}<span class="num">{{ c.existing.games }}</span> 局{% if c.existing.last %}，最近一局 <span class="num">{{ c.existing.last }}</span>{% endif %}{% else %}数据库读不出来{% endif %}）。两份不会合并，也不会覆盖：可以改用那份数据（现在的数据留在原处），或者换一个文件夹。</p>
           <div class="setting-actions move-actions">
-            <form method="post" action="{{ url_for('start_data_move') }}" data-busy="正在准备…" data-allow-foreground>
+            <form method="post" action="{{ url_for('data.start_data_move') }}" data-busy="正在准备…" data-allow-foreground>
               <input type="hidden" name="token" value="{{ token }}">
               <input type="hidden" name="folder" value="{{ c.chosen }}">
               <input type="hidden" name="use_existing" value="1">
               <button type="submit" class="btn btn-primary" {{ 'disabled' if move.blocked }}>改用那份数据</button>
             </form>
-            <a class="btn-text" href="{{ url_for('settings') }}">取消</a>
+            <a class="btn-text" href="{{ url_for('settings.page') }}">取消</a>
           </div>
           {% else %}
           <p>数据会搬到 <span class="move-path">{{ c.target }}</span>（{% if c.size_mb %}约 <span class="num">{{ c.size_mb }}</span> MB{% else %}不到 1 MB{% endif %}{% if c.free_gb is not none %}，那个盘还剩 <span class="num">{{ c.free_gb }}</span> GB{% endif %}）。搬的时候 Evo 会关掉再自动打开，搬好后删掉旧位置的数据{{ '（录像不搬，也不删）' if move.videos }}。</p>
           <div class="setting-actions move-actions">
-            <form method="post" action="{{ url_for('start_data_move') }}" data-busy="正在准备…" data-allow-foreground>
+            <form method="post" action="{{ url_for('data.start_data_move') }}" data-busy="正在准备…" data-allow-foreground>
               <input type="hidden" name="token" value="{{ token }}">
               <input type="hidden" name="folder" value="{{ c.chosen }}">
               <button type="submit" class="btn btn-primary" {{ 'disabled' if move.blocked }}>开始搬</button>
             </form>
-            <a class="btn-text" href="{{ url_for('settings') }}">取消</a>
+            <a class="btn-text" href="{{ url_for('settings.page') }}">取消</a>
           </div>
           {% endif %}
         </div>
@@ -368,7 +368,7 @@
           <div class="setting-path">{{ captures_dir }}</div>
         </div>
         <div class="setting-actions">
-          <form method="post" action="{{ url_for('open_folder') }}">
+          <form method="post" action="{{ url_for('data.open_folder') }}">
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="which" value="captures">
             <button type="submit" class="btn">打开文件夹</button>
@@ -385,7 +385,7 @@
             {%- endif %}
           </div>
         </div>
-        <form method="post" action="{{ url_for('keep_shots_setting') }}">
+        <form method="post" action="{{ url_for('data.keep_shots_setting') }}">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="keep" value="{{ '0' if keep_shots else '1' }}">
           {% set keep_on = keep_shots or shots_locked %}
@@ -401,7 +401,7 @@
           <div class="setting-name">删除已识别完的截图</div>
           {{ clean_desc(None, shots_locked) }}
         </div>
-        <form method="post" action="{{ url_for('clean_shots') }}" id="clean-form"
+        <form method="post" action="{{ url_for('data.clean_shots') }}" id="clean-form"
               onsubmit="return confirm(document.getElementById('clean-btn').dataset.confirm)">
           <input type="hidden" name="token" value="{{ token }}">
           {{ clean_button(None, shots_locked) }}
@@ -412,7 +412,7 @@
           <div class="setting-name">清空所有战绩</div>
           <div class="setting-desc">清空前会自动备份一份数据库；截图不会删除</div>
         </div>
-        <form method="post" action="{{ url_for('clear_data') }}"
+        <form method="post" action="{{ url_for('data.clear_data') }}"
               onsubmit="return confirm('确定清空全部 {{ total }} 局战绩吗？\n清空前会自动备份一份数据库。')">
           <input type="hidden" name="token" value="{{ token }}">
           <button type="submit" class="btn btn-danger" {{ 'disabled' if not total }}>清空数据</button>
@@ -430,10 +430,10 @@
           <div class="setting-desc">Evo 会将数据用于改进识别和统计（对局数据、电脑配置、使用情况，详见隐私政策）</div>
           {% if not stats_on %}<div class="setting-desc stats-status">已关闭：不发送任何数据</div>{% endif %}
         </div>
-        <form method="post" action="{{ url_for('telemetry_setting') }}">
+        <form method="post" action="{{ url_for('settings.telemetry_setting') }}">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="on" value="{{ '0' if stats_on else '1' }}">
-          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="next" value="{{ url_for('settings.page') }}">
           <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if stats_on else 'false' }}"
                   aria-labelledby="stats-name">
             <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
@@ -458,7 +458,7 @@
         <form method="post" action="{{ url_for('esports.follow_notify') }}">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="on" value="{{ '0' if esports_follow.notify else '1' }}">
-          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="next" value="{{ url_for('settings.page') }}">
           <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if esports_follow.notify else 'false' }}"
                   aria-labelledby="follow-notify-name">
             <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
@@ -507,10 +507,10 @@
         <div class="setting-text">
           <div class="setting-name" id="update-auto-name">自动检查新版本</div>
         </div>
-        <form method="post" action="{{ url_for('update_auto') }}">
+        <form method="post" action="{{ url_for('updates.update_auto') }}">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="auto" value="{{ '0' if update_auto else '1' }}">
-          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="next" value="{{ url_for('settings.page') }}">
           <button type="submit" class="switch" id="update-switch" role="switch"
                   aria-checked="{{ 'true' if update_auto else 'false' }}" aria-labelledby="update-auto-name">
             <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
@@ -524,7 +524,7 @@
       <div class="setting setting-block">
         <div class="setting-text">
           <div class="setting-name" id="channel-name">更新渠道</div>
-          <form method="post" action="{{ url_for('update_channel') }}" class="channel-form" id="channel-form" data-autosave
+          <form method="post" action="{{ url_for('updates.update_channel') }}" class="channel-form" id="channel-form" data-autosave
                 data-autosave-busy="正在向 Mirror酱 核对…" data-mirror-notice="{{ '0' if mirror_notice_off else '1' }}">
             <input type="hidden" name="token" value="{{ token }}">
             <fieldset class="choices" aria-labelledby="channel-name">
@@ -647,10 +647,10 @@
     </div>
   </aside>
 
-  {# 鸣谢（2026-11-07 用户要求）：特别鸣谢（打赏的人）、开发者、官方合作。名单在 panel_app.THANKS、DEVELOPERS、DATA_PARTNER，不联网；
+  {# 鸣谢（2026-11-07 用户要求）：特别鸣谢（打赏的人）、开发者、官方合作。名单在 panel_settings.THANKS、DEVELOPERS、DATA_PARTNER，不联网；
      开发者的名字点了交给系统浏览器打开 GitHub 主页；派圈助手点了弹出和右上角一样的小程序码（没有小程序码图片时只少这一个按钮）；
      APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的）点了用浏览器打开他的网站。
-     贡献者（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名（panel_app.CONTRIBUTORS，发版时数好打进安装包，不联网）；
+     贡献者（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名（panel_settings.CONTRIBUTORS，发版时数好打进安装包，不联网）；
      样子是用户从三种里选的"排行榜"（参考 React Bits 的 Spotlight Card、Animated List，代码自己写的）：一人一行 名次、头像、名字、
      PR 数，前三名金银铜，鼠标在哪行哪行亮一圈光（下面脚本里的 credit-spot）。没有头像图片时显示名字的第一个字；名单空了不显示。
      排行榜只列前 CONTRIB_TOP 名；合并过 PR 的人更多时下面一行"查看全部贡献者（还有 N 位）"（2026-12-04 用户要的），点了展开一排头像，
@@ -918,7 +918,7 @@
       form.dataset.mirrorNotice = "0";
       var body = new FormData();
       body.append("token", form.querySelector('input[name="token"]').value);
-      fetch("{{ url_for('mirror_notice_off') }}", { method: "POST", body: body });
+      fetch("{{ url_for('updates.mirror_notice_off') }}", { method: "POST", body: body });
       notice.close();
     });
     notice.addEventListener("click", function (e) { if (e.target === notice) notice.close(); });  // 点弹窗外面（背景）
@@ -996,7 +996,7 @@
     dialog.querySelectorAll("[data-logs-send]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (busy) return;
-        run("{{ url_for('send_logs_setting') }}", "正在打包、发送…", function (res) {
+        run("{{ url_for('settings.send_logs_setting') }}", "正在打包、发送…", function (res) {
           if (!res.ok) return fail("没发出去：" + res.error);
           codeEl.textContent = res.code;
           copied.textContent = res.reused ? "日志内容未变化，已复用刚发送的短码" : "";
@@ -1007,7 +1007,7 @@
     });
     dialog.querySelector("[data-logs-save]").addEventListener("click", function () {
       if (busy) return;
-      run("{{ url_for('save_logs_setting') }}", "正在导出日志文件…", function (res) {
+      run("{{ url_for('settings.save_logs_setting') }}", "正在导出日志文件…", function (res) {
         if (!res.ok) return fail("导出没成功：" + res.error);
         dialog.querySelector(".logs-path").textContent = res.path;
         note.value = "";
@@ -1052,7 +1052,7 @@
       status.textContent = "";
       var body = new FormData();
       body.append("token", "{{ token }}");
-      fetch("{{ url_for('save_logs_setting') }}", { method: "POST", body: body })
+      fetch("{{ url_for('settings.save_logs_setting') }}", { method: "POST", body: body })
         .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
         .then(function (res) {
           if (!res.ok) throw new Error(res.error || "没导出来");
@@ -1121,7 +1121,7 @@
           var body = new FormData();
           body.append("token", form.elements.token.value);
           body.append("name", "match_end");
-          return fetch("{{ url_for('sound_preview') }}", { method: "POST", body: body, headers: headers });
+          return fetch("{{ url_for('sounds.sound_preview') }}", { method: "POST", body: body, headers: headers });
         })
         .catch(function () { volumeValue.textContent = "没存上"; });
     }, 300);
@@ -1234,7 +1234,7 @@
   });
   // "截图""删除已识别完的截图"两行的数字：页面先打开，再来取，按 id 换掉"正在统计…"（_shots.html）。
   // 截图多时数一遍要一会儿，不让它挡着整页（2026-11-11）
-  fetch("{{ url_for('shots_usage') }}", { cache: "no-store" })
+  fetch("{{ url_for('data.shots_usage') }}", { cache: "no-store" })
     .then(function (r) { if (!r.ok) throw new Error(); return r.text(); })
     .then(function (html) {
       new DOMParser().parseFromString(html, "text/html").querySelectorAll("[data-shots]").forEach(function (el) {
@@ -1256,7 +1256,7 @@
       var slot = document.getElementById("finance-card");
       slot.setAttribute("aria-busy", "true");
       slot.querySelectorAll("[data-finance-load]").forEach(function (b) { b.disabled = true; b.textContent = "正在读取…"; });
-      fetch("{{ url_for('finance_card') }}" + (force ? "?load=1" : ""), { cache: "no-store" })
+      fetch("{{ url_for('settings.finance_card') }}" + (force ? "?load=1" : ""), { cache: "no-store" })
         .then(function (r) { if (!r.ok) throw new Error(); return r.text(); })
         .then(function (html) {
           new DOMParser().parseFromString(html, "text/html").querySelectorAll("[data-finance]").forEach(function (el) {

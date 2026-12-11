@@ -1,6 +1,6 @@
 {# 设置页「传到手机」弹窗，显示安卓版可扫的一次性二维码。 #}
 <dialog class="dialog cloud-dialog" id="phone-transfer-dialog" aria-labelledby="h-phone-transfer"
-        data-url="{{ url_for('phone_transfer_action') }}" data-token="{{ token }}">
+        data-url="{{ url_for('data.phone_transfer_action') }}" data-token="{{ token }}">
   <form method="dialog">
     <h2 id="h-phone-transfer">传到手机</h2>
     <p class="dialog-desc">手机和电脑连同一个 Wi-Fi，在手机上的 Evo Tracker 里打开「我的 → 扫码导入」。Windows 问要不要允许 Evo 访问网络时，请点「允许」。</p>

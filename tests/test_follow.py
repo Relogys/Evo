@@ -16,6 +16,7 @@
 运行：python tests/test_follow.py
 """
 
+import contextlib
 import re
 import tempfile
 from unittest import mock
@@ -25,6 +26,7 @@ from pathlib import Path
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import panel_app
+import panel_settings
 import storage
 from paths import PANEL_DIR
 
@@ -101,8 +103,9 @@ def main():
 
 def credits_checks(client):
     """设置页"关于 Evo"下面的鸣谢卡片（2026-11-07）：开发者 → 贡献者（2026-12-03）→ 官方合作 → 特别鸣谢。"""
-    def card(**patch):
-        with mock.patch.multiple(panel_app, **patch):
+    def card(partner_qr, **patch):  # 小程序码是每一页都有的（panel_app），鸣谢名单在设置页（panel_settings）
+        names = mock.patch.multiple(panel_settings, **patch) if patch else contextlib.nullcontext()
+        with mock.patch.object(panel_app, "partner_qr", partner_qr), names:
             page = client.get("/settings").get_data(as_text=True)
         found = re.search(r'<section class="card credits-card".*?</section>', page, re.S)
         return page, found.group(0) if found else ""
@@ -147,7 +150,7 @@ def credits_checks(client):
             -1 < credits.find(">开发者<") < credits.find(">贡献者 <small>") < credits.find(">官方合作<") < credits.find(">特别鸣谢<"),
         "开发者：只有黄指导（2026-12-03），一行头像 + 名字 + \"作者 · GitHub ↗\"，点了用浏览器打开 GitHub 主页，读屏念得出是谁":
             devs == [("https://github.com/AugustHuangMX", "黄指导（作者），用浏览器打开 GitHub 主页", "黄指导")]
-            and [d["url"] for d in panel_app.DEVELOPERS] == ["https://github.com/AugustHuangMX"]
+            and [d["url"] for d in panel_settings.DEVELOPERS] == ["https://github.com/AugustHuangMX"]
             and 'src="/static/avatars/AugustHuangMX.png"' in dev_block and "作者 · <span class=\"credit-dev-link\">GitHub ↗</span>" in dev_block,
         "贡献者（排行榜样式，2026-12-03 用户选的）：按名单的顺序一人一行，名次、头像、GitHub 用户名、合并了几个 PR，点了用浏览器打开 GitHub 主页":
             [(rank, url, name, n) for _, url, _, rank, _, name, n in rows] == [
@@ -165,7 +168,7 @@ def credits_checks(client):
         "鸣谢卡片里鼠标在哪行哪行亮一圈光（页面上有改 --mx、--my 的脚本）": "credit-spot" in page and 'setProperty("--mx"' in page,
         "合并过 PR 的不超过 5 人时没有\"查看全部贡献者\"": "contrib-more" not in credits,
         "超过 5 人：排行榜只列前五，下面\"查看全部贡献者（还有 3 位）\"，展开以后是\"收起\"（details 自带展开收起，一开始收着）":
-            len(many_rows) == panel_app.CONTRIB_TOP == 5
+            len(many_rows) == panel_settings.CONTRIB_TOP == 5
             and bool(re.search(r'<summary class="contrib-more-btn">\s*<span class="contrib-more-show">查看全部贡献者'
                                r'<span class="contrib-more-n">（还有 3 位）</span></span>\s*<span class="contrib-more-hide">收起</span>', more))
             and '<details class="contrib-more">' in more,
@@ -188,7 +191,7 @@ def credits_checks(client):
             and ">APEX DATA TOOLBOX<" in credits and ">薄荷佬<" in credits,
         "没有小程序码图片时只少派圈助手，薄荷佬照样在": ">官方合作<" in no_partner and ">派圈助手<" not in no_partner
             and "partner-link" in no_partner,
-        "特别鸣谢：名单里的名字都在、按顺序，一样大（不带字号档位）": thanks == list(panel_app.THANKS) and bool(thanks),
+        "特别鸣谢：名单里的名字都在、按顺序，一样大（不带字号档位）": thanks == list(panel_settings.THANKS) and bool(thanks),
         "名单空了不显示\"特别鸣谢\"": ">特别鸣谢<" not in no_thanks and ">开发者<" in no_thanks,
     }
 

@@ -127,7 +127,7 @@
 
   <div class="acct-col">
     {# 游戏账号（原来设置页的"账号"一栏，2026-12-01 挪到这里；不用登录也能管）：每个游戏账号一块，标题是展示名，下面写局数和用过的名字；
-       改展示名、把名字并到别的账号或拆开收在"改展示名、合并或拆开…"里（panel_app.rename_account / move_name）。
+       改展示名、把名字并到别的账号或拆开收在"改展示名、合并或拆开…"里（panel_game_accounts.rename_account / move_name）。
        待确认的（还没回答弹窗）展开着，只有一行"属于哪个账号"。两个以上时加"打开 Evo 时先看"和"删除一个游戏账号" #}
     <section class="card settings-card" aria-labelledby="h-games">
       <h2 id="h-games">游戏账号</h2>
@@ -149,7 +149,7 @@
           <summary>{{ '改展示名、合并或拆开…' if a.confirmed else '属于哪个游戏账号…' }}</summary>
           <div class="account-manage-body">
             {% if a.confirmed %}
-            <form method="post" action="{{ url_for('rename_account') }}" class="setting name-row account-display-row"
+            <form method="post" action="{{ url_for('game_accounts.rename_account') }}" class="setting name-row account-display-row"
                   id="account-display-form-{{ a.id }}" data-autosave data-autosave-done="account-saved-{{ a.id }}">
               <input type="hidden" name="token" value="{{ token }}">
               <input type="hidden" name="account" value="{{ a.id }}">
@@ -165,7 +165,7 @@
               </div>
             </form>
             {% for one in a.name_stats %}
-            <form method="post" action="{{ url_for('move_name') }}" class="setting name-row">
+            <form method="post" action="{{ url_for('game_accounts.move_name') }}" class="setting name-row">
               <input type="hidden" name="token" value="{{ token }}">
               <input type="hidden" name="name" value="{{ one.name }}">
               <div class="setting-text">
@@ -187,7 +187,7 @@
             </form>
             {% endfor %}
             {% else %}
-            <form method="post" action="{{ url_for('move_name') }}" class="setting name-row">
+            <form method="post" action="{{ url_for('game_accounts.move_name') }}" class="setting name-row">
               <input type="hidden" name="token" value="{{ token }}">
               <input type="hidden" name="name" value="{{ a.name }}">
               <div class="setting-text">
@@ -230,8 +230,8 @@
           </select>
         </div>
       </form>
-      {# 删除一个游戏账号的所有记录（2026-11-05 用户要的，比如不想要的小号；panel_app.delete_account）：先选，"删除"才能点，确认框写清楚删谁、几局 #}
-      <form method="post" action="{{ url_for('delete_account') }}" class="setting danger-zone name-row" id="delete-account-form">
+      {# 删除一个游戏账号的所有记录（2026-11-05 用户要的，比如不想要的小号；panel_game_accounts.delete_account）：先选，"删除"才能点，确认框写清楚删谁、几局 #}
+      <form method="post" action="{{ url_for('game_accounts.delete_account') }}" class="setting danger-zone name-row" id="delete-account-form">
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <div class="setting-name" id="delete-account-name">删除一个游戏账号</div>

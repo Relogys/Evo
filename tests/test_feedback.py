@@ -24,6 +24,7 @@ import app_settings
 import feedback
 import net_route
 import panel_app
+import panel_settings
 import send_logs
 import storage
 import telemetry
@@ -105,7 +106,7 @@ def page_checks():
     settings = client.get("/settings").get_data(as_text=True)
     out["设置页：意见反馈换成去反馈页的按钮，QQ 群号和加群链接还在"] = (
         'href="/feedback"' in settings and "反馈版" in settings and "意见反馈 ↗" not in settings
-        and panel_app.FEEDBACK_GROUP in settings and panel_app.FEEDBACK_URL in settings)
+        and panel_app.FEEDBACK_GROUP in settings and panel_settings.FEEDBACK_URL in settings)
     other = client.get("/").get_data(as_text=True)
     out["别的页面：「反馈」没选中，还是 nav-end"] = 'href="/feedback" class=" nav-end"' in other
     return out

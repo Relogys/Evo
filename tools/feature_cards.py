@@ -204,8 +204,9 @@ def serve_panel(db):
     from werkzeug.serving import make_server
 
     import panel_app
+    import panel_settings
 
-    original_move_view, original_render = panel_app.move_view, panel_app.render_template
+    original_move_view, original_render = panel_settings.move_view, panel_settings.render_template
 
     def move_view():
         view = original_move_view()
@@ -244,8 +245,8 @@ def serve_panel(db):
             resp.set_data(html)
         return resp
 
-    panel_app.move_view = move_view
-    panel_app.render_template = render_template
+    panel_settings.move_view = move_view  # 设置页（panel_settings.py）用的这两个
+    panel_settings.render_template = render_template
     panel_app.app.config["DB"] = db
     logging.getLogger("werkzeug").setLevel(logging.ERROR)  # 不打印每个请求
     server = make_server("127.0.0.1", 0, panel_app.app)

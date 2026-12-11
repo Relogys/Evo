@@ -1,4 +1,4 @@
-"""数据页：常一起玩的队友、传奇表现、传奇组合（panel_app.py 的"数据页的统计"、panel/templates/stats.html）。
+"""数据页：常一起玩的队友、传奇表现、传奇组合（panel_charts.py 的"数据页的统计"、panel/templates/stats.html）。
 不用截图，不开浏览器（用 Flask 自带的测试客户端）。
 
 - 导航里有"数据"，在"战绩"和"赛季"之间（"赛季"2026-11-01 加的）；没有对局时显示空白提示
@@ -25,6 +25,7 @@ from pathlib import Path
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import panel_app
+import panel_charts
 import storage
 
 FOLDER = Path(tempfile.mkdtemp(prefix="evo-stats-", dir=storage.DB_PATH.parent.parent))  # 在测试的临时数据文件夹里
@@ -201,7 +202,7 @@ def curve_checks(everything, cards, recent_mates, ref):
         "近 30 局：没有一起打满 5 局排位的队友时写明，不画空图": (
             "这个范围里还没有和同一名队友一起打满 5 局排位" in recent_mates and "curve-data" not in recent_mates),
         "颜色跟着人走：所有对局里排前 5 的人固定一种颜色，其余的人用剩下的":
-            panel_app.curve_slots(["b", "x", "a"], ["a", "b", "c", "d", "e", "x"]) == [1, 2, 0],
+            panel_charts.curve_slots(["b", "x", "a"], ["a", "b", "c", "d", "e", "x"]) == [1, 2, 0],
     }
 
 

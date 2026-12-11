@@ -41,7 +41,7 @@ from account import AccountError
 from paths import DB_PATH
 
 LAST_KEY = "backup_last"                         # {"hash", "at", "matches", "size", "day"}
-DISPLAY_NAMES_KEY = "account_display_names"      # 同 panel_app.ACCOUNT_DISPLAY_NAMES_KEY：{数据库文件名: {账号编号: 展示名}}
+DISPLAY_NAMES_KEY = "account_display_names"      # 同 panel_common.ACCOUNT_DISPLAY_NAMES_KEY：{数据库文件名: {账号编号: 展示名}}
 DEFAULT_VIEW_KEY = "account_default_view"        # "打开 Evo 时先看"：{数据库文件名: "recent" | "all" | 账号编号}
 FIRST_DELAY, FIRST_DELAY_BACKGROUND = 120, 300
 CHECK_EVERY = 30 * 60

@@ -29,13 +29,13 @@
       </span>
       <p class="radar-lock-title">开启匿名统计后可以查看六维图</p>
       {% if size == 'big' %}<p class="locked-text">和同段位的 Evo 玩家比一比伤害、击杀、助攻、击杀参与、英雄池和生存。数据来自开启了匿名统计的玩家。</p>{% endif %}
-      <form method="post" action="{{ url_for('telemetry_setting') }}">
+      <form method="post" action="{{ url_for('settings.telemetry_setting') }}">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="on" value="1">
         <input type="hidden" name="next" value="{{ request.full_path if request.endpoint != 'radar_fragment' else '' }}">
         <button type="submit" class="btn btn-primary">开启匿名统计</button>
       </form>
-      <p class="locked-foot">以后随时可以在<a class="text-link" href="{{ url_for('settings') }}#stats">设置页</a>关闭</p>
+      <p class="locked-foot">以后随时可以在<a class="text-link" href="{{ url_for('settings.page') }}#stats">设置页</a>关闭</p>
     </div>
   </div>
 

@@ -8,17 +8,18 @@ notice_check.py，共用一个开关，可以关掉）、你点了才下载的�
 启动前先看端口：不带 --port 时从 5000 起在 5000–5019 里挑一个空闲的（被占用就往后，全占满时打印一句人话退出）；
 用 --port 指定的端口被占用时直接报错退出，不硬绑（Windows 上 SO_REUSEADDR 会让绑定"成功"却收不到请求，浏览器白屏）。
 启动后会自动打开浏览器，打开的是真正用上的那个端口；在终端按 Ctrl+C 关闭面板。
+
+这个文件只留应用本身（安全检查、每页都有的东西）和总览、战绩、数据三页；设置页、提示音、数据文件夹、检查更新、游戏账号等
+各在一个 panel_*.py 里（在下面注册），几页共用的小函数在 panel_common.py、统计和表格在 panel_charts.py（见 docs/面板.md 开头）。
 """
 
 import argparse
 import base64
-import ctypes
 import functools
 import io
 import json
 import math
 import mimetypes
-import os
 import secrets
 import socket
 import threading
@@ -35,38 +36,34 @@ import autostart
 import calibration
 import data_move
 import evo_usage
-import finance_data
-import game_aspect
-import game_lang
 import game_window
 import global_stats
 import installed
-import live_status
 import map_rotation
 import messages
-import mirrorchyan
 import modes
 import notice_center
-import notice_check
 import old_data
 import panel_account
+import panel_common
+import panel_data
 import panel_esports
 import panel_feedback
+import panel_game_accounts
 import panel_packs
 import panel_promo
 import panel_recordings
 import panel_seasons
 import panel_messages
+import panel_settings
+import panel_sounds
 import panel_tools
-import phone_transfer
+import panel_update
 import predator_line
 import radar
 import ranks
-import recorder  # game_window 本来就带上了它（找窗口），不多占内存
 import screenshots
 import seasons
-import send_logs
-import sounds
 import storage
 import telemetry
 import update_check
@@ -76,8 +73,15 @@ try:  # 账户页"微信小程序"一块（2026-12-01 以前在设置页）。�
     import panel_cloud  # ：没有就不显示这一块
 except ImportError:
     panel_cloud = None
-from paths import CAPTURES_DIR, CONFIG_DIR, PANEL_DIR, data_absolute, in_captures
-from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES, SOURCE_ROTATION, in_stats
+from panel_charts import (MIN_COMBO_GAMES, MIN_CURVE_GAMES, MIN_MATE_GAMES, PLACE_BUCKETS, combo_table, curve_chart,
+                          group_numbers, latest_rank, legend_bars, legend_table, rank_card, rank_score, rp_chart, rp_sum,
+                          stat_cards, teammate_table, weapon_table)
+from panel_common import (NAV, LEGEND_ICONS, account_view, autosave, back_to_page, db, db_path, display_accounts,
+                          display_player_name, signed, time_text)
+from panel_settings import FEEDBACK_GROUP, season_countdown, sidebar_auto_seconds
+from panel_update import notice_center_view
+from paths import CONFIG_DIR, PANEL_DIR, data_absolute, in_captures
+from post_match import NO_SUMMARY_NOTES, SOURCE_ROTATION, in_stats
 
 # 面板文件的类型写死：Flask 按 Windows 注册表判断文件类型，有的软件会把 .css 改成 text/plain，
 # WebView2 和浏览器就不用这个样式表，面板只剩一堆没排好的文字
@@ -86,12 +90,6 @@ for _type, _ext in (("text/css", ".css"), ("text/javascript", ".js"), ("font/wof
     mimetypes.add_type(_type, _ext)
 
 PER_PAGE = 20
-# 侧边栏的导航：(页面, 显示名)。顺序也决定切换页面时，选中标签的底色从哪边滑过来。
-# 「赛季」页 2026-12-03 并进数据页（数据页最上面的「赛季」标签，地址还是 /seasons；用户定的，给侧边栏的赞助位腾地方）
-NAV = (("overview", "总览"), ("matches", "战绩"), ("recordings.page", "录像"), ("stats", "数据"),
-       ("packs.page", "开箱"), ("esports.page", "电竞"), ("tools.page", "工具"), ("feedback.page", "反馈"), ("settings", "设置"))
-# 页面上的按钮点完以后可以跳回去的页面：导航里的，加上不在导航里的赛季页
-BACK_PAGES = tuple(endpoint for endpoint, _ in NAV) + ("seasons.page",)
 MODES = modes.LABELS  # 模式的值 → 显示的名字（排位、匹配、外卡、其他；见 modes.py）
 # "你是从哪儿知道 Evo 的"的选项（2026-11-30 用户定的；值见 telemetry.SOURCES，顺序就是页面上的顺序）
 SOURCE_LABELS = (("bilibili", "B站"), ("douyin", "抖音"), ("xiaoheihe", "小黑盒"), ("qq", "QQ群"), ("friend", "朋友"),
@@ -122,19 +120,12 @@ REVIEW_FIELDS = {
 RP_SOURCES = {"经验值页": "经验值页", "对局中": "对局中右上角", "大厅校准": "大厅校准"}  # 每局 RP 从哪来
 
 # ---- 总览页 ----
-TIER_BADGE = {"菜鸟": ("R", "rookie"), "青铜": ("B", "bronze"), "白银": ("S", "silver"), "黄金": ("G", "gold"),
-              "白金": ("P", "platinum"), "钻石": ("D", "diamond"), "大师": ("M", "master"), "Apex 猎杀者": ("A", "predator")}
-try:  # 段位图标的铭牌位置（python code/icons.py 生成）；没有图标的段位（菜鸟）用上面的字母方块
-    RANK_PLATES = json.loads((PANEL_DIR / "static" / "ranks" / "ranks.json").read_text(encoding="utf-8"))
-except (OSError, ValueError):
-    RANK_PLATES = {}
 DAY_START_HOUR = 5  # "今日"从早上 5 点算起：打到凌晨的局仍算前一天
 # 总览页、数据页的范围（2026-11-03 用户决定：新赛季从 0 开始算，默认本赛季，能切到上赛季；赛季见 seasons.py）。
 # "今天"（2026-12-10 用户要的，看今天的发挥）和"今日"一样从早上 5 点算起，打到凌晨的局仍算前一天（DAY_START_HOUR）
 RANGES = {"season": "本赛季", "last": "上赛季", "30": "近 30 局", "today": "今天", "all": "全部"}
 DEFAULT_RANGE = "season"
 SHARE_RANGES = ("30", "all")  # 分享的概况卡片照旧只有近 30 局 / 全部（用户没要求按赛季）
-CHART_W, CHART_H = 600, 200  # 走势图的坐标范围（网页上会按卡片宽度拉伸）
 
 
 def choose_range(args):
@@ -298,61 +289,14 @@ MODE_TITLES = {"other": "没认出模式的局，和别的玩法"}
 # ---- 传奇头像（战绩页、总览页）----
 
 
-def load_legend_icons():
-    """传奇头像：中文名 → static 里的图标（python tools/legend_icons.py 生成，文件名是 config/legends.json 的编号；
-    许可各不相同，见 panel/static/legends/LICENSE.txt）。没有图标的传奇不在里面，面板上只显示名字。"""
-    try:
-        legends = json.loads((CONFIG_DIR / "legends.json").read_text(encoding="utf-8"))["legends"]
-    except (OSError, ValueError, KeyError):
-        return {}
-    folder = PANEL_DIR / "static" / "legends"
-    return {info["zh"]: f"legends/{key}.svg" for key, info in legends.items() if (folder / f"{key}.svg").is_file()}
-
-
-LEGEND_ICONS = load_legend_icons()
-
 try:
     MATCH_MAPS = tuple(json.loads((CONFIG_DIR / "match_start.json").read_text(encoding="utf-8"))["maps"])
 except (OSError, ValueError, KeyError):
     MATCH_MAPS = ()
 
 # ---- 设置页 ----
-SOURCE_URL = "https://github.com/Evo-Apex/Evo"
-FEEDBACK_URL = "https://qm.qq.com/q/6L2kTbmCWc"  # "意见反馈"：加 QQ 群（和 README、隐私政策里的是同一个群）
-FEEDBACK_GROUP = "1128519951"
-# 设置页右边"关于 Evo"下面的鸣谢卡片（2026-11-07 用户要求）：特别鸣谢（打赏的人）、开发者、官方合作（派圈助手）。
-# 名单写在这里，不联网（用户决定）：有新的人打赏，改这里、下一个版本显示。开发者显示的名字由各自取，点了用浏览器打开 GitHub 主页
-THANKS = ("伯乐相马", "司渊", "素语落", "翻书风", "Halisonc", "sHadoow", "没有小猫le", "espaL",
-          "Super_BR", "RBLSummer", "KIKF", "葱烧鸡", "Komaeda307", "喵喵喵喵喵喵磷")  # 打赏的人（显示的名字，用户给的），按时间先后
-DEVELOPERS = (  # 2026-12-03 用户定的：只留用户自己，学弟 wzx 和其他网友都按合并的 PR 数排进下面的贡献者
-    {"name": "黄指导", "role": "作者", "login": "AugustHuangMX", "url": "https://github.com/AugustHuangMX"},  # 用户
-)
-CONTRIBUTORS_FILE = PANEL_DIR / "static" / "contributors.json"
-AVATAR_DIR = PANEL_DIR / "static" / "avatars"  # 鸣谢卡片的 GitHub 头像，发版时 tools/contributors.py 下载好（96×96 的 PNG）
-CONTRIB_TOP = 5  # 排行榜列几个人；其余合并过 PR 的人点"查看全部贡献者"展开成一排头像（2026-12-04 用户要的）
 
 
-def github_avatar(login, folder=AVATAR_DIR):
-    """鸣谢卡片上这个人的头像（static 下面的路径）；没有这张图时 None，页面上显示名字的第一个字。"""
-    return f"avatars/{login}.png" if (folder / f"{login}.png").is_file() else None
-
-
-def load_contributors(path=CONTRIBUTORS_FILE, avatars=AVATAR_DIR):
-    """鸣谢卡片的"贡献者"（2026-12-03 用户要的）：GitHub 上合并过 PR 的人，按 PR 数排好。名单和头像是发版时 tools/contributors.py
-    数好、打进安装包的，这里只读文件、不联网。返回 ({"login", "merged", "url", "avatar"}, ...)；没有文件、读不懂时是空的
-    （不显示这一栏）。用户名只认 GitHub 允许的字母、数字、减号，主页地址、头像路径在这里拼，不用文件里写的。"""
-    def valid(login):
-        return isinstance(login, str) and 0 < len(login) <= 39 and login.isascii() and all(c.isalnum() or c == "-" for c in login)
-    try:
-        rows = json.loads(path.read_text(encoding="utf-8"))["contributors"]
-        return tuple({"login": r["login"], "merged": int(r["merged"]), "url": f"https://github.com/{r['login']}",
-                      "avatar": github_avatar(r["login"], avatars)}
-                     for r in rows if valid(r.get("login")))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return ()
-
-
-CONTRIBUTORS = load_contributors()
 # 总览页"关注我"（2026-10-22 用户要求）：开发者的 B 站、小黑盒主页（不带分享追踪参数的正式地址）。
 # 和"意见反馈"一样交给系统浏览器打开，Evo 自己不联网；图标在 panel/static/brands/（单色，颜色跟随文字）
 FOLLOW_LINKS = (
@@ -366,9 +310,6 @@ FOLLOW_LINKS = (
 # （电脑上没有能直接打开小程序的链接）。图片是从微信公众平台"小程序码及线下物料下载"下载的；没有这张图时不显示按钮
 PARTNER_QR = "partner/paiquan.png"
 PARTNER_ICON = "partner/paiquan-icon.png"  # 按钮前面的派圈助手图标（用户给的 2048 像素原图裁掉空边、缩成 64 像素）
-# 鸣谢卡片"官方合作"里派圈助手后面的 APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的；合作时他同意的做法里写了
-# "设置页鸣谢也加上他"）：点了用浏览器打开他的网站，地址和电竞页「训练赛积分」最底下的署名是同一个。叶子图标是 Evo 自己画的，没用他的 logo
-DATA_PARTNER = {"name": "APEX DATA TOOLBOX", "author": "薄荷佬", "url": panel_esports.SCRIMS_POWERED_URL}
 
 
 def partner_qr():
@@ -377,13 +318,12 @@ def partner_qr():
 
 # ---- 多账号 ----
 SIMILAR_NAME = 0.6  # 新名字和某个账号的名字这么像，弹窗里提示"名字很像"（可能是识别误差，也可能是改名）
-ACCOUNT_DISPLAY_NAMES_KEY = "account_display_names"
-ACCOUNT_DISPLAY_NAME_MAX = 32
 
 app = Flask(__name__, template_folder=str(PANEL_DIR / "templates"), static_folder=str(PANEL_DIR / "static"))
 app.secret_key = secrets.token_hex(16)  # 每次启动随机生成，用于页面上的提示消息
 app.config["TOKEN"] = secrets.token_urlsafe(16)  # 修改、删除时要带上的口令
 app.config["DB"] = storage.DB_PATH
+panel_common.app = app
 if panel_cloud is not None:
     app.register_blueprint(panel_cloud.bp)  # 账户页"微信小程序"：绑定、解绑、立即同步（panel_cloud.py）
 app.register_blueprint(panel_seasons.bp)  # 数据页的「赛季」标签：录入历史赛季数据（panel_seasons.py）
@@ -395,23 +335,14 @@ app.register_blueprint(panel_feedback.bp)  # "反馈"页面：反馈版，玩家
 app.register_blueprint(panel_recordings.bp)  # "录像"页面：整局录像的列表和播放（panel_recordings.py；内测中）
 app.register_blueprint(panel_tools.bp)  # "工具"页面：一页卡片，点进各个小工具（第一个是启动项；panel_tools.py）
 app.register_blueprint(panel_messages.bp)  # "消息"页面：消息中心（公告、开播、新版本、电脑；panel_messages.py，记录在 messages.py）
+app.register_blueprint(panel_settings.bp)  # "设置"页面和页面上的大部分开关（panel_settings.py）
+app.register_blueprint(panel_sounds.bp)  # 设置页"提示音"一栏（panel_sounds.py）
+app.register_blueprint(panel_data.bp)  # 设置页"数据"一节：搬数据文件夹、截图、清空、导出、传到手机（panel_data.py）
+app.register_blueprint(panel_update.bp)  # 检查更新、一键更新、公告卡片（panel_update.py）
+app.register_blueprint(panel_game_accounts.bp)  # 多账号：新玩家名弹窗、切换账号、游戏账号的改名合并删除（panel_game_accounts.py）
 
 
 # ---------- 数据库连接：每次网页请求打开一次，请求结束时关闭 ----------
-
-_CLEARED = set()  # 已经取消过旧的大厅校准待确认、补过段位的数据库（每个进程每个数据库只做一次）
-
-
-def db():
-    if "db" not in g:
-        g.db = storage.connect(app.config["DB"])
-        if app.config["DB"] not in _CLEARED:  # 以前大厅校准对不上标的待确认：取消（现在战绩页显示校准行）
-            calibration.clear_old_flags(g.db)
-            calibration.drop_misreads(g.db)  # 以前读错的大厅读数（前后一样、夹在中间不一样的）：删掉
-            calibration.fix_rps(g.db)  # 以前的局：每一小段只缺一局 RP 的，按前后的段位补上、改过来（见 calibration.py）
-            calibration.fill_ranks(g.db)  # 以前没有段位的局：用前后的大厅、经验值页和各局 RP 补上
-            _CLEARED.add(app.config["DB"])
-    return g.db
 
 
 @app.teardown_appcontext
@@ -450,7 +381,7 @@ def security_checks():
         abort(403)
     # 正在搬数据文件夹（data_move.py）：这时改的东西会留在旧位置、被删掉，所以先不让改。
     # 页面在后台报的使用时长（匿名统计）、读赞助位清单不提示，悄悄丢掉
-    if request.method == "POST" and data_move.busy() and request.endpoint in ("telemetry_activity", "promo.refresh"):
+    if request.method == "POST" and data_move.busy() and request.endpoint in ("settings.telemetry_activity", "promo.refresh"):
         return "", 204
     if request.method == "POST" and data_move.busy():
         text = "正在搬数据文件夹，搬完 Evo 会重新打开，到时候再改。"
@@ -542,72 +473,6 @@ def ask_autostart():
     return autostart.remind_state()
 
 
-def account_view():
-    """现在看的是哪个账号（每次网页请求算一次）。返回字典：
-    accounts（所有账号）、current（看的账号；None = 不分账号）、all（选了"全部账号"）、
-    names（筛选对局用的玩家名；None = 不按账号筛选）。
-    只有 1 个账号（或还没认出过玩家名）时不分账号，和以前一样显示全部（包括还没认出玩家名的局）。
-    有 2 个以上时：这个窗口里选过就看选的那个；没选过（每次打开窗口）看最近玩过的账号——在小号上打完、打开 Evo 看到的就是小号。"""
-    if "account_view" in g:
-        return g.account_view
-    everyone = display_accounts(storage.accounts(db()))
-    view = {"accounts": everyone, "current": None, "all": False, "names": None}
-    if len(everyone) >= 2:
-        choice = session.get("account")
-        if choice is None:  # 这个窗口里还没选过：账户页"打开 Evo 时先看"（没设就是最近玩过的）
-            choice = panel_account.default_view_for(db_path().name)
-        if choice == "all":
-            view["all"] = True
-        else:
-            current = next((a for a in everyone if a["id"] == choice), None) or max(everyone, key=lambda a: a["last"])
-            view.update(current=current, names=current["raw"])
-    g.account_view = view
-    return view
-
-
-def account_display_names():
-    """当前数据库的账号编号 → 自定义展示名。按数据库文件名分开，演示数据不会串到正式数据。"""
-    all_names = app_settings.get(ACCOUNT_DISPLAY_NAMES_KEY, {})
-    if not isinstance(all_names, dict):
-        return {}
-    names = all_names.get(db_path().name, {})
-    return names if isinstance(names, dict) else {}
-
-
-def display_accounts(accounts):
-    """给账号加 display_name；识别名 name、names、raw 保持原样，继续用于匹配和筛选。"""
-    custom = account_display_names()
-    return [{**a, "display_name": custom.get(str(a["id"])) or a["name"]} for a in accounts]
-
-
-def display_player_name(name):
-    """一个识别名在界面上应显示的账号名；找不到所属账号时照原样显示。"""
-    if not name:
-        return name
-    key = storage.name_key(name)
-    for account in account_view()["accounts"]:
-        if any(storage.name_key(raw) == key for raw in account["raw"]):
-            return account["display_name"]
-    return name
-
-
-def set_account_display_name(account_id, name):
-    """保存或清除当前数据库中一个账号的展示名；name 为空表示恢复识别名。"""
-    all_names = app_settings.get(ACCOUNT_DISPLAY_NAMES_KEY, {})
-    all_names = dict(all_names) if isinstance(all_names, dict) else {}
-    db_names = all_names.get(db_path().name, {})
-    db_names = dict(db_names) if isinstance(db_names, dict) else {}
-    if name:
-        db_names[str(account_id)] = name
-    else:
-        db_names.pop(str(account_id), None)
-    if db_names:
-        all_names[db_path().name] = db_names
-    else:
-        all_names.pop(db_path().name, None)
-    app_settings.set_value(ACCOUNT_DISPLAY_NAMES_KEY, all_names)
-
-
 panel_seasons.account_names = lambda: account_view()["names"]  # "赛季"页面也只看选中的账号
 panel_packs.account_view = account_view
 panel_packs.db = db
@@ -693,16 +558,6 @@ def url_with(**changes):
 
 # ---------- 把数据库里的一行，整理成网页上显示的文字 ----------
 
-def time_text(ended_at):
-    if not ended_at:
-        return "—"
-    dt = datetime.strptime(ended_at, "%Y-%m-%d %H:%M:%S")
-    if dt.date() == date.today():
-        return f"今天 {dt:%H:%M}"
-    if dt.date() == date.today() - timedelta(days=1):
-        return f"昨天 {dt:%H:%M}"
-    return f"{dt:%m-%d %H:%M}"
-
 
 def badge_class(placement):
     if placement is None:
@@ -716,11 +571,6 @@ def badge_class(placement):
 
 def dash(value, fmt="{}"):
     return "—" if value is None else fmt.format(value)
-
-
-def signed(n):
-    """RP 这类有正负的数：+28、−17（用真正的减号，和游戏里一样）。"""
-    return f"+{n:,}" if n >= 0 else f"−{-n:,}"
 
 
 def warn_fields(review_note):
@@ -788,172 +638,6 @@ def mate_view(mate):
 
 # ---------- 总览页的统计 ----------
 
-def rank_score(row):
-    """把段位换算成一条连续的分数线（每段的起点见 config/ranks.json），用来画走势图。没有段位数据返回 None。"""
-    return ranks.score(row["rank_tier"], row["rank_division"], row["rank_progress"])
-
-
-def latest_rank(rows, lobby):
-    """最近一次读到的段位：经验值页（每局结束后）和大厅读数里更新的那个。时间一样时以大厅为准
-    （2026-10-18 用户决定：总分以大厅为准）。返回 (段位, 段, 段内进度, 时间, 来源)，都没有返回 None。"""
-    row = next((r for r in reversed(rows) if rank_score(r) is not None), None)
-    last = lobby[-1] if lobby else None
-    if last is not None and (row is None or (last["read_at"] or "") >= (row["ended_at"] or "")):
-        return last["rank_tier"], last["rank_division"], last["rank_progress"], last["read_at"], "大厅"
-    if row is not None:
-        return row["rank_tier"], row["rank_division"], row["rank_progress"], row["ended_at"], None
-    return None
-
-
-def rank_card(rows, lobby=()):
-    """最近一次读到的段位（见 latest_rank）：段位名和段内的排位点数。不显示分母、进度条和"距下一段还差"
-    （2026-10-17 用户决定：游戏里每段要多少分不一样，有的还没核实）。"""
-    found = latest_rank(rows, lobby)
-    if found is None:
-        return None
-    tier, division, progress, when, source = found
-    letter, css = TIER_BADGE.get(tier, ("?", "unknown"))
-    whole = not ranks.has_divisions(tier)  # 大师、猎杀者：只写段位名
-    return {
-        "badge": letter if whole else f"{letter}{len(ranks.DIVISIONS) - ranks.DIVISIONS.index(division)}",
-        "icon": f"ranks/{css}.webp" if css in RANK_PLATES else None,
-        "plate": RANK_PLATES.get(css),  # 段数写在徽章底部的铭牌上，和游戏里一样
-        "division": None if whole else division,
-        "tier_class": css,
-        "name": ranks.rank_name(tier, division),
-        "progress": progress,
-        "as_of": time_text(when) + (f" · {source}" if source else ""),
-    }
-
-
-def rp_chart(rows, lobby=(), extra=None):
-    """RP 走势图：每局结束后的段位换算成分数，连成折线；范围内的段位分界线画成虚线。
-    最后一次大厅读数比最后一局晚、分数又不一样时，接在最后（总分以大厅为准）。有段位的局少于 2 局时返回 None。
-    extra：再画一条线 (分数, 名字)，如总览页的猎杀线（predator_line.chart_line）：和段位分界线一样，快到了才画"""
-    scored = [r for r in rows if rank_score(r) is not None]
-    points = [rank_score(r) for r in scored]
-    if len(points) < 2:
-        return None
-    count = len(points)
-    if lobby and lobby[-1]["score"] is not None and (lobby[-1]["read_at"] or "") > (scored[-1]["ended_at"] or "") \
-            and lobby[-1]["score"] != points[-1]:
-        points.append(lobby[-1]["score"])
-    low, high = min(points), max(points)
-    bounds = sorted(ranks.boundaries() + ([extra] if extra else []))
-    target = next((b for b, _ in bounds if b > points[-1]), None)  # 下一段的起点（已经是最高段时没有）
-    if target is not None and target - high <= max(200, high - low):  # 快升段了：把下一段的分数线也画进来；离得远就不画，免得折线被压扁
-        high = max(high, target)
-    pad = max(20, (high - low) * 0.1)
-    low, high = low - pad, high + pad
-
-    def y(score):
-        return CHART_H - (score - low) / (high - low) * CHART_H
-
-    lines = [{"y": round(y(b), 1), "top": round(y(b) / CHART_H * 100, 1), "name": name}
-             for b, name in bounds if low <= b <= high]
-    xs = [i / (len(points) - 1) * CHART_W for i in range(len(points))]
-    line = " ".join(f"{x:.1f},{y(s):.1f}" for x, s in zip(xs, points))
-    return {
-        "w": CHART_W,
-        "h": CHART_H,
-        "line": line,
-        "area": f"0,{CHART_H} {line} {CHART_W},{CHART_H}",
-        "lines": lines,
-        "end_top": round(y(points[-1]) / CHART_H * 100, 1),
-        "count": count,  # 有段位的局数（"N 局前"按局数算；接在最后的大厅读数在最后一局之后，不多算一局）
-    }
-
-
-def group_numbers(rows):
-    """一组对局的场均数字（总览页的统计数字、数据页的表格共用）。读不到的项不算进去；一局都没有时写"—"。
-    开局就退出、什么数据都没有的局不算（post_match.in_stats，2026-12-02 用户定的）。"""
-    rows = [r for r in rows if in_stats(r)]
-    placements = [r["placement"] for r in rows if r["placement"] is not None]
-    # 击杀来自经验值页的局（没有总结页，也没读到对局中右上角），击杀是"计分次数"（可能比实际少），不算进场均击杀
-    kills = [r["kills"] for r in rows if r["kills"] is not None
-             and not any(n in (r["review_note"] or "") for n in COUNTED_KILLS_NOTES)]
-    damages = [r["damage"] for r in rows if r["damage"] is not None]
-    rps = [r["rp_delta"] for r in rows if r["rp_delta"] is not None]  # 只有排位局有
-
-    def avg(values, fmt):
-        return fmt.format(sum(values) / len(values)) if values else "—"
-
-    def rate(hit):
-        return f"{sum(1 for p in placements if hit(p)) / len(placements):.0%}" if placements else "—"
-
-    avg_rp = round(sum(rps) / len(rps)) if rps else None
-    return {
-        "games": len(rows),
-        "wins": sum(1 for p in placements if p == 1),
-        "avg_place": avg(placements, "{:.1f}"),
-        "avg_kills": avg(kills, "{:.1f}"),
-        "avg_damage": avg(damages, "{:,.0f}"),
-        "top5": rate(lambda p: p <= 5),
-        "win_rate": rate(lambda p: p == 1),
-        "avg_rp": "—" if avg_rp is None else signed(avg_rp),
-        "rp_class": "none" if avg_rp is None else ("good" if avg_rp >= 0 else "bad"),
-    }
-
-
-def stat_cards(rows):
-    n = group_numbers(rows)
-    return [
-        {"label": "场均名次", "value": n["avg_place"]},
-        {"label": "场均击杀", "value": n["avg_kills"]},
-        {"label": "场均伤害", "value": n["avg_damage"]},
-        {"label": "前五率", "value": n["top5"]},
-        {"label": "胜率", "value": n["win_rate"]},  # 原来用红色标出来，2026-11-19 用户要求不再标红，和别的几格一样
-        {"label": "统计局数", "value": str(n["games"])},
-    ]
-
-
-def rp_sum(rows):
-    values = [r["rp_delta"] for r in rows if r["rp_delta"] is not None]
-    return {"text": signed(sum(values)), "good": sum(values) >= 0} if values else {"text": "—", "good": None}
-
-
-def legend_bars(rows, top=3):
-    """传奇表现：用得最多的几个传奇，每个一条横条，按名次分段上色。没有传奇数据返回 None。开局就退出的局不算（in_stats）。"""
-    groups = {}
-    for r in rows:
-        if r["legend"] and in_stats(r):
-            groups.setdefault(r["legend"], []).append(r)
-    if not groups:
-        return None
-    ordered = sorted(groups.items(), key=lambda kv: -len(kv[1]))
-    items = ordered[:top]
-    rest = [r for _, rs in ordered[top:] for r in rs]
-    if rest:
-        items.append(("其他", rest))
-    widest = max(len(rs) for _, rs in items)
-
-    bars = []
-    for name, rs in items:
-        damages = [r["damage"] for r in rs if r["damage"] is not None]
-        bars.append({
-            "name": name,
-            "icon": LEGEND_ICONS.get(name),
-            "games": len(rs),
-            "avg_damage": f"{sum(damages) / len(damages):,.0f}" if damages else None,
-            "segments": [(css, n / widest * 100) for css, n, _ in placement_buckets(rs) if n],
-            "other": name == "其他",
-        })
-    return bars
-
-
-# 名次分段：横条的颜色、图例上写的、读出来的（"冠军 2 局，第 2–3 名 5 局……"）
-PLACE_BUCKETS = (("p1", "冠军", "冠军"), ("p2", "第 2–3", "第 2–3 名"), ("p3", "第 4–10", "第 4–10 名"), ("p4", "其余", "其余"))
-
-
-def placement_buckets(rows):
-    """按名次分段数局数：[(颜色, 局数, 读出来的说明)]，顺序同 PLACE_BUCKETS。没读到名次的算"其余"。"""
-    places = [r["placement"] for r in rows]
-    counts = (sum(1 for p in places if p == 1),
-              sum(1 for p in places if p is not None and 2 <= p <= 3),
-              sum(1 for p in places if p is not None and 4 <= p <= 10),
-              sum(1 for p in places if p is None or p > 10))
-    return [(css, n, spoken) for (css, _, spoken), n in zip(PLACE_BUCKETS, counts)]
-
 
 def day_start(now):
     start = now.replace(hour=DAY_START_HOUR, minute=0, second=0, microsecond=0)
@@ -975,238 +659,6 @@ def today_summary(rows, account):
 
 
 # ---------- 数据页的统计 ----------
-
-MIN_MATE_GAMES = 2  # 常一起玩的队友：一起打过这么多局才列出（排位单排时只遇到一次的路人不列）
-MATE_NAME_GAMES = 5  # 队友显示的名字：看最近这么多局里用得最多的
-
-
-def teammate_table(rows, mates):
-    """常一起玩的队友：每人一行，按一起打的局数从多到少。名次、RP 是自己这几局的。
-    rows：要统计的局；mates：队友表的行，按对局时间从早到晚（多了不要紧，不在 rows 里的局不算）。
-    认人：有 ID 按 ID（改了名也认得出）；没有 ID 的行（没有总结页的局）按名字找用过这个名字的 ID，找不到就按名字算一个人。
-    显示的名字：最近 MATE_NAME_GAMES 局里用得最多的（一样多时用最近的）——改名几局后就换成新名字，识别偶尔读错一个字也不影响。"""
-    games = {r["match_id"]: r for r in rows}
-    id_of_name = {storage.name_key(m["name"]): m["player_id"] for m in mates if m["player_id"] and m["name"]}
-    people = {}
-    for m in mates:
-        if m["match_id"] not in games:
-            continue
-        key = m["player_id"] or (m["name"] and (id_of_name.get(storage.name_key(m["name"])) or "名字 " + storage.name_key(m["name"])))
-        if not key:
-            continue
-        person = people.setdefault(key, {"games": {}, "names": [], "player_id": None})
-        person["games"][m["match_id"]] = games[m["match_id"]]  # 同一局读出两次（两张卡片读成同一个人）只算一次
-        if m["name"]:
-            person["names"].append(m["name"])
-        person["player_id"] = m["player_id"] or person["player_id"]
-
-    listed = []
-    for key, person in people.items():
-        if len(person["games"]) < MIN_MATE_GAMES:
-            continue
-        together = sorted(person["games"].values(), key=lambda r: (r["ended_at"] or "", r["match_id"]))
-        names = {}  # 名字 → (次数, 最后一次的先后)
-        for order, name in enumerate(person["names"][-MATE_NAME_GAMES:]):
-            names[name] = (names.get(name, (0, 0))[0] + 1, order)
-        steps, total = [], 0  # RP 走势：一局局加起来。只算读到了 RP 的排位局，读不到的跳过（不当 0）
-        for r in together:
-            if r["rp_delta"] is not None:
-                total += r["rp_delta"]
-                steps.append({"total": total, "delta": r["rp_delta"], "when": time_text(r["ended_at"])})
-        listed.append({
-            "key": key,
-            "name": max(names, key=names.get) if names else "（没读到名字）",
-            "player_id": person["player_id"],
-            "last": time_text(together[-1]["ended_at"]),
-            "order": together[-1]["ended_at"] or "",
-            "rp_steps": steps,
-            "rp_total": signed(total) if steps else "—",
-            "rp_total_class": "none" if not steps else ("good" if total >= 0 else "bad"),
-            **group_numbers(together),
-        })
-    listed.sort(key=lambda p: (p["games"], p["order"]), reverse=True)
-    add_sparks(listed)
-    return listed
-
-
-MIN_CURVE_GAMES = 5  # 和队友的 RP 走势：一起打满这么多局排位（读到了 RP 的）才画线（2026-11-01 用户定的）
-CURVE_LINES = 5  # 完整表格页的大图最多画几个人（一人一种颜色，只有 5 种：style.css 的 --series-0…4）
-SPARK_W, SPARK_H = 88, 28  # 每行后面的小曲线（像素，不拉伸）
-CURVE_W, CURVE_H = 600, 240  # 大图的坐标范围（网页上按卡片宽度拉伸）
-
-
-def add_sparks(listed):
-    """常一起玩的队友每行后面的小曲线（2026-11-01 用户要的"和每个队友的上分趋势"）：累计 RP，从 0 开始，
-    一起打满 MIN_CURVE_GAMES 局排位才画（不够的只写累计，没有线）。每条线上下左右都各自占满，只看起伏
-    （所有行用同一个比例时差不多都是平的）；画出 0 那条线，涨了多少写在旁边，几个人之间比高低看大图。
-    slot：大图里的颜色（curve_chart 填上；不在大图里的是 None）。"""
-    pad = 4  # 上下、左右留出线和终点圆点的位置
-    for m in listed:
-        m["spark"], m["slot"] = None, None
-        if len(m["rp_steps"]) < MIN_CURVE_GAMES:
-            continue
-        totals = [0] + [s["total"] for s in m["rp_steps"]]
-        high, span = max(totals), (max(totals) - min(totals)) or 1
-
-        def y(v):
-            return round(pad + (high - v) / span * (SPARK_H - 2 * pad), 1)
-
-        xs = [round(pad + i / (len(totals) - 1) * (SPARK_W - 2 * pad), 1) for i in range(len(totals))]
-        m["spark"] = {"w": SPARK_W, "h": SPARK_H, "zero": y(0), "end": (xs[-1], y(totals[-1])),
-                      "line": " ".join(f"{x},{y(v)}" for x, v in zip(xs, totals))}
-
-
-def nice_step(span, most):
-    """坐标轴刻度的间隔：1、2、5、10、20、50、100……里刻度不超过 most 个的最小的那个。"""
-    step = 1
-    while span / step > most:
-        step = step * 5 // 2 if str(step)[0] == "2" else step * 2  # 1 → 2 → 5 → 10 → 20 → 50…
-    return step
-
-
-def curve_slots(keys, stable):
-    """大图里每个人的颜色（第几种）：跟着人走，不跟着排第几——换了范围，同一个人还是同一种颜色。
-    stable：所有对局里有走势的队友（按一起打的局数排）；排在前 CURVE_LINES 的人固定用自己那一种，其余的人用剩下的。"""
-    fixed = {k: i for i, k in enumerate(stable[:CURVE_LINES])}
-    slots = {k: fixed[k] for k in keys if k in fixed}
-    free = [i for i in range(CURVE_LINES) if i not in slots.values()]
-    return [slots[k] if k in slots else free.pop(0) for k in keys]
-
-
-def curve_chart(listed, rows, stable):
-    """完整表格页上的大图：前 CURVE_LINES 个有走势的队友，横轴是一起打的第几局，纵轴是累计 RP（都从 0 开始）。
-    灰色虚线是参照：这个范围里所有排位局的场均 RP 一直打下去的样子（线在它上面 = 和这个人一起比平时上分快）。
-    rows：这个范围里的所有对局；stable：见 curve_slots。没有可画的队友返回 None。
-    表里这几个人那一行的小曲线也换成同一种颜色（m["slot"]）。"""
-    shown = [m for m in listed if m["spark"]][:CURVE_LINES]
-    if not shown:
-        return None
-    n = max(len(m["rp_steps"]) for m in shown)
-    values = [0] + [s["total"] for m in shown for s in m["rp_steps"]]
-    low, high = min(values), max(values)
-    pad = max(20, (high - low) * 0.08)
-    low, high = low - pad, high + pad
-
-    def x(i):
-        return i / n * CURVE_W
-
-    def y(v):
-        return CURVE_H - (v - low) / (high - low) * CURVE_H
-
-    def top(v):  # 网页上的位置（百分比）：刻度、圆点是 HTML，不跟着图拉伸变形
-        return round(y(v) / CURVE_H * 100, 2)
-
-    step = nice_step(high - low, 4)
-    ticks = range(math.ceil(low / step) * step, math.floor(high / step) * step + 1, step)
-    x_step = nice_step(n, 6)
-    rps = [r["rp_delta"] for r in rows if r["rp_delta"] is not None]
-    avg = sum(rps) / len(rps) if rps else None
-    series = []
-    for m, slot in zip(shown, curve_slots([m["key"] for m in shown], stable)):
-        m["slot"] = slot
-        totals = [0] + [s["total"] for s in m["rp_steps"]]
-        series.append({
-            "name": m["name"], "slot": slot, "games": len(m["rp_steps"]), "total": m["rp_total"],
-            "total_class": m["rp_total_class"],
-            "line": " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(totals)),
-            "end": {"left": round(x(len(totals) - 1) / CURVE_W * 100, 2), "top": top(totals[-1])},
-            # 页面上的脚本用：鼠标停在第 i 局时每个人的 [位置, 累计, 这局, 时间]
-            "points": [[top(s["total"]), signed(s["total"]), signed(s["delta"]), s["when"]] for s in m["rp_steps"]],
-        })
-    return {
-        "w": CURVE_W,
-        "h": CURVE_H,
-        "n": n,
-        "series": series,
-        "y_ticks": [{"y": round(y(v), 1), "top": top(v), "label": "0" if v == 0 else signed(v), "zero": v == 0} for v in ticks],
-        "x_ticks": [{"left": round(i / n * 100, 2), "label": i} for i in range(x_step, n + 1, x_step)],
-        "ref": None if avg is None else {"y1": round(y(0), 1), "y2": round(y(avg * n), 1), "avg": signed(round(avg))},
-    }
-
-
-MIN_COMBO_GAMES = 2  # 传奇组合：出现过这么多局才列出
-
-
-def combo_table(rows, mates):
-    """传奇组合（2026-10-22 用户要求）：全队用的传奇（自己 + 队友，不管谁用的哪个）每种一行，按局数从多到少，
-    出现过 MIN_COMBO_GAMES 局以上才列。只算全队传奇都认出的局（队友的传奇 0.3.0 起才在对局中认）；
-    同一局里有两个一样的传奇（认错了，游戏里不会这样）也不算。选取率 = 这个组合的局数 ÷ 全队传奇都认出的局数。
-    返回 (列表, 全队传奇都认出的局)。"""
-    mate_legends = {}
-    for m in mates:
-        mate_legends.setdefault(m["match_id"], []).append(m["legend"])
-    known, groups = [], {}
-    for r in rows:
-        squad = [r["legend"], *mate_legends.get(r["match_id"], [])]
-        if len(squad) < 2 or not all(squad) or len(set(squad)) < len(squad):
-            continue
-        known.append(r)
-        groups.setdefault(tuple(sorted(squad)), []).append(r)
-    table = []
-    for combo, rs in groups.items():
-        if len(rs) < MIN_COMBO_GAMES:
-            continue
-        places = [r["placement"] for r in rs if r["placement"] is not None]
-        table.append({
-            "legends": [{"name": name, "icon": LEGEND_ICONS.get(name)} for name in combo],
-            "pick_rate": f"{len(rs) / len(known):.0%}",
-            "order": (-len(rs), sum(places) / len(places) if places else math.inf),  # 局数多的在前，一样多时场均名次好的在前
-            **group_numbers(rs),
-        })
-    table.sort(key=lambda c: c["order"])
-    return table, known
-
-
-WEAPONS = game_lang.load("weapons.json")  # 武器名单、"只算第一次拿到武器多少秒以后"（见 weapons.py）
-
-
-def duration_text(seconds):
-    """拿在手上的时间：如"2 小时 5 分"、"12 分 30 秒"、"40 秒"。"""
-    s = int(round(seconds))
-    if s >= 3600:
-        return f"{s // 3600} 小时 {s % 3600 // 60} 分"
-    if s >= 60:
-        return f"{s // 60} 分 {s % 60} 秒"
-    return f"{s} 秒"
-
-
-def weapon_table(rows, holds):
-    """最常用武器（2026-10-24 用户决定）：每把武器拿在手上多久，按时间从多到少；局数 = 拿过它的局。
-    只算每一局第一次拿到武器 count_after_seconds 秒以后的（不算落地后随手捡的；页面上不写这条规则，用户决定）。
-    rows：要统计的局；holds：weapon_holds 表的行（多了不要紧）。返回 (列表, 合计)；这个范围里没记下武器返回 ([], None)。"""
-    seconds, played = storage.weapon_totals(holds, WEAPONS["count_after_seconds"], {r["match_id"] for r in rows})
-    total = sum(seconds.values())
-    if not total:
-        return [], None
-    top = max(seconds.values())
-    table = [{
-        "name": WEAPONS["weapons"].get(key, {}).get("zh", key),
-        "time": duration_text(s),
-        "share": "<1%" if s / total < 0.005 else f"{s / total:.0%}",
-        "bar": round(s / top * 100, 1),  # 横条长短：和拿得最久的那把比
-        "games": len(played[key]),
-    } for key, s in sorted(seconds.items(), key=lambda kv: -kv[1])]
-    return table, {"time": duration_text(total), "games": len(set().union(*played.values()))}
-
-
-def legend_table(rows):
-    """传奇表现（详细版）：用过的每个传奇一行，按局数从多到少；名次分布的横条按这个传奇自己的局数算比例。
-    返回 (列表, 没认出传奇的局数)。"""
-    groups = {}
-    for r in rows:
-        if r["legend"]:
-            groups.setdefault(r["legend"], []).append(r)
-    table = []
-    for name, rs in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
-        buckets = placement_buckets(rs)
-        table.append({
-            "name": name,
-            "icon": LEGEND_ICONS.get(name),
-            "segments": [(css, n / len(rs) * 100) for css, n, _ in buckets if n],
-            "spread": "，".join(f"{label} {n} 局" for _, n, label in buckets if n),  # 横条的文字说明（读屏软件、悬停）
-            **group_numbers(rs),
-        })
-    return table, sum(1 for r in rows if not r["legend"])
 
 
 # ---------- 分享战绩（图片卡片）----------
@@ -1894,882 +1346,11 @@ def share_overview():
 
 # ---------- 设置页 ----------
 
-def screen_size():
-    """主显示器的实际分辨率（不受 Windows 显示缩放影响）。读不到返回 None。"""
-    try:
-        user32 = ctypes.windll.user32
-        user32.SetProcessDPIAware()
-        return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
-    except (AttributeError, OSError):
-        return None
-
-
-def size_text(n):
-    if n >= 1024 ** 3:
-        return f"{n / 1024 ** 3:.1f} GB"
-    if n >= 1024 ** 2:
-        return f"{n / 1024 ** 2:.0f} MB"
-    return f"{n / 1024:.0f} KB"
-
-
-def db_path():
-    return Path(app.config["DB"]).resolve()
-
-
-def sidebar_auto_seconds():
-    value = app_settings.get("sidebar_auto_seconds", 0)
-    return value if type(value) is int and 0 <= value <= 600 else 0
-
-
-def autosave():
-    """设置页改了就存（2026-11-28 用户要的：去掉"保存"按钮）：页面脚本带 X-Evo-Fetch: 1 提交，回 JSON、不刷新页面，
-    结果写在那一行下面（settings.html 的 data-autosave）。不带的（没开脚本）照旧提示 + 跳回设置页。"""
-    return request.headers.get("X-Evo-Fetch") == "1"
-
-
-def setting_saved(text, error=False, anchor="", reload=False, page="settings", **extra):
-    """一项设置存完（或没存上）：自动保存时回 {ok, text, reload}（reload：页面上别处也要跟着变，脚本重新打开这一页，
-    结果照样写在那一行下面）；不然照旧把 text 放在页面最上面，跳回 page（默认设置页）的 anchor。"""
-    if autosave():
-        return jsonify({"ok": not error, "text": text, "reload": reload, **extra}), (400 if error else 200)
-    flash(text, "error" if error else "ok")
-    return redirect(url_for(page) + anchor)
-
-
-@app.post("/settings/sidebar")
-def sidebar_setting():
-    try:
-        seconds = int(request.form.get("seconds", ""))
-    except ValueError:
-        seconds = None
-    if seconds is None or not 0 <= seconds <= 600:
-        if autosave():
-            return setting_saved("没保存：要填 0 到 600 之间的整数", error=True)
-        abort(400)
-    app_settings.set_value("sidebar_auto_seconds", seconds)
-    if autosave():  # 脚本把新的秒数交给侧边栏（base.html 的 evoSetAutoSeconds），不用刷新页面
-        return setting_saved("已保存" if seconds else "已保存：不自动收起", seconds=seconds)
-    return redirect(url_for("settings"))
-
-
-@app.route("/settings")
-def settings():
-    # 截图有几张、能删几张这里不数（截图多时要好几秒，整页都等着），页面打开后脚本再取 /settings/shots（_shots.html）
-    size = screen_size()
-    return render_template(
-        "settings.html",
-        resolution=f"{size[0]} × {size[1]}" if size else None,
-        aspect=aspect_view(),
-        capture=capture_view(),
-        language=language_view(),
-        move=move_view(),
-        autostart={**autostart.status(), "blocked": autostart.unavailable(),
-                   "failed": session.pop("autostart_failed", None)},
-        sounds_on=sounds.enabled(),
-        maps_on=map_rotation.enabled(),
-        predator_on=predator_line.enabled(),
-        season_cd_on=season_countdown_on(),
-        sound=sound_view(),
-        data_dir=db_path().parent,
-        db_file=db_path().name,
-        db_size=size_text(db_path().stat().st_size) if db_path().exists() else "0 KB",
-        total=storage.query_matches(db(), limit=1)[1],
-        review_count=storage.count_review(db()),
-        captures_dir=CAPTURES_DIR / "live",
-        keep_shots=app_settings.get(screenshots.KEEP_ALL_KEY, False) is True,
-        shots_locked=screenshots.in_project(),  # 用源码运行：永远保留全部，开关和删除按钮都不能用
-        version=storage.APP_VERSION,
-        source_url=SOURCE_URL,
-        feedback_url=FEEDBACK_URL,
-        feedback_group=FEEDBACK_GROUP,
-        thanks=THANKS,
-        developers=[{**dev, "avatar": github_avatar(dev["login"])} for dev in DEVELOPERS],
-        contributors=CONTRIBUTORS[:CONTRIB_TOP],
-        more_contributors=CONTRIBUTORS[CONTRIB_TOP:],
-        data_partner=DATA_PARTNER,
-        update_auto=app_settings.get("update_auto") is True,
-        stats_on=telemetry.consent() is True,
-        last_check=app_settings.get("update_last_check"),
-        newest=update_check.known_newer(),
-        job=updater.state(update_check.known_newer()),
-        update_channel=mirrorchyan.channel(),  # 更新渠道（国际 / 国内 Mirror酱），见 mirrorchyan.py
-        cdk_set=mirrorchyan.cdk() is not None,  # 页面上只说填没填，不把 CDK 放进网页
-        cdk_check=app_settings.get(mirrorchyan.CHECK_KEY),
-        mirror_page=mirrorchyan.PAGE,
-        mirror_notice_off=app_settings.get(mirrorchyan.NOTICE_KEY) is True,  # 点国内渠道时的说明点过"不再提示"
-    )
-
-
-def aspect_view():
-    """设置页"游戏画面比例"：选了什么、自动检测出什么（见 game_aspect.py）。文件里没有能用的全屏分辨率时，
-    记录程序看游戏画面认（结果写在日志里，这个页面不知道），这里只说会这样认。"""
-    found, why = game_aspect.from_video_config()
-    if found is None:
-        why = f"{why}，{game_aspect.GUESS_HINT}（对局中左下角的传奇、大厅等画面）"
-    return {"choice": game_aspect.choice(), "auto": game_aspect.AUTO, "options": list(game_aspect.CHOICES),
-            "detected": game_aspect.name(found) if found else None, "why": why}
-
-
-CAPTURE_NAMES = {game_window.CAPTURE_SCREEN: "截整个屏幕", game_window.CAPTURE_WINDOW: "只抓 Apex 的窗口"}
-
-
-def capture_view():
-    """设置页"截屏方式"（2026-12-02 用户定的，见 wgc_capture.GameCamera）：选了哪种；Windows 10 上只抓窗口有关不掉的黄框，
-    不能选（recorder.window_capture_has_border，和录像一样），记录程序那时照样截整个屏幕，页面上也显示截整个屏幕。"""
-    window_ok = not recorder.window_capture_has_border()
-    choice = game_window.capture_choice() if window_ok else game_window.CAPTURE_SCREEN
-    return {"choice": choice, "screen": game_window.CAPTURE_SCREEN, "window": game_window.CAPTURE_WINDOW,
-            "window_ok": window_ok}
-
-
-def language_view():
-    """设置页"游戏语言"：选了什么、下拉框里有哪几种（还没做好的显示但不能选，见 game_lang.options）。"""
-    options = [{"value": lang, "name": name, "ready": ready} for lang, name, ready in game_lang.options()]
-    return {"choice": game_lang.choice(), "auto": game_lang.AUTO, "options": options,
-            "pending": [o["name"] for o in options if not o["ready"]]}
-
-
-def move_view():
-    """设置页"战绩数据"一栏的"更改位置"（data_move.py）：能不能改、上次检查的结果（检查后回到这一页时显示）。"""
-    checked = session.pop("move_check", None)
-    auto = data_move.auto_target()
-    return {"blocked": data_move.blocker(), "check": checked, "name": paths.DATA_NAME,
-            "videos": data_move.recordings_in(paths.DATA_DIR),  # 有录像时说一句"录像不搬，也不删"
-            "legacy": paths.DATA_SOURCE == "legacy", "auto_target": str(auto) if auto else None,
-            "auto_failed": app_settings.get(data_move.AUTO_FAILED_KEY)}
-
-
-@app.post("/data/check")
-def check_data_move():
-    """"更改位置"选好文件夹后："下一步"：检查能不能搬（data_move.check），回到设置页显示结果和"开始搬"按钮。"""
-    session["move_check"] = data_move.check(request.form.get("folder", ""))
-    return redirect(url_for("settings") + "#data-move")
-
-
-@app.post("/data/move")
-def start_data_move():
-    """"开始搬"或"改用那份数据"：在后台搬，顶部显示进度；搬好后 Evo 自己重新打开（data_move.start）。"""
-    try:
-        data_move.start(request.form.get("folder", ""), use_existing=request.form.get("use_existing") == "1")
-    except data_move.MoveError as e:
-        flash(f"没开始搬：{e}", "error")
-        return redirect(url_for("settings") + "#data-move")
-    return back_to_page()
-
-
-@app.post("/data/dismiss")
-def dismiss_data_move():
-    """搬失败的提示上点了"知道了"。"""
-    data_move.dismiss()
-    return back_to_page()
-
-
-@app.get("/data/progress")
-def data_move_progress():
-    """页面每半秒问一次搬的进度（base.html 里的脚本）；阶段变了，页面就重新打开一次。"""
-    return jsonify(data_move.state() or {"phase": "none"})
-
-
-@app.post("/settings/game-aspect")
-def game_aspect_setting():
-    """"游戏画面比例"：自动检测 / 16:9 / 16:10 / 4:3 / 5:4 / 21:9（game_aspect.CHOICES）。记录程序每隔几秒看一眼设置，所以几秒内生效。"""
-    value = request.form.get("aspect")
-    if value != game_aspect.AUTO and value not in game_aspect.CHOICES:
-        abort(400)
-    app_settings.set_value(game_aspect.SETTING_KEY, value)
-    if autosave():
-        return setting_saved("已保存：正在记录的话，几秒内就按新的比例识别")
-    picked = "自动检测" if value == game_aspect.AUTO else value
-    flash(f"游戏画面比例已改成\"{picked}\"：正在记录的话，几秒内就按新的比例识别。", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.post("/settings/capture-method")
-def capture_method_setting():
-    """"截屏方式"：截整个屏幕 / 只抓 Apex 的窗口（game_window.CAPTURE_CHOICES）。记录程序每隔几秒看一眼设置，几秒内换过去。
-    Windows 10 上只抓窗口不能选（页面上也是灰的）。"""
-    value = request.form.get("method")
-    if value not in game_window.CAPTURE_CHOICES:
-        abort(400)
-    if value == game_window.CAPTURE_WINDOW and recorder.window_capture_has_border():
-        return setting_saved("没改：Windows 10 上只抓窗口时屏幕上会有一圈黄框（系统画的，关不掉）", error=True)
-    app_settings.set_value(game_window.CAPTURE_KEY, value)
-    if autosave():
-        return setting_saved("已保存：正在记录的话，几秒内就换过去")
-    flash(f"截屏方式已改成\"{CAPTURE_NAMES[value]}\"：正在记录的话，几秒内就换过去。", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.post("/settings/game-language")
-def game_language_setting():
-    """"游戏语言"：自动识别 / 某一种做好了的语言。记录程序每隔几秒看一眼设置，所以几秒内生效。"""
-    value = request.form.get("language")
-    if value != game_lang.AUTO and value not in game_lang.languages():
-        abort(400)
-    app_settings.set_value(game_lang.SETTING_KEY, value)
-    if autosave():
-        return setting_saved("已保存：正在记录的话，几秒内就按新的设置识别")
-    picked = "自动识别" if value == game_lang.AUTO else game_lang.label(value)
-    flash(f"游戏语言已改成\"{picked}\"：正在记录的话，几秒内就按新的设置识别。", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.post("/settings/autostart")
-def autostart_setting():
-    """"开机自动启动"：设置页的开关，和首页顶部提问的"开启"（next 回到原来的页面）。
-    没开成 / 没关成：从设置页的开关点的，写在开关下面（inline）；从顶部提问点的，写在页面顶部。
-    在设置页关掉也算推迟一次：15 天以内首页不来问。"""
-    if autostart.unavailable():
-        abort(400)
-    on = request.form.get("on") == "1"
-    ok = autostart.enable() if on else autostart.disable()
-    if not on:
-        autostart.snooze()
-    if not ok:
-        problem = autostart.FAILED_ON if on else autostart.FAILED_OFF
-        if request.form.get("inline") == "1":
-            session["autostart_failed"] = problem
-        else:
-            flash(problem, "error")
-    elif on:
-        flash("已开启开机自动启动：开机后 Evo 会在托盘里运行（不弹出窗口），打游戏时自动记录。", "ok")
-    else:
-        flash("开机时不会自动启动 Evo。需要时可以在\"设置\"里打开。", "ok")
-    return back_to_page()
-
-
-@app.post("/settings/autostart/remind")
-def autostart_remind():
-    """首页提问的"15天之后提醒我"（when=later）和"永远不再提醒我"（when=never）。"""
-    if autostart.unavailable():
-        abort(400)
-    when = request.form.get("when")
-    if when == "later":
-        autostart.snooze()
-        flash(f"好的，{autostart.REMIND_DAYS} 天之后再提醒你。也可以随时在\"设置\"里打开开机自动启动。", "ok")
-    elif when == "never":
-        autostart.never_ask()
-        flash("以后不再提醒。需要时可以在\"设置\"里打开开机自动启动。", "ok")
-    else:
-        abort(400)
-    return back_to_page()
-
-
-@app.post("/installed/desktop-shortcut")
-def desktop_shortcut():
-    """刚原地变成安装版时页面顶部的提问：要不要在桌面加一个 Evo 的快捷方式（installed.py）。"""
-    import logging
-
-    yes = request.form.get("on") == "1"
-    if installed.answer_desktop(logging.getLogger("evo").info, yes):
-        if yes:
-            flash("已在桌面加上 Evo 的快捷方式。", "ok")
-    else:
-        flash("没加上桌面快捷方式，可能被杀毒软件拦住了。可以从开始菜单打开 Evo。", "error")
-    return back_to_page()
-
-
-@app.post("/old-data")
-def old_data_answer():
-    """页面顶部"找到了你以前的战绩"的回答（old_data.py）：接着用（和设置页"改用那份数据"一样，Evo 会重新打开）/ 不用了。"""
-    import logging
-
-    log = logging.getLogger("evo").info
-    if request.form.get("use") != "1":
-        old_data.decline(log)
-        flash("好的，接着用现在这个数据文件夹。以后想换，可以在\"设置\"→\"数据与隐私\"里改。", "ok")
-        return back_to_page()
-    try:
-        old_data.use(log)
-    except data_move.MoveError as e:
-        flash(f"没改成：{e}", "error")
-    return back_to_page()
-
-
-SOUND_WHEN = {  # 设置页"提示音"一栏：每一声什么时候响（规则见 live_collect.SoundCues）
-    "match_end": "小队打完了（淘汰画面、冠军、右下角出现\"返回大厅\"），提醒你去总结页",
-    "summary": "Evo 读到了名次、击杀和伤害，可以离开了",
-    "xp": "经验值页的数字停下来、Evo 读到了 RP，可以离开了",
-}
-
-
-def sound_view():
-    """设置页"提示音"一栏：声音包、音量、三声（自己的文件选了哪个、上次选文件没成功的原因）。"""
-    custom = sounds.custom_files()
-    failed = session.pop("sound_failed", None)
-    return {
-        "packs": sounds.packs(),
-        "pack": sounds.pack(),
-        "default_name": next((one["name"] for one in sounds.packs() if one["key"] == sounds.DEFAULT_PACK), "声音"),
-        "custom": sounds.CUSTOM,
-        "volume": sounds.volume(),
-        "volume_range": (sounds.VOLUME_MIN, sounds.VOLUME_MAX, sounds.VOLUME_STEP),
-        "max_seconds": sounds.MAX_SECONDS,
-        "list": [{"key": key, "label": label, "when": SOUND_WHEN[key], "file": custom.get(key),
-                  "failed": failed["error"] if failed and failed.get("name") == key else None}
-                 for key, label in sounds.SOUNDS.items()],
-    }
-
-
-def back_to_sounds():
-    return redirect(url_for("settings") + "#h-sounds")
-
-
-@app.post("/settings/sounds")
-def sounds_setting():
-    """"提示音"开关（默认开）。记录程序每次要响时看一眼，所以马上生效。"""
-    on = request.form.get("on") == "1"
-    app_settings.set_value(sounds.SETTING_KEY, on)
-    flash("已开启提示音：对局结束、总结页读完了、经验值页读完了各响一声。" if on
-          else "已关闭提示音。", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.post("/settings/sound-pack")
-def sound_pack():
-    """换声音包（三声一起换）。页面上选了就提交，回到"提示音"这一栏（换成"自己的文件"时下面出现选文件的按钮）。"""
-    try:
-        sounds.set_pack(request.form.get("pack"))
-    except ValueError:
-        abort(400)
-    return back_to_sounds()
-
-
-@app.post("/settings/sound-volume")
-def sound_volume():
-    """音量滑块：松手时页面用脚本提交（不刷新页面），回答存下的值；没有脚本时回到设置页。"""
-    try:
-        value = sounds.set_volume(request.form.get("volume", ""))
-    except ValueError:
-        abort(400)
-    if request.headers.get("X-Evo-Fetch") == "1":
-        return jsonify({"ok": True, "volume": value})
-    return back_to_sounds()
-
-
-@app.post("/settings/sound-file")
-def sound_file():
-    """"自己的文件"里某一声的"选择文件…"：窗口已经把选的文件转成 WAV（settings.html），这里核对、存进数据文件夹。
-    页面用脚本提交：回答成功没有、不成功的原因（显示在这一行下面）；没有脚本时回到设置页，原因同样写在这一行下面。"""
-    name = request.form.get("name")
-    upload = request.files.get("file")
-    if name not in sounds.SOUNDS or upload is None:
-        abort(400)
-    try:
-        sounds.save_custom(name, upload.read(sounds.MAX_BYTES + 1), request.form.get("filename"))
-        error = None
-    except sounds.SoundFileError as e:
-        error = str(e)
-    if request.headers.get("X-Evo-Fetch") == "1":
-        return jsonify({"ok": error is None, "error": error})
-    if error:
-        session["sound_failed"] = {"name": name, "error": error}
-    return back_to_sounds()
-
-
-@app.post("/settings/sound-file/clear")
-def sound_file_clear():
-    """"恢复默认"：这一声不用自己的文件了，用回默认的那套。"""
-    name = request.form.get("name")
-    if name not in sounds.SOUNDS:
-        abort(400)
-    sounds.clear_custom(name)
-    return back_to_sounds()
-
-
-@app.post("/settings/sound-preview")
-def sound_preview():
-    """设置页的"试听"：按现在的声音包和音量，不管开关，响一声。页面用脚本提交（不刷新页面），回答放出来没有；
-    没有脚本时回到设置页。"""
-    name = request.form.get("name")
-    if name not in sounds.SOUNDS:
-        abort(400)
-    ok = sounds.preview(name)
-    if request.headers.get("X-Evo-Fetch") == "1":
-        return jsonify({"ok": ok})
-    return back_to_sounds()
-
-
-@app.post("/settings/open-folder")
-def open_folder():
-    """在资源管理器里打开数据或截图文件夹。只能打开这两个固定的文件夹。"""
-    target = {"data": db_path().parent, "captures": CAPTURES_DIR / "live"}.get(request.form.get("which"))
-    if target is None:
-        abort(400)
-    target.mkdir(parents=True, exist_ok=True)
-    os.startfile(target)
-    flash(f"已在资源管理器中打开 {target}", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.get("/settings/shots")
-def shots_usage():
-    """设置页"截图""删除已识别完的截图"两行的数字（_shots.html）：设置页先打开、写着"正在统计…"，页面上的脚本再来取，
-    按 id 换掉。截图多时数一遍要一会儿（2026-11-11 群友反映：几万张截图时设置页要等十几秒才打开，像是点不进去）。"""
-    count, size, clean = screenshots.usage(db())
-    return render_template("_shots.html", shots_locked=screenshots.in_project(), shots={
-        "count": count, "size": size_text(size), "recording": screenshots.recording_folder() is not None,
-        "clean_count": clean.deleted, "clean_convert": clean.converted, "clean_size": size_text(clean.freed)})
-
-
-@app.get("/settings/finance")
-def finance_card():
-    """设置页的「收支公示」卡片和明细弹窗（_finance.html，finance_data.py）：设置页先打开、卡片写着"正在读取…"，
-    页面上的脚本再来取，按 id 换掉。开着"自动检查新版本"时读线上的；关着时只给存着的，?load=1（玩家点了"读取"）才联网。"""
-    load = request.args.get("load") == "1"
-    return render_template("_finance.html", finance=finance_data.view(
-        finance_data.get(allowed=load or finance_data.enabled(), force=load)))
-
-
-@app.post("/settings/keep-shots")
-def keep_shots_setting():
-    """"保留全部截图"开关。记录程序每局结束时看一眼，所以从下一局开始生效（live_collect.collect 里的 round_end）。"""
-    if screenshots.in_project():
-        abort(400)
-    on = request.form.get("keep") == "1"
-    app_settings.set_value(screenshots.KEEP_ALL_KEY, on)
-    if on:
-        flash("已开启\"保留全部截图\"：从下一局开始，每局的截图都会留着。", "ok")
-    else:
-        flash("已关闭\"保留全部截图\"：从下一局开始识别完就删，总结页截图转成 JPG 留着。之前存下的截图不会自动删。", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.post("/settings/clean-shots")
-def clean_shots():
-    """"删除已识别完的截图"按钮：留总结页截图（转成 JPG）和"待确认"的局要用的截图，正在记录的这一次不动
-    （screenshots.clean_up）。"""
-    if screenshots.in_project():
-        abort(400)
-    done = screenshots.clean_up(db())
-    left = screenshots.cleanable(db())
-    stuck = left.deleted + left.converted
-    if done.deleted or done.converted:
-        parts = ([f"删除 {done.deleted} 张截图"] if done.deleted else []) + (
-            [f"把 {done.converted} 张总结页截图转成了 JPG"] if done.converted else [])
-        flash(f"已{'，'.join(parts)}，腾出 {size_text(done.freed)}"
-              + (f"。还有 {stuck} 张没处理（可能正被别的程序打开），关掉后再试一次" if stuck else ""), "ok")
-    elif stuck:
-        flash(f"{stuck} 张截图没处理（可能正被别的程序打开），关掉后再试一次", "error")
-    else:
-        flash("没有可以删的截图", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.post("/settings/clear")
-def clear_data():
-    """清空所有战绩。清空前先把数据库备份一份；截图不删。"""
-    total = storage.query_matches(db(), limit=1)[1]
-    if not total:
-        flash("没有可清空的战绩", "ok")
-        return redirect(url_for("settings"))
-    backup = db_path().with_name(f"{db_path().name}.bak-clear-{datetime.now():%Y%m%d-%H%M%S}")
-    storage.backup_db(db(), backup)
-    storage.delete_all_matches(db())
-    flash(f"已清空 {total} 局战绩。清空前的数据备份在 {backup}", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.post("/settings/telemetry")
-def telemetry_setting():
-    """匿名统计：第一次打开时页面顶部的提问，和设置页的开关（next 回到原来的页面）。打开时马上在后台发一次。"""
-    on = request.form.get("on") == "1"
-    was = telemetry.consent()
-    telemetry.set_consent(on)
-    if on:
-        threading.Thread(target=telemetry.send, name="telemetry-now", daemon=True).start()
-        flash("已开启匿名统计：Evo 开着时每小时发送一次同意以后的新对局。谢谢你帮助改进 Evo！", "ok")
-    elif was is None:
-        flash("好的，不发送。以后可以在\"设置\"里打开。", "ok")
-    else:
-        flash("已关闭匿名统计，不会再发送任何数据。", "ok")
-    return back_to_page()
-
-
-@app.post("/settings/telemetry/source")
-def telemetry_source():
-    """"你是从哪儿知道 Evo 的"：总览页顶部的问卷，点一个选项或者"跳过"（2026-11-30）。答案跟下一份日活一起发。"""
-    if telemetry.consent() is True and telemetry.set_source(request.form.get("source")):
-        if request.form.get("source") != telemetry.SKIPPED:
-            flash("谢谢！", "ok")
-    return back_to_page()
-
-
-@app.post("/telemetry/activity")
-def telemetry_activity():
-    """Evo 窗口里的页面在后台报的（base.html、看直播页的脚本，每分钟一次、离开页面时一次）：这一页在前台的秒数、
-    是不是刚打开、看直播各平台播了几秒、跳到浏览器去哪个平台看了几次、赞助位的展示 / 点击 / 关掉次数。
-    累加进本机，跟日活一起发（telemetry.add_activity）。
-    没开匿名统计时什么都不记。"""
-    def numbers(field):  # {平台: 数字}，只留看直播页认识的平台（config/watch.json）
-        try:
-            value = json.loads(request.form.get(field) or "{}")
-        except ValueError:
-            return None
-        return {k: v for k, v in value.items() if k in live_status.PLATFORMS} if isinstance(value, dict) else None
-
-    try:
-        seconds = int(request.form.get("seconds") or 0)
-    except ValueError:
-        seconds = 0
-    try:  # 赞助位每一条的 [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉]（_promo.html；telemetry 查写法和范围）
-        promo_counts = json.loads(request.form.get("promo") or "{}")
-    except ValueError:
-        promo_counts = None
-    telemetry.add_activity(page=request.form.get("page"), seconds=seconds, opened=request.form.get("open") == "1",
-                           live=numbers("live"), jump=numbers("jump"), promo=promo_counts)
-    return "", 204
-
-
-@app.post("/settings/send-logs")
-def send_logs_setting():
-    """设置页「关于 Evo」→「发送日志」：玩家在弹窗里点了"发送"才来这里。打包发给开发者，回 JSON（短码或没发出去的原因；30 分钟内同内容重复发送自动复用短码不重传），见 send_logs.py。"""
-    return jsonify(send_logs.send(request.form.get("note", "")))
-
-
-@app.post("/settings/save-logs")
-def save_logs_setting():
-    """设置页「关于 Evo」→「导出日志文件」：打包存到桌面、在资源管理器里选中它，不上传（EVOLogs-日期.zip，原子写入防覆盖）。"""
-    result = send_logs.save(request.form.get("note", ""))
-    if result["ok"]:
-        send_logs.reveal(result["path"])
-    return jsonify(result)
-
-
-@app.post("/settings/maps")
-def maps_setting():
-    """总览页的"当前地图"：卡片上问的那一次（"显示" / "不用了"，next 回到总览页），和设置页"常规"里的开关。
-    打开以后才联网下载地图轮换（2026-10-28 用户决定先问）。"""
-    on = request.form.get("on") == "1"
-    app_settings.set_value(map_rotation.SETTING_KEY, on)
-    flash("总览页会显示各模式现在的地图。" if on else "好的，总览页不显示地图，也不下载地图轮换。以后可以在\"设置\"里打开。", "ok")
-    return back_to_page()
-
-
-SEASON_CD_KEY = "show_season_countdown"  # 总览页的赛季倒计时：没有 / True = 显示（默认），False = 不显示（2026-12-03 用户要的开关）
-
-
-def season_countdown_on():
-    """总览页显示不显示赛季倒计时：默认显示（纯离线，不用先问），设置页"常规"里关了才不显示。"""
-    return app_settings.get(SEASON_CD_KEY) is not False
-
-
-def season_countdown():
-    """_season_countdown.html 用：开着时是 seasons.countdown_card() 的结果（当前赛季没配结束时间时也是 None），关着时 None。"""
-    return seasons.countdown_card() if season_countdown_on() else None
-
-
-@app.post("/settings/season-countdown")
-def season_countdown_setting():
-    """设置页"常规"里的"总览页显示赛季倒计时"（2026-12-03 用户要的，和猎杀线一样的开关；纯离线，默认开）。"""
-    on = request.form.get("on") == "1"
-    app_settings.set_value(SEASON_CD_KEY, on)
-    flash("总览页会显示赛季倒计时。" if on else "好的，总览页不显示赛季倒计时。以后可以在\"设置\"里打开。", "ok")
-    return back_to_page()
-
-
-@app.post("/settings/predator")
-def predator_setting():
-    """总览页的"猎杀线"：卡片上问的那一次（"显示" / "不用了"，next 回到总览页），和设置页"常规"里的开关。
-    打开以后才联网下载猎杀线，所有账号都显示（没问过时只有钻石以上的账号出现卡片，见 predator_line.py）。"""
-    on = request.form.get("on") == "1"
-    app_settings.set_value(predator_line.SETTING_KEY, on)
-    flash("总览页会显示猎杀线。" if on else "好的，总览页不显示猎杀线，也不下载。以后可以在\"设置\"里打开。", "ok")
-    return back_to_page()
-
 
 # ---------- 检查更新（update_check.py） ----------
 
-def back_to_page():
-    """页面顶部的提问、提示条上的按钮点完后，回到原来的页面。只允许跳回本面板的几个页面。"""
-    base, _, query = request.form.get("next", "").partition("?")
-    if base not in [url_for(endpoint) for endpoint in BACK_PAGES]:
-        return redirect(url_for("overview"))
-    return redirect(base + ("?" + query if query else ""))
-
-
-@app.post("/update/auto")
-def update_auto():
-    """要不要自动检查新版本：第一次打开时的提问，和设置页的开关。"""
-    on = request.form.get("auto") == "1"
-    app_settings.set_value("update_auto", on)
-    if on:
-        # 马上在后台查一次新版本、读一次公告（最多几秒），页面不用等；托盘程序之后每 8 小时查新版本、每 30 分钟读公告
-        threading.Thread(target=check_now, name="update-check-now", daemon=True).start()
-        flash("已开启自动检查：Evo 开着时每 8 小时检查一次新版本、每 30 分钟看一次有没有公告。", "ok")
-    else:
-        flash("已关闭自动检查，也不再显示公告。需要时可以在设置页手动检查更新。", "ok")
-    return back_to_page()
-
-
-def check_now():
-    update_check.check()
-    notice_check.check()
-
-
-def notice_center_view(name_question_open):
-    """公告卡片要的东西（notice_center.view）。新开窗口时正好在问"是不是同一个人"（name-dialog）：这次先不取走
-    "新开窗口"，等回答完换到下一页再弹，两个弹窗不叠在一起。"""
-    return notice_center.view(new_window=not name_question_open and notice_center.take_open_request())
-
-
-@app.get("/notice-center/log")
-def notice_center_log():
-    """公告卡片里"更新日志"那一栏：打开这一栏时页面的脚本来取（不联网，读 CHANGELOG.md）。"""
-    return render_template("_notice_log.html", log=notice_center.changelog(), version=storage.APP_VERSION)
-
-
-@app.post("/notice-center/seen")
-def notice_center_seen():
-    """公告卡片里看了哪一栏（页面的脚本悄悄发）：公告 → 这几条不再标"新"、不再用托盘提醒；更新日志 → 这一版看过了。"""
-    if request.form.get("what") == "log":
-        notice_center.mark_log_seen()
-    else:
-        notice_check.mark_seen(request.form.get("ids", "").split(",")[:notice_check.MAX_NOTICES])
-    return "", 204
-
-
-@app.post("/notice-center/closed")
-def notice_center_closed():
-    """公告卡片底下的"在新版本更新之前保持关闭"（关卡片时勾着没有）。"""
-    notice_center.set_closed(request.form.get("keep") == "1")
-    return "", 204
-
-
-@app.post("/update/check")
-def check_update():
-    """设置页的"检查更新"按钮：现在就查一次（最多等几秒），结果显示在页面顶部。"""
-    result = update_check.check()
-    if not result["ok"]:
-        flash(f"没查到版本信息：{result['error']}。稍后再试一次。", "error")
-    elif result["newer"]:
-        version = result["latest"]["version"]
-        app_settings.set_value("update_dismissed", None)  # 你主动查的：之前点过"以后再说"也重新显示
-        app_settings.set_value("update_notified", version)  # 你已经看到了，托盘不用再弹通知
-        # 以前写的是"点「下载」去官网下载"，但页面上没有叫"下载"的按钮：能一键更新时是"立即更新"，
-        # 不能一键更新时是"去官网下载"，玩家照着点不到（2026-12-06 玩家反馈）。
-        # 现在不点名，指到「更新」一栏，并把官网地址写出来（和页面上的"去官网下载"是同一个地址）。
-        # 和别的结果一样回到页面顶部：跳到 #h-update 的话，顶部这条提示就看不到了
-        flash(f"发现新版本 {version}。在下面的「更新」一栏里更新；不能一键更新时去官网下载："
-              f"{update_check.DEFAULT_PAGE}", "ok")
-    else:
-        flash(f"已经是最新版本（{storage.APP_VERSION}）。", "ok")
-    return redirect(url_for("settings"))
-
-
-@app.post("/update/dismiss")
-def dismiss_update():
-    """提示条上的"以后再说"：这个版本不再提示（出了更新的版本会再提示）。"""
-    app_settings.set_value("update_dismissed", request.form.get("version", ""))
-    return back_to_page()
-
-
-@app.post("/update/download")
-def download_update():
-    """"立即更新"（和下载失败后的"重试"）：在后台下载新版本，页面上显示进度（updater.start_download）。
-    channel=global：国内渠道没下成，玩家点了"这次改用国际渠道下载"（只这一次，不改设置）。"""
-    channel = "global" if request.form.get("channel") == "global" else None
-    try:
-        updater.start_download(update_check.known_newer(), channel)
-    except updater.UpdateError as e:
-        flash(str(e), "error")
-    return back_to_page()
-
-
-@app.post("/update/channel")
-def update_channel():
-    """设置页"更新渠道"（2026-11-04 用户决定，见 mirrorchyan.py）：国际渠道 / 国内渠道（Mirror酱，要 CDK）。
-    选国内渠道时可以同时填 CDK：填了就问 Mirror酱 核对一次，结果写在输入框下面；留空就保留原来填的。
-    clear=1：清除 CDK。CDK 只存在本机的设置里，不写进日志、不放回网页。
-    设置页改了就存（单选一改、CDK 粘贴或填完按回车 / 点到别处）：存了 CDK、清除了 CDK 时页面重新打开（下面那行状态、
-    "清除 CDK"按钮跟着变），只换渠道不用。"""
-    choice = "cn" if request.form.get("channel") == "cn" else "global"
-    app_settings.set_value(mirrorchyan.CHANNEL_KEY, choice)
-    typed = request.form.get("cdk", "").strip()
-    if request.form.get("clear") == "1":
-        app_settings.set_value(mirrorchyan.CDK_KEY, None)
-        app_settings.set_value(mirrorchyan.CHECK_KEY, None)
-        return setting_saved("已清除 Mirror酱 CDK", anchor="#h-update", reload=True)
-    if choice == "cn" and typed:
-        key = mirrorchyan.clean_cdk(typed)
-        if key is None:
-            return setting_saved("没有保存：CDK 的格式不对（不能有空格，最长 128 个字符）", error=True, anchor="#h-update")
-        app_settings.set_value(mirrorchyan.CDK_KEY, key)
-        result = mirrorchyan.check_cdk(key)
-        if result["ok"]:
-            return setting_saved("已改用国内渠道，CDK 有效" + (f"，到 {result['expires']} 到期" if result["expires"] else ""),
-                                 anchor="#h-update", reload=True)
-        return setting_saved(f"CDK 已保存，但没核对通过：{result['error']}", error=True, anchor="#h-update", reload=True)
-    return setting_saved("已改用国内渠道（Mirror酱）" if choice == "cn" else "已改用国际渠道", anchor="#h-update")
-
-
-@app.post("/update/mirror-notice-off")
-def mirror_notice_off():
-    """点"国内渠道"时弹出的说明里点了"不再提示"（页面上的脚本发的，不刷新页面）。"""
-    app_settings.set_value(mirrorchyan.NOTICE_KEY, True)
-    return "", 204
-
-
-@app.post("/update/cancel")
-def cancel_update():
-    """下载中点了"取消"。"""
-    updater.cancel_download()
-    return back_to_page()
-
-
-@app.post("/update/install")
-def install_update():
-    """"安装并重新启动"：新版本跑起来后 Evo 自己退出，装好后重新打开（updater.start_install）。Apex 开着时不装。"""
-    latest = update_check.known_newer()
-    if latest is None:
-        flash("已经是最新版本，不用安装", "ok")
-        return back_to_page()
-    try:
-        updater.start_install(latest["version"])
-    except updater.UpdateError as e:
-        flash(str(e), "error")
-        return back_to_page()
-    flash(f"正在安装 {latest['version']}：Evo 会关闭几秒钟，装好后自动重新打开。", "ok")
-    return back_to_page()
-
-
-@app.get("/update/progress")
-def update_progress():
-    """页面每半秒问一次下载进度（base.html 里的脚本）；阶段变了，页面就重新打开一次。"""
-    return jsonify(updater.state(update_check.known_newer()) or {"phase": "none"})
-
 
 # ---------- 多账号：新玩家名的弹窗（base.html） ----------
-
-@app.post("/accounts/answer")
-def answer_name():
-    """回答弹窗"是不是同一个人"：account = 要合并到的账号编号（同一个人改了名），或 "new"（另一个账号）。
-    这个待确认账号的几种写法（只差空格、战队标签、1 / l / I）一起处理（storage.answer_account），弹窗问的局数也是它们加起来的。"""
-    name, choice = request.form.get("name", ""), request.form.get("account", "")
-    everyone = display_accounts(storage.accounts(db()))
-    new = next((a for a in everyone if not a["confirmed"] and
-                any(storage.name_key(n) == storage.name_key(name) for n in a["names"])), None)
-    if new is None:  # 已经回答过了（比如开着两个窗口）
-        return back_to_page()
-    if choice == "new":
-        storage.answer_account(db(), new["id"])
-        flash(f"已记为另一个账号：{name}（{new['games']} 局）", "ok")
-        return back_to_page()
-    target = next((a for a in everyone if a["confirmed"] and str(a["id"]) == choice), None)
-    if target is None:
-        flash("没有保存：请选一项", "error")
-        return back_to_page()
-    storage.answer_account(db(), new["id"], target["id"])
-    set_account_display_name(new["id"], None)
-    panel_packs.retire_pity_base(db_path().name, new["id"], everyone, into=target["id"])
-    flash(f"已合并：{name} 和 {target['display_name']} 是同一个账号，共 {new['games'] + target['games']} 局", "ok")
-    return back_to_page()
-
-
-@app.post("/account")
-def select_account():
-    """右上角切换账号：account = 账号编号或 "all"（全部账号）。记在这个窗口的会话里，关掉窗口后下次打开看最近玩过的账号。
-    回到原来的页面，去掉页码、展开的那一局和传奇筛选（换了账号，这些可能对不上了）。"""
-    choice = request.form.get("account", "")
-    session["account"] = "all" if choice == "all" else (int(choice) if choice.isdigit() else None)
-    base, _, query = request.form.get("next", "").partition("?")
-    if base not in [url_for(endpoint) for endpoint in BACK_PAGES] + [url_for("account.page")]:
-        base = url_for("overview")
-    args = {k: v for k, v in parse_qsl(query) if k not in ("page", "open", "detail", "legend")}
-    return redirect(base + ("?" + urlencode(args) if args else ""))
-
-
-@app.post("/accounts/move")
-def move_name():
-    """账户页"游戏账号"（原来设置页的"账号"一栏）：把一个名字改到别的账号下（account = 账号编号），或拆成单独一个账号（account = "new"）。
-    弹窗里选错了，在这里改回来。还没回答的待确认账号：几种写法一起处理，同弹窗（storage.answer_account）。"""
-    name, choice = request.form.get("name", ""), request.form.get("account", "")
-    everyone = display_accounts(storage.accounts(db()))
-    owner = next((a for a in everyone if any(storage.name_key(n) == storage.name_key(name) for n in a["names"])), None)
-    if owner is None:
-        abort(400)
-    whole = not owner["confirmed"]
-    label = "、".join(owner["names"]) if whole else name
-    if choice == "new":
-        if len(owner["names"]) == 1 and owner["confirmed"]:
-            flash(f"{name} 本来就是单独一个账号，没有改动", "ok")
-        elif whole:
-            storage.answer_account(db(), owner["id"])
-            flash(f"已把 {label} 记为单独一个账号", "ok")
-        else:
-            storage.answer_name(db(), name)
-            flash(f"已把 {name} 拆成单独一个账号", "ok")
-        return redirect(url_for("account.page"))
-    target = next((a for a in everyone if a["confirmed"] and str(a["id"]) == choice), None)  # 只能并到已确认的账号
-    if target is None:
-        flash("没有保存：要并到的账号不存在", "error")
-    elif target["id"] == owner["id"]:
-        flash(f"{name} 本来就在这个账号下，没有改动", "ok")
-    else:
-        if whole:
-            storage.answer_account(db(), owner["id"], target["id"])
-        else:
-            storage.answer_name(db(), name, target["id"])
-        if not any(a["id"] == owner["id"] for a in storage.accounts(db())):
-            set_account_display_name(owner["id"], None)
-            panel_packs.retire_pity_base(db_path().name, owner["id"], everyone, into=target["id"])
-        flash(f"已把 {label} 并到 {target['display_name']} 的账号下", "ok")
-    return redirect(url_for("account.page"))
-
-
-@app.post("/accounts/display-name")
-def rename_account():
-    """只改账号在 Evo 里的展示名。识别名、账号归属和每局保存的 player_name 都不改。
-    只有已确认的账号能改：待确认的账号回答以后可能并进别的账号、编号空出来，展示名会留给以后的新账号。"""
-    target = next((a for a in storage.accounts(db())
-                   if a["confirmed"] and str(a["id"]) == request.form.get("account", "")), None)
-    if target is None:
-        return setting_saved("没有保存：账号不存在", error=True, page="account.page")
-    name = " ".join(request.form.get("display_name", "").split())
-    if len(name) > ACCOUNT_DISPLAY_NAME_MAX:
-        return setting_saved(f"没有保存：展示名最多 {ACCOUNT_DISPLAY_NAME_MAX} 个字符", error=True, page="account.page")
-    # 改了就存：页面重新打开（账号标题、侧边栏切换账号的下拉框都换成新的名字）
-    if not name or name == target["name"]:
-        set_account_display_name(target["id"], None)
-        return setting_saved(f"已恢复使用识别名 {target['name']}", reload=True, page="account.page")
-    set_account_display_name(target["id"], name)
-    return setting_saved(f"账号展示名已改为 {name}；识别和战绩匹配仍使用游戏里的名字", reload=True, page="account.page")
-
-
-@app.post("/accounts/delete")
-def delete_account():
-    """账户页"游戏账号"的"删除一个游戏账号"（2026-11-05 用户要的，比如不想要的小号）：account = 账号编号。
-    删这个账号的所有记录（见 storage.delete_account），删前先把数据库备份一份（同"清空所有战绩"），
-    这些局的截图也删（同战绩页删一局，用户决定）。只有 2 个以上账号时才有这一行（只有一个时用"清空所有战绩"）。"""
-    everyone = display_accounts(storage.accounts(db()))
-    target = next((a for a in everyone if str(a["id"]) == request.form.get("account", "")), None)
-    if target is None or len(everyone) < 2:
-        flash("没有删除：请选一个账号", "error")
-        return redirect(url_for("account.page"))
-    backup = db_path().with_name(f"{db_path().name}.bak-account-{datetime.now():%Y%m%d-%H%M%S}")
-    storage.backup_db(db(), backup)
-    receipts = []
-    rows, counts = storage.delete_account(db(), target["id"], pack_receipts=receipts)
-    set_account_display_name(target["id"], None)
-    panel_packs.retire_pity_base(db_path().name, target["id"], everyone)
-    panel_packs.discard_receipts(db(), receipts)
-    shots = sum(screenshots.discard(db(), row, removing=True) for row in rows)  # 局已经删了：别的局还在用的截图照样不删
-    if session.get("account") == target["id"]:  # 正在看的就是它：换回默认（最近玩过的账号）
-        session.pop("account")
-    also = "".join(f"、{n} {what}" for n, what in (
-        (counts["lobby"], "次大厅段位"), (counts["seasons"], "条历史赛季数据"), (counts["packs"], "次开箱记录")
-    ) if n)
-    flash(f"已删除账号 {target['display_name']} 的 {counts['matches']} 局战绩{also}" + ("和这些局的截图" if shots else "")
-          + f"。删除前的数据备份在 {backup}", "ok")
-    return redirect(url_for("account.page"))
-
-
-@app.post("/accounts/later")
-def later_names():
-    """弹窗的"稍后再问"（或按 Esc）：这个窗口开着期间不再弹，关掉窗口、下次打开时再问
-    （记在会话 cookie 里，关窗口时就没了）。在回答之前，新名字的局单独算一个账号。"""
-    session["names_later"] = True
-    return back_to_page()
 
 
 _icon_png = None
@@ -2791,65 +1372,6 @@ def icon_png():
 def app_icon():
     """Evo 的图标（窗口标题栏、浏览器标签页用）。"""
     return Response(icon_png(), mimetype="image/png")
-
-
-@app.route("/export.csv")
-def export():
-    buf = io.StringIO()
-    storage.write_csv(db(), buf)
-    filename = f"evo_matches_{date.today():%Y%m%d}.csv"
-    return Response(
-        buf.getvalue().encode("utf-8-sig"),
-        mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
-
-
-_phone_lock = threading.Lock()
-_phone_session = None
-
-
-@app.post("/settings/phone-transfer")
-def phone_transfer_action():
-    global _phone_session
-    action = request.form.get("action")
-    session = request.form.get("session", "")
-    if len(session) != 36:
-        abort(400)
-    if action == "interfaces":
-        return jsonify(interfaces=[
-            {"ip": ip, "name": name} for ip, (name, _) in phone_transfer.interfaces().items()
-        ])
-    with _phone_lock:
-        if action in ("state", "cancel"):
-            transfer = _phone_session[1] if _phone_session and _phone_session[0] == session else None
-            if transfer and action == "cancel":
-                transfer.stop()
-            return jsonify(state=transfer.state() if transfer else "cancelled")
-        if action != "start":
-            abort(400)
-        adapters = phone_transfer.interfaces()
-        ip = request.form.get("ip") or next(iter(adapters), "")
-        if ip not in adapters:
-            return jsonify(error="电脑没有可用的局域网地址，请检查网络连接。"), 409
-        if _phone_session:
-            _phone_session[1].stop()
-        buf = io.StringIO()
-        if not storage.write_csv(db(), buf):
-            return jsonify(error="这台电脑还没有可传输的战绩。"), 409
-        payload = buf.getvalue().encode("utf-8-sig")
-        if len(payload) > phone_transfer.MAX_BYTES:
-            return jsonify(error="战绩超过 16 MB，无法导入当前版本的 App。"), 413
-        try:
-            transfer = phone_transfer.Transfer(ip, adapters[ip][1], payload)
-        except (OSError, ImportError):
-            app.logger.exception("Failed to start Evo phone transfer")
-            return jsonify(error="暂时无法开启传输，请检查网络，然后重试。"), 503
-        _phone_session = (session, transfer)
-        svg = base64.b64encode(transfer.svg().encode()).decode("ascii")
-        response = jsonify(image="data:image/svg+xml;base64," + svg, seconds=phone_transfer.TTL)
-        response.headers["Cache-Control"] = "no-store"
-        return response
 
 
 # ---------- 启动 ----------

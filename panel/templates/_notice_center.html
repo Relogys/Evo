@@ -38,7 +38,7 @@
           <div class="nc-empty">
             <span class="nc-empty-icon" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{{ megaphone|safe }}<path d="M3 3l18 18"></path></svg></span>
             <p class="nc-empty-title">请打开自动检查更新以接收公告</p>
-            <a class="btn" href="{{ url_for('settings') }}#h-update">去设置打开</a>
+            <a class="btn" href="{{ url_for('settings.page') }}#h-update">去设置打开</a>
           </div>
           {% elif not nc.notices %}
           <div class="nc-empty">
@@ -62,7 +62,7 @@
           {% endif %}
         </div>
         {# 更新日志打开这一栏时才去取（/notice-center/log，_notice_log.html）：每一页都放着卡片，不把整份更新日志塞进每一页 #}
-        <div role="tabpanel" id="nc-p-log" aria-labelledby="nc-t-log" tabindex="0" hidden data-src="{{ url_for('notice_center_log') }}">
+        <div role="tabpanel" id="nc-p-log" aria-labelledby="nc-t-log" tabindex="0" hidden data-src="{{ url_for('updates.notice_center_log') }}">
           <div class="nc-empty"><p class="nc-empty-title">正在读取…</p></div>
         </div>
       </div>
@@ -91,10 +91,10 @@
       if (told[key]) return;
       told[key] = true;
       if (key === "log") {
-        if (dialog.querySelector(".nc-tag-new")) send({{ url_for('notice_center_seen')|tojson }}, { what: "log" });
+        if (dialog.querySelector(".nc-tag-new")) send({{ url_for('updates.notice_center_seen')|tojson }}, { what: "log" });
       } else {
         var list = dialog.querySelector("[data-new-ids]");
-        if (list && list.dataset.newIds) send({{ url_for('notice_center_seen')|tojson }}, { what: "notices", ids: list.dataset.newIds });
+        if (list && list.dataset.newIds) send({{ url_for('updates.notice_center_seen')|tojson }}, { what: "notices", ids: list.dataset.newIds });
       }
     }
     // 更新日志：第一次打开这一栏时取来换上（取不到写一句，下次打开卡片再取）
@@ -138,7 +138,7 @@
     dialog.addEventListener("close", function () {
       if (keep.checked !== wasClosed) {
         wasClosed = keep.checked;
-        send({{ url_for('notice_center_closed')|tojson }}, { keep: keep.checked ? "1" : "0" });
+        send({{ url_for('updates.notice_center_closed')|tojson }}, { keep: keep.checked ? "1" : "0" });
       }
     });
     dialog.querySelectorAll("[data-nc-close]").forEach(function (b) { b.addEventListener("click", function () { dialog.close(); }); });

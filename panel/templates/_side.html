@@ -17,7 +17,7 @@
   'esports.page': '<path d="M7.5 4h9v5.5a4.5 4.5 0 0 1 -9 0Z"></path><path d="M7.5 6H4.5v1a3.5 3.5 0 0 0 3.3 3.5"></path><path d="M16.5 6h3v1a3.5 3.5 0 0 1 -3.3 3.5"></path><path d="M12 14v3.5"></path><path d="M8 20.5h8"></path><path d="M9.5 17.5h5v3h-5Z"></path>',
   'tools.page': '<rect x="3" y="7.5" width="18" height="12.5" rx="2"></rect><path d="M8.5 7.5V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5v2"></path><path d="M3 12.5h18"></path><path d="M10.5 12.5v2h3v-2"></path>',
   'feedback.page': '<path d="M20 15.5a2 2 0 0 1 -2 2H8.5L4 21V6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2Z"></path><path d="M8.5 9h7"></path><path d="M8.5 12.5h4.5"></path>',
-  'settings': '<path d="M4 7h9"></path><path d="M17 7h3"></path><path d="M4 17h3"></path><path d="M11 17h9"></path><circle cx="15" cy="7" r="2"></circle><circle cx="9" cy="17" r="2"></circle>',
+  'settings.page': '<path d="M4 7h9"></path><path d="M17 7h3"></path><path d="M4 17h3"></path><path d="M11 17h9"></path><circle cx="15" cy="7" r="2"></circle><circle cx="9" cy="17" r="2"></circle>',
 } %}
 {% macro bell_link(extra) -%}
 {% set n = unread_messages %}
@@ -84,7 +84,7 @@
     {% if multi %}
     {% if me %}<div class="acct-menu-sep" role="separator"></div>{% endif %}
     <div class="acct-menu-label" id="acct-menu-games">看哪个游戏账号</div>
-    <form method="post" action="{{ url_for('select_account') }}" role="group" aria-labelledby="acct-menu-games">
+    <form method="post" action="{{ url_for('game_accounts.select_account') }}" role="group" aria-labelledby="acct-menu-games">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="next" value="{{ request.full_path }}">
       {% set tick = '<svg class="tick" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"></path></svg>' %}

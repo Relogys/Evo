@@ -111,7 +111,7 @@ MAX_PROMO, MAX_PROMO_COUNT = 20, 100000  # 一天最多记几条赞助、每个�
 PAGES = {"overview": "overview", "matches": "matches", "recordings.page": "recordings", "recordings.watch": "recording_play",
          "stats": "stats", "seasons.page": "seasons", "esports.page": "esports", "esports.watch": "esports_watch",
          "esports.streamers": "streamers", "esports.scrims": "esports_scrims", "tools.page": "tools", "tools.launch": "launch_options",
-         "messages.page": "messages", "feedback.page": "feedback", "settings": "settings"}
+         "messages.page": "messages", "feedback.page": "feedback", "settings.page": "settings"}
 LANG_LINE = re.compile(r"游戏语言：(.+?)（(?:从|设置页选的)")  # 记录程序认出游戏语言时写的日志（screens.GameScreens）
 LOG_TAIL = 512 * 1024  # 找游戏语言时只读日志最后这么多字节
 _daily_lock = threading.Lock()  # 面板报页面时长（每分钟）和发送时删掉收下的日子可能同时来

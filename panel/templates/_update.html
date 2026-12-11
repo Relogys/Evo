@@ -31,7 +31,7 @@
 {%- endmacro %}
 
 {% macro download_button(job, next, label='立即更新', primary=true, channel=none) -%}
-<form method="post" action="{{ url_for('download_update') }}" data-busy="正在开始…">
+<form method="post" action="{{ url_for('updates.download_update') }}" data-busy="正在开始…">
   {{ hidden(next) }}
   {% if channel %}<input type="hidden" name="channel" value="{{ channel }}">{% endif %}
   <button type="submit" class="btn{{ ' btn-primary' if primary }}">{{ label }}</button>
@@ -40,7 +40,7 @@
 
 {% macro install_button(job, next, describe_id) -%}
 {# Apex 开着时不能装：按钮变灰，原因写在旁边（describe_id 指向那段文字），不只放在悬停提示里 #}
-<form method="post" action="{{ url_for('install_update') }}" data-busy="正在准备安装…" data-allow-foreground>
+<form method="post" action="{{ url_for('updates.install_update') }}" data-busy="正在准备安装…" data-allow-foreground>
   {{ hidden(next) }}
   <button type="submit" class="btn btn-primary"
           {% if job.blocked %}disabled aria-describedby="{{ describe_id }}"{% endif %}>安装并重新启动</button>
@@ -48,7 +48,7 @@
 {%- endmacro %}
 
 {% macro cancel_button(next) -%}
-<form method="post" action="{{ url_for('cancel_update') }}">
+<form method="post" action="{{ url_for('updates.cancel_update') }}">
   {{ hidden(next) }}
   <button type="submit" class="btn-text">取消</button>
 </form>
@@ -66,11 +66,11 @@
   <a class="banner-link" href="{{ offer.page }}" target="_blank" rel="noopener noreferrer">查看更新内容并下载 ↗</a>
   {% elif job.phase == 'available' %}
   <span class="grow">Evo 有新版本 <span class="num">{{ offer.version }}</span>，你现在用的是 <span class="num">{{ version }}</span></span>
-  <a class="banner-link" href="{{ url_for('settings') }}#h-update">更新内容</a>
+  <a class="banner-link" href="{{ url_for('settings.page') }}#h-update">更新内容</a>
   {{ download_button(job, next) }}
   {% elif job.phase == 'need_cdk' %}
   <span class="grow">Evo 有新版本 <span class="num">{{ offer.version }}</span>。你选的是国内渠道（Mirror酱），要先在设置页填 CDK</span>
-  <a class="banner-link" href="{{ url_for('settings') }}#h-update">去填写</a>
+  <a class="banner-link" href="{{ url_for('settings.page') }}#h-update">去填写</a>
   {% if job.global_ok %}{{ download_button(job, next, '这次用国际渠道下载', primary=false, channel='global') }}{% endif %}
   {% elif job.phase == 'downloading' %}
   <span>正在下载 Evo <span class="num">{{ offer.version }}</span></span>
@@ -91,7 +91,7 @@
   <span class="grow">正在安装 Evo <span class="num">{{ offer.version }}</span>：Evo 会关闭几秒钟，装好后自动重新打开</span>
   {% endif %}
   {% if job.phase in ('manual', 'need_cdk', 'available', 'failed', 'ready') %}
-  <form method="post" action="{{ url_for('dismiss_update') }}">
+  <form method="post" action="{{ url_for('updates.dismiss_update') }}">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="version" value="{{ offer.version }}">
     <input type="hidden" name="next" value="{{ next }}">
@@ -124,7 +124,7 @@
 
 {# ---------- 设置页"更新"一栏：右边的按钮 ---------- #}
 {% macro actions(job, newest) -%}
-{% set next = url_for('settings') %}
+{% set next = url_for('settings.page') %}
 {% if job and job.phase == 'manual' %}
 <a class="btn btn-primary" href="{{ newest.page }}" target="_blank" rel="noopener noreferrer">去官网下载 ↗</a>
 {% elif job and job.phase == 'available' %}
@@ -141,7 +141,7 @@
 {{ install_button(job, next, 'update-blocked-settings') }}
 {% endif %}
 {% if not job or job.phase in ('manual', 'need_cdk', 'available', 'failed', 'ready') %}
-<form method="post" action="{{ url_for('check_update') }}" id="check-form" data-busy="正在检查…">
+<form method="post" action="{{ url_for('updates.check_update') }}" id="check-form" data-busy="正在检查…">
   <input type="hidden" name="token" value="{{ token }}">
   <button type="submit" class="btn" id="check-btn">检查更新</button>
 </form>

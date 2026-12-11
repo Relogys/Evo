@@ -1,7 +1,7 @@
 {# 改了就存（设置页、账户页共用；放在页面的 <script> 里 include）：带 data-autosave 的表单不用"保存"按钮。
    原来写在 settings.html 里，2026-12-01 账户页（account.html）也要用，挪出来成这一份。规则见 docs/面板.md"设置页"的"改了就存" #}
   // 改了就存（2026-11-28 用户要的：设置页去掉"保存"按钮）：带 data-autosave 的表单，下拉框、单选改了 0.3 秒后存，
-  // 要打字的框粘贴了、按回车或点到别处时存（打字的时候不存）。用脚本提交（X-Evo-Fetch: 1，panel_app.setting_saved），
+  // 要打字的框粘贴了、按回车或点到别处时存（打字的时候不存）。用脚本提交（X-Evo-Fetch: 1，panel_common.setting_saved），
   // 不刷新页面：结果写在那一行下面（data-autosave-status），存好了绿字两三秒后消失，没存上红字留着、框里还是填的；
   // 等得久（核对 CDK）写"正在保存…"（data-autosave-busy 换文字）。回来的 reload：页面上别处也要变（展示名、保存位置、CDK），
   // 重新打开这一页（滚动位置照旧），结果写在 data-autosave-done 指的那一行（没写就是这一行）。

@@ -21,7 +21,7 @@ import storage
 from season_rules import DECIMALS, FIELDS, LABELS, issues, rates
 
 bp = Blueprint("seasons", __name__)
-account_names = None  # panel_app 设：现在看的账号用过的名字（None = 不分账号），见 panel_app.account_view
+account_names = None  # panel_app 设：现在看的账号用过的名字（None = 不分账号），见 panel_common.account_view
 KIND_TEXT = {"all": "全部", "ranked": "排位", "career": "生涯合计"}
 GRID = (FIELDS[:5], FIELDS[5:10], FIELDS[10:])  # 输入框三行五列
 
@@ -129,7 +129,7 @@ def status():
 def _back(anchor=""):
     """回到原来的页面（设置页或"赛季"页面，可以带筛选条件），只允许这两个。"""
     target = request.form.get("next", "")
-    if target.partition("?")[0] not in (url_for("settings"), url_for("seasons.page")):
+    if target.partition("?")[0] not in (url_for("settings.page"), url_for("seasons.page")):
         target = url_for("seasons.page")
     return redirect(target + anchor)
 

@@ -6,7 +6,7 @@
 - 头像（用户定的：只存在本机、不上传云端）：settings.json 的 avatar = {"kind", "value", "color"}：
   kind 是 letter（昵称的第一个字，默认）、legend（传奇头像，value 是 config/legends.json 的编号）、rank（段位徽章，value 是段位）、
   photo（自己的图片，存在数据库旁边的 avatar.png，256×256）。color 只对 letter、legend 有用（AVATAR_COLORS 里的一个）
-- 游戏账号的展示名、合并拆开、删除还是 panel_app 里原来的那几个路由（/accounts/...），做完跳回这一页
+- 游戏账号的展示名、合并拆开、删除是 panel_game_accounts.py 里的那几个路由（/accounts/...），做完跳回这一页
 - panel_app 在启动时把它要用的两样东西交给这里：game_accounts（现在的游戏账号列表）、db_name（数据库文件名，展示名按它分开存）
 """
 
@@ -379,6 +379,6 @@ def default_view():
 
 
 def default_view_for(db):
-    """panel_app.account_view 用：这个数据库"打开 Evo 时先看"哪个（"all"、账号编号；None = 最近玩过的）。"""
+    """panel_common.account_view 用：这个数据库"打开 Evo 时先看"哪个（"all"、账号编号；None = 最近玩过的）。"""
     everything = app_settings.get(cloud_backup.DEFAULT_VIEW_KEY, {})
     return everything.get(db) if isinstance(everything, dict) else None

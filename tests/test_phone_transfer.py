@@ -18,6 +18,7 @@ from uuid import uuid4
 
 import fake_game  # noqa: F401  添加 code/ 到搜索路径
 import panel_app
+import panel_data
 import phone_transfer
 import qr
 import storage
@@ -33,7 +34,7 @@ class PhoneTransferTest(unittest.TestCase):
         self.enterContext(patch.dict(panel_app.app.config, DB=path))
         self.enterContext(patch.object(phone_transfer, "interfaces",
                                        return_value={"127.0.0.1": ("测试", ipaddress.IPv4Network("127.0.0.0/8"))}))
-        self.enterContext(patch.object(panel_app, "_phone_session", None))
+        self.enterContext(patch.object(panel_data, "_phone_session", None))
         self.client = panel_app.app.test_client()
         self.session = str(uuid4())
         self.addCleanup(self.post, "cancel")
@@ -46,7 +47,7 @@ class PhoneTransferTest(unittest.TestCase):
     def start(self):
         reply = self.post("start")
         self.assertEqual(reply.status_code, 200)
-        transfer = panel_app._phone_session[1]
+        transfer = panel_data._phone_session[1]
         image = reply.get_json()["image"]
         self.assertEqual(base64.b64decode(image.split(",", 1)[1]), qr.svg(transfer.code).encode())
         return transfer

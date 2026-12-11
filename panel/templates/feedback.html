@@ -170,7 +170,7 @@
 (function () {
   var TOKEN = "{{ token }}";
   var URLS = { list: "{{ url_for('feedback.posts') }}", post: "{{ url_for('feedback.create') }}",
-               act: "{{ url_for('feedback.page') }}/", logs: "{{ url_for('send_logs_setting') }}" };
+               act: "{{ url_for('feedback.page') }}/", logs: "{{ url_for('settings.send_logs_setting') }}" };
   var KINDS = {{ kinds|tojson }}, STATUSES = {{ statuses|tojson }};
   var QQ = "{{ feedback_group }}", TITLE_MIN = {{ title_min }};
   var OPEN = { open: 1, doing: 1 };

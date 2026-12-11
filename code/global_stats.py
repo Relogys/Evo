@@ -219,7 +219,7 @@ def when_text(made_at):
 
 def page(summary, rows, mates, range_key, mode, tier, your_tier=None, icons=None, holds=()):
     """"全体玩家"一页要显示的。rows：自己的局（选中的账号）；mates：这些局的队友（storage.all_teammates）；
-    your_tier：最近一次读到的段位（段位分布上标出"你"）；icons：传奇名 → 头像（panel_app.LEGEND_ICONS）；
+    your_tier：最近一次读到的段位（段位分布上标出"你"）；icons：传奇名 → 头像（panel_common.LEGEND_ICONS）；
     holds：自己的局拿过的武器（storage.all_weapon_holds，多了不要紧）。"""
     icons = icons or {}
     key = f"{range_key}.{mode}.{tier}"

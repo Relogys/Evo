@@ -18,7 +18,7 @@
     // 侧边栏收起过：画页面之前就收起（每次换页都是重新打开一页，晚了会先展开再收起）。
     // 在设置页点分类时自动收起的（evo-side-auto，2026-11-21 用户要的）：离开设置页就展开回来
     try {
-      if (localStorage.getItem("evo-side-auto") && location.pathname !== "{{ url_for('settings') }}") {
+      if (localStorage.getItem("evo-side-auto") && location.pathname !== "{{ url_for('settings.page') }}") {
         localStorage.removeItem("evo-side-auto");
         localStorage.removeItem("evo-side");
       }
@@ -96,7 +96,7 @@
   <span class="grow">数据{{ '已经改好' if move_job.use_existing else '搬好了' }}，Evo 正在重新打开…</span>
   {% elif move_job.phase == 'failed' %}
   <span class="grow">数据没搬成：<span class="update-error">{{ move_job.error }}</span>。数据还在原来的位置，照常记录。</span>
-  <form method="post" action="{{ url_for('dismiss_data_move') }}">
+  <form method="post" action="{{ url_for('data.dismiss_data_move') }}">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="next" value="{{ request.full_path }}">
     <button type="submit" class="btn-text">知道了</button>
@@ -118,13 +118,13 @@
     {% if ask_old_data.blocked %}<span class="update-hint" id="old-data-blocked">{{ ask_old_data.blocked }}</span>{% endif %}
   </div>
   <div class="ask-actions">
-    <form method="post" action="{{ url_for('old_data_answer') }}">
+    <form method="post" action="{{ url_for('data.old_data_answer') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="use" value="1">
       <input type="hidden" name="next" value="{{ request.full_path }}">
       <button type="submit" class="btn btn-primary"{% if ask_old_data.blocked %} disabled aria-describedby="old-data-blocked"{% endif %}>接着用以前的战绩</button>
     </form>
-    <form method="post" action="{{ url_for('old_data_answer') }}">
+    <form method="post" action="{{ url_for('data.old_data_answer') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="use" value="0">
       <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -141,13 +141,13 @@
     <p class="setting-desc">开启后，Evo 开着时每 8 小时检查一次新版本、每 30 分钟看一次有没有开发者公告，只下载官网上公开的版本号和公告文件，不发送任何战绩、截图或电脑信息。有新版本时提醒你，下不下载由你决定。以后可以在"设置"里随时更改。</p>
   </div>
   <div class="ask-actions">
-    <form method="post" action="{{ url_for('update_auto') }}">
+    <form method="post" action="{{ url_for('updates.update_auto') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="auto" value="1">
       <input type="hidden" name="next" value="{{ request.full_path }}">
       <button type="submit" class="btn btn-primary">自动检查</button>
     </form>
-    <form method="post" action="{{ url_for('update_auto') }}">
+    <form method="post" action="{{ url_for('updates.update_auto') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="auto" value="0">
       <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -162,23 +162,23 @@
 <section class="card ask-card" aria-labelledby="h-ask-autostart">
   <div class="ask-text">
     <h2 id="h-ask-autostart">是否选择开机自启Evo？</h2>
-    <p class="setting-desc">Evo在后台静默运行，占用内存和CPU极少，只会在APEX开启时才会在前台工作。拒绝之后，你仍然可以在<a class="text-link" href="{{ url_for('settings') }}">设置</a>里打开。</p>
+    <p class="setting-desc">Evo在后台静默运行，占用内存和CPU极少，只会在APEX开启时才会在前台工作。拒绝之后，你仍然可以在<a class="text-link" href="{{ url_for('settings.page') }}">设置</a>里打开。</p>
   </div>
   <div class="ask-actions">
-    <form method="post" action="{{ url_for('autostart_setting') }}">
+    <form method="post" action="{{ url_for('settings.autostart_setting') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="on" value="1">
       <input type="hidden" name="next" value="{{ request.full_path }}">
       <button type="submit" class="btn btn-primary">开启</button>
     </form>
-    <form method="post" action="{{ url_for('autostart_remind') }}">
+    <form method="post" action="{{ url_for('settings.autostart_remind') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="when" value="later">
       <input type="hidden" name="next" value="{{ request.full_path }}">
       <button type="submit" class="btn">15天之后提醒我</button>
     </form>
     {% if ask_autostart.snoozed %}
-    <form method="post" action="{{ url_for('autostart_remind') }}">
+    <form method="post" action="{{ url_for('settings.autostart_remind') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="when" value="never">
       <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -196,13 +196,13 @@
     <p class="setting-desc">Evo 已经变成安装版：开始菜单里有 Evo，也可以在 Windows 的"应用和功能"里卸载。程序和战绩都还在原来的位置。</p>
   </div>
   <div class="ask-actions">
-    <form method="post" action="{{ url_for('desktop_shortcut') }}">
+    <form method="post" action="{{ url_for('settings.desktop_shortcut') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="on" value="1">
       <input type="hidden" name="next" value="{{ request.full_path }}">
       <button type="submit" class="btn btn-primary">加上</button>
     </form>
-    <form method="post" action="{{ url_for('desktop_shortcut') }}">
+    <form method="post" action="{{ url_for('settings.desktop_shortcut') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="on" value="0">
       <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -217,16 +217,16 @@
 <section class="card ask-card" aria-labelledby="h-ask-stats">
   <div class="ask-text">
     <h2 id="h-ask-stats">愿意发送匿名的对局数据，帮助改进 Evo 吗？</h2>
-    <p class="setting-desc">同意后，Evo 会把你以后每一局的传奇、名次、击杀、伤害、RP、段位和识别情况（队友的传奇、击杀、伤害也一样），以及电脑配置（显卡、CPU、内存、刷新率）和 Evo 的使用情况（各页面用了多久、在哪个平台看直播、几点打游戏），连同一个随机编号发给开发者，用来统计有多少人在用、改进 Evo；汇总以后你可以在数据页"全体玩家"里看到。不发送游戏名、ID、截图、日志，也不发送你看了哪位主播。以后随时可以在<a class="text-link" href="{{ url_for('settings') }}#stats">设置页</a>里关闭。</p>
+    <p class="setting-desc">同意后，Evo 会把你以后每一局的传奇、名次、击杀、伤害、RP、段位和识别情况（队友的传奇、击杀、伤害也一样），以及电脑配置（显卡、CPU、内存、刷新率）和 Evo 的使用情况（各页面用了多久、在哪个平台看直播、几点打游戏），连同一个随机编号发给开发者，用来统计有多少人在用、改进 Evo；汇总以后你可以在数据页"全体玩家"里看到。不发送游戏名、ID、截图、日志，也不发送你看了哪位主播。以后随时可以在<a class="text-link" href="{{ url_for('settings.page') }}#stats">设置页</a>里关闭。</p>
   </div>
   <div class="ask-actions">
-    <form method="post" action="{{ url_for('telemetry_setting') }}">
+    <form method="post" action="{{ url_for('settings.telemetry_setting') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="on" value="1">
       <input type="hidden" name="next" value="{{ request.full_path }}">
       <button type="submit" class="btn">同意</button>
     </form>
-    <form method="post" action="{{ url_for('telemetry_setting') }}">
+    <form method="post" action="{{ url_for('settings.telemetry_setting') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="on" value="0">
       <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -243,7 +243,7 @@
     <h2 id="h-ask-source">你是从哪儿知道 Evo 的？</h2>
     <p class="setting-desc" id="ask-source-desc">选一个就好，答案会跟匿名统计一起发给开发者，让我们知道该在哪儿多宣传。</p>
   </div>
-  <form method="post" action="{{ url_for('telemetry_source') }}" class="ask-actions ask-source-options"
+  <form method="post" action="{{ url_for('settings.telemetry_source') }}" class="ask-actions ask-source-options"
         role="group" aria-labelledby="h-ask-source" aria-describedby="ask-source-desc">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -327,7 +327,7 @@
    "稍后再问"和按 Esc 一样，这个窗口开着期间不再弹，下次打开窗口再问 #}
 {% set q = name_question %}
 <dialog class="dialog" id="name-dialog" aria-labelledby="h-name-dialog" aria-describedby="name-dialog-desc">
-  <form method="post" action="{{ url_for('answer_name') }}">
+  <form method="post" action="{{ url_for('game_accounts.answer_name') }}">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="name" value="{{ q.name }}">
     <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -359,7 +359,7 @@
     </fieldset>
     {% if q.more %}<p class="dialog-desc">回答后还有 <span class="num">{{ q.more }}</span> 个新名字要确认。</p>{% endif %}
     <div class="dialog-actions">
-      <button type="submit" class="btn-text" id="name-later" formaction="{{ url_for('later_names') }}" formnovalidate>稍后再问</button>
+      <button type="submit" class="btn-text" id="name-later" formaction="{{ url_for('game_accounts.later_names') }}" formnovalidate>稍后再问</button>
       <button type="submit" class="btn btn-primary">确定</button>
     </div>
   </form>
@@ -567,7 +567,7 @@
     function tick() {
       if (busy) return;
       busy = true;
-      fetch("{{ url_for('update_progress') }}", { cache: "no-store" })
+      fetch("{{ url_for('updates.update_progress') }}", { cache: "no-store" })
         .then(function (r) { return r.json(); })
         .then(function (s) {
           busy = false;
@@ -607,7 +607,7 @@
     if (!box) return;
     var phase = box.dataset.movePoll;
     function tick() {
-      fetch("{{ url_for('data_move_progress') }}", { cache: "no-store" })
+      fetch("{{ url_for('data.data_move_progress') }}", { cache: "no-store" })
         .then(function (r) { return r.json(); })
         .then(function (s) {
           if (s.phase === "restarting") {
@@ -653,7 +653,7 @@
   // 看直播页另外报各平台播了几秒（window.evoLiveSeconds）、跳到浏览器的次数（evoActivity.jump）；
   // 赞助位报每一条的 [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉] 次数（evoActivity.promo，2026-12-03）
   (function () {
-    var page = {{ activity_page|tojson }}, url = {{ url_for('telemetry_activity')|tojson }}, token = {{ token|tojson }};
+    var page = {{ activity_page|tojson }}, url = {{ url_for('settings.telemetry_activity')|tojson }}, token = {{ token|tojson }};
     var opened = true;
     try {
       opened = sessionStorage.getItem("evo-act-page") !== page;

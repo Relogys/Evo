@@ -85,6 +85,7 @@ import obs_engine
 import paths
 import recorder
 import storage
+from panel_common import LEGEND_ICONS, screen_size
 from paths import DATA_DIR, EXE_DIR, local_absolute
 
 # 写进数据文件夹的 logs/evo.log（evo_app 设好的）。不用 Flask 的 current_app.logger：它只输出到控制台，安装版没有控制台，
@@ -398,7 +399,6 @@ def _badge(placement):
 
 def _decorate(r):
     """模板要用的几项：传奇小头像、名次徽章、副标题。"""
-    from panel_app import LEGEND_ICONS  # panel_app 导入本文件，放在这里才不会互相导入
     m = r["match"]
     r["legend_icon"] = LEGEND_ICONS.get(r["legend"])
     r["badge"] = _badge(m["placement"]) if m else None
@@ -1241,7 +1241,6 @@ def one_match_bytes(rules=None, native=None):
         rules = rules or recorder.load_rules()
         opts = current_options(rules)
         if native is None:
-            from panel_app import screen_size  # panel_app 导入本文件，放在这里才不会互相导入
             native = screen_size() or (1920, 1080)
         width, height = rules["sizes"][opts["size"]] or native
         return match_bytes(recorder.bitrate(rules, width, height, opts["fps"], opts["codec"], opts["quality"], opts["kbps"]))
@@ -1303,7 +1302,6 @@ def _free_text(base):
 @bp.app_template_global("recording_settings")
 def settings_view():
     """设置页"录像"一栏要显示的（_settings_recording.html）。打开着、还没检测过编码器时现在检测一次（启动一次内置 OBS，约 1–6 秒）。"""
-    from panel_app import screen_size  # panel_app 导入本文件，放在这里才不会互相导入
     rules = recorder.load_rules()
     settings = app_settings.load()
     enabled = bool(settings.get(ENABLED_KEY))
@@ -1488,7 +1486,7 @@ def _done(where, text, error=False, reload=False, **extra):
     if request.headers.get("X-Evo-Fetch") == "1":
         return jsonify({"ok": not error, "text": text, "reload": reload}), (400 if error else 200)
     session[NOTE_KEY] = {"where": where, "text": text, "error": error, **extra}
-    return redirect(url_for("settings") + "#h-video")
+    return redirect(url_for("settings.page") + "#h-video")
 
 
 @bp.post("/settings/recording")
@@ -1705,7 +1703,7 @@ def save_keep():
 def save_mic():
     """录不录麦克风（开关）。开关自己写着已开启 / 已关闭，下面不另写结果（2026-11-21 用户删了"打开了：从下一局开始录麦克风"）。"""
     app_settings.set_value("recording_mic", request.form.get("on") == "1")
-    return redirect(url_for("settings") + "#h-video")
+    return redirect(url_for("settings.page") + "#h-video")
 
 
 @bp.post("/settings/recording/mic-volume")

@@ -10,14 +10,14 @@
   <p class="maps-ask-text">显示匹配、排位、轮换模式现在的地图和倒计时？需要联网下载地图轮换，不发送任何战绩。</p>
   <div class="maps-ask-actions">
     {% for value, label in (('1', '显示'), ('0', '不用了')) %}
-    <form method="post" action="{{ url_for('maps_setting') }}">
+    <form method="post" action="{{ url_for('settings.maps_setting') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="on" value="{{ value }}">
       <input type="hidden" name="next" value="{{ url_for('overview') }}">
       <button type="submit" class="btn{{ ' btn-primary' if value == '1' }}">{{ label }}</button>
     </form>
     {% endfor %}
-    <span class="maps-ask-foot">以后可以在<a class="text-link" href="{{ url_for('settings') }}">设置页</a>更改</span>
+    <span class="maps-ask-foot">以后可以在<a class="text-link" href="{{ url_for('settings.page') }}">设置页</a>更改</span>
   </div>
 </section>
 {% else %}

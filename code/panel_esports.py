@@ -227,7 +227,7 @@ def _follow_context():
 def proxy_setting():
     """设置页"直播独立代理"（Issue #17）：保存开关与 HTTP 代理地址，只影响 Evo 的境外直播平台请求，不改系统代理。
     开关照旧提交、跳回这一栏；代理地址改了就存（页面脚本带 X-Evo-Fetch: 1，回 {ok, text}，结果写在那一行下面，
-    同 panel_app.setting_saved；docs/面板.md"改了就存"）。话越短越好（2026-12-05"文字说明越少越好"）。"""
+    同 panel_common.setting_saved；docs/面板.md"改了就存"）。话越短越好（2026-12-05"文字说明越少越好"）。"""
     on = (request.form.get("on") == "1") if "on" in request.form else None
     address = request.form.get("url") if "url" in request.form else None
     is_fetch = request.headers.get("X-Evo-Fetch") == "1"
@@ -237,7 +237,7 @@ def proxy_setting():
         if is_fetch:
             return jsonify(ok=False, text=f"没保存：{e}"), 400
         flash(str(e), "error")
-        return redirect(url_for("settings") + "#h-follow")
+        return redirect(url_for("settings.page") + "#h-follow")
     live_status.retry_twitch()
     with _status_lock:
         _status["at"] = 0.0
@@ -257,7 +257,7 @@ def proxy_setting():
     if is_fetch:
         return jsonify(ok=True, text=msg, proxy={k: state[k] for k in ("enabled", "valid", "display")})
     flash(msg, "ok")
-    return redirect(url_for("settings") + "#h-follow")
+    return redirect(url_for("settings.page") + "#h-follow")
 
 
 @bp.post("/esports/proxy/test")
@@ -296,7 +296,7 @@ def follow_notify():
     if request.form.get("next"):
         flash("已开启：关注的主播开播时用 Windows 通知提醒你。Evo 开着时每 5 分钟问一次直播平台，只问你关注的主播；Apex 开着时不问。"
               if on else "已关闭开播通知，Evo 不再在后台查关注的主播。", "ok")
-        return redirect(url_for("settings"))
+        return redirect(url_for("settings.page"))
     saved = esports_data.cached()
     return jsonify(ok=True, **follow_view(saved["data"] if saved else None))
 
@@ -683,7 +683,7 @@ def watch_page_data(data, members, selected, status_url):
             "failed_url": url_for("esports.play_failed", player_id="_").rsplit("/", 1)[0] + "/",  # 后面接选手 id
             "follow": follow_config(data),  # 关注（星星按钮、名单最上面"我关注的"一组）
             "proxy": {"enabled": proxy["enabled"], "valid": proxy["valid"], "display": proxy["display"],
-                      "settings_url": url_for("settings") + "#h-follow"},
+                      "settings_url": url_for("settings.page") + "#h-follow"},
             # 要登录才能看高画质的平台：现在登录着没有（打开页面时隔 6 小时向平台核对一次）、登录用的三个接口
             "accounts": {key: module.account(check=True) for key, module in {**LOGINS, **WINDOW_LOGINS}.items()},
             # window：登录是可选的、在另开的小窗口里登录（斗鱼）；没有这一项的是扫码登录、登录了才用 Evo 自己的播放器（B站）

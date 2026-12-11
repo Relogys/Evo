@@ -28,6 +28,7 @@ from PIL import Image  # noqa: E402
 import app_settings  # noqa: E402
 import live_collect  # noqa: E402
 import panel_app  # noqa: E402
+import panel_common  # noqa: E402
 import screenshots  # noqa: E402
 import storage  # noqa: E402
 import paths  # noqa: E402
@@ -379,7 +380,7 @@ def settings_checks():
         finished += [p for p in live.glob("*/*/*.png") if p.parent.parent != now]
         expected = [p for p in finished if p != review and not screenshots.is_summary(p)]
         converting = [p for p in finished if screenshots.is_summary(p)]
-        size = panel_app.size_text(sum(p.stat().st_size for p in expected)
+        size = panel_common.size_text(sum(p.stat().st_size for p in expected)
                                    + round(sum(p.stat().st_size for p in converting) * (1 - screenshots.JPG_RATIO)))
         everything = [p for p in live.rglob("*") if p.is_file()]
         whole_folder = (len(everything), sum(p.stat().st_size for p in everything))  # 删之前的样子
@@ -405,7 +406,7 @@ def settings_checks():
         counted[:2] == whole_folder
         and (counted[2].deleted, counted[2].converted) == old_way == (len(expected), len(converting)),
         "设置页：脚本取的那几块写着共几张、多大，按钮能点，确认框写着删几张、腾出多少":
-        f'共 <span class="num">{len(everything)}</span> 张 · {panel_app.size_text(counted[1])}' in before
+        f'共 <span class="num">{len(everything)}</span> 张 · {panel_common.size_text(counted[1])}' in before
         and "aria-busy" not in before and clean_btn is not None and "disabled" not in clean_btn[0]
         and f"确定删除 {len(expected)} 张已识别完的截图、把 {len(converting)} 张总结页截图转成 JPG吗？大约可以腾出 {size}。"
         in clean_btn[0],

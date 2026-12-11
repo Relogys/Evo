@@ -25,6 +25,7 @@ from pathlib import Path
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import panel_app
+import panel_common
 import paths
 import storage
 
@@ -144,7 +145,7 @@ def variant_checks():
     renamed = client.post("/accounts/display-name", data={"token": token, "account": str(alt_id), "display_name": "小号"},
                           follow_redirects=True).get_data(as_text=True)
     client.post("/accounts/move", data={"token": token, "name": "Altl", "account": str(main_id)})
-    out["settings"] = (pending_rows, "账号不存在" in renamed and panel_app.account_display_names() == {},
+    out["settings"] = (pending_rows, "账号不存在" in renamed and panel_common.account_display_names() == {},
                        [(sorted(a["names"]), a["games"], a["confirmed"]) for a in storage.accounts(conn)])
     conn.close()
     return out
@@ -286,7 +287,7 @@ def switch_checks():
         quick.status_code == 200
         and quick.get_json() == {"ok": True, "text": "账号展示名已改为 主号；识别和战绩匹配仍使用游戏里的名字", "reload": True}
         and too_long.status_code == 400 and too_long.get_json()["reload"] is False and "最多 32 个字符" in too_long.get_json()["text"]
-        and panel_app.account_display_names().get(str(ids["Main"])) == "主号"
+        and panel_common.account_display_names().get(str(ids["Main"])) == "主号"
         and f'data-autosave-done="account-saved-{ids["Main"]}"' in page and f'id="account-saved-{ids["Main"]}"' in page
         and ">确定</button>" in shown and ">保存</button>" not in shown)
     client.post("/accounts/display-name", data={"token": token, "account": str(ids["Main"]), "display_name": ""})

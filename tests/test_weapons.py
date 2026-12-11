@@ -1,5 +1,5 @@
 """最常用武器（2026-10-24）：对局中右下角认手上那把武器（weapons.py、config/weapons.json、config/templates/weapons/），
-记下每一段拿在手上的时间（in_match.py → post_match.py → weapon_holds 表），数据页"最常用武器"（panel_app.weapon_table）。
+记下每一段拿在手上的时间（in_match.py → post_match.py → weapon_holds 表），数据页"最常用武器"（panel_charts.weapon_table）。
 
 - 认武器：2026-10-24 用户在靶场截的 16:9 截图，加上 16:10、4:3 那两局（captures/aspect/），答案在 tests/weapons_answers.csv
   （每张截图应该认成哪把武器，"-" = 不是武器：刀刃、死亡回放等）。答案是这样来的：截图下面的武器名用识别引擎读出来，
