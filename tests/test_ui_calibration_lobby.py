@@ -5,6 +5,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from _bootstrap import CODE, ensure_path
+
+ensure_path(CODE)
+
 import cv2
 import numpy as np
 
