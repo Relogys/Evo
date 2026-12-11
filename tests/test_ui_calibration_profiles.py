@@ -16,7 +16,7 @@ sys.path.insert(0, str(CODE))
 
 import paths
 from ui_calibration import (
-    SCHEMA_VERSION, CalibrationProfile, CalibrationValidationError, FieldCalibration, ProfileStore,
+    SCHEMA_VERSION, CalibrationProfile, CalibrationValidationError, FieldCalibration, ProfileStore, RoiResolver,
     compute_config_fingerprint,
 )
 
@@ -258,12 +258,17 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(CalibrationValidationError):
                 self.store.import_json(invalid)
         self.assertEqual(self.store.revision_token(), ())
-        self.assertEqual(self.store.import_json(raw, max_bytes=len(raw.encode("utf-8"))), self.profile)
-        self.assertEqual(self.store.export_json(self.profile.profile_id), raw)
+        imported = self.store.import_json(raw, max_bytes=len(raw.encode("utf-8")))
+        unverified = replace(self.profile, verified=False,
+                             fields={name: replace(field, verified=False)
+                                     for name, field in self.profile.fields.items()})
+        self.assertEqual(imported, unverified)
+        self.assertFalse(imported.fields["damage"].verified)
+        self.assertFalse(RoiResolver(self.store).resolve_summary(self.profile.resolution, self.profile.language).active)
+        self.assertEqual(self.store.export_json(self.profile.profile_id), self.store.export_json(unverified))
         with self.assertRaises(FileExistsError):
             self.store.import_json(raw, overwrite=False)
-        update = replace(self.profile, verified=False)
-        self.assertEqual(self.store.import_json(self.store.export_json(update)), update)
+        self.assertEqual(self.store.import_json(self.store.export_json(self.profile)), unverified)
         self.assertEqual(len(self.store.list_backups()), 1)
 
     def test_atomic_write_failure(self):

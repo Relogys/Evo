@@ -13,6 +13,7 @@ from statistics import mean
 from unittest.mock import patch
 
 from fake_game import CODE  # 设置项目代码路径。
+sys.path.insert(0, str(CODE))
 
 import cv2
 import numpy as np
@@ -244,10 +245,12 @@ class EvaluationTests(unittest.TestCase):
         self.assertTrue(resolver.resolve_summary(size, "en").active)
         self.assertEqual(store.reset_page("summary", "en", size), 1)
         self.assertFalse(resolver.resolve_summary(size, "en").active)
-        self.assertEqual(store.import_json(raw, overwrite=False), result.profile)
-        self.assertEqual(path.read_bytes(), before)
-        self.assertTrue(resolver.resolve_summary(size, "en").active)
-        print("\n合成配置操作：4 类无效 JSON 均被拒绝，导入及恢复默认通过", flush=True)
+        imported = store.import_json(raw, overwrite=False)
+        self.assertFalse(imported.verified)
+        self.assertFalse(any(field.verified for field in imported.fields.values()))
+        self.assertNotEqual(path.read_bytes(), before)
+        self.assertFalse(resolver.resolve_summary(size, "en").active)
+        print("\n合成配置操作：4 类无效 JSON 均被拒绝，导入降级为未验证草稿并通过恢复默认", flush=True)
 
     def test_real_evaluation_rejects_synthetic_label(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="evo-real-label-")))

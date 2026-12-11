@@ -702,6 +702,16 @@ assert.equal(calibrationHistory.redo().readings.get('damage'), 1250);
         self.assertIsNone(defaults["active_profile"])
         self.assertEqual(defaults["editor_profile"]["profile_id"], "summary-custom")
 
+    def test_import_requires_local_verification(self):
+        """导入路由忽略 JSON 自报的验证状态，识别器只使用本机重新验证后的配置。"""
+        self.save_auto_profile("summary", SIZE)
+        self.assertTrue(RoiResolver().resolve_summary(SIZE, "en").active)
+        raw = ProfileStore().export_json("summary-1920x1080")
+        imported = self.result(self.post("/profile/import", raw_json=raw))["profile"]
+        self.assertFalse(imported["verified"])
+        self.assertFalse(imported["fields"]["screen_summary"]["verified"])
+        self.assertFalse(RoiResolver().resolve_summary(SIZE, "en").active)
+
     def test_security_and_validation(self):
         """拒绝未授权请求、越界文件和无效截图或配置。"""
         for rule in self.app.url_map.iter_rules():
@@ -956,7 +966,10 @@ assert.equal(calibrationHistory.redo().readings.get('damage'), 1250);
                 self.assertEqual(exported.json, saved)
                 self.assertEqual(self.result(self.post("/profile/reset", **env, resolution=json.dumps(SIZE)))["deleted"], 1)
                 imported = self.result(self.post("/profile/import", raw_json=exported.get_data(as_text=True)))
-                self.assertEqual(imported["profile"], saved)
+                imported_profile = imported["profile"]
+                self.assertFalse(imported_profile["verified"])
+                self.assertEqual(imported_profile["profile_id"], saved["profile_id"])
+                self.assertFalse(any(field["verified"] for field in imported_profile["fields"].values()))
 
     def test_pack_reward_calibrate_try_read_and_save(self):
         from pack_vision import PackScreenDetector
@@ -1088,9 +1101,12 @@ assert.equal(calibrationHistory.redo().readings.get('damage'), 1250);
         self.assertIsNone(ProfileStore().load("local"))
         self.assertEqual(len(ProfileStore().list_backups("local")), 2)
         self.assertIsNone(self.result(self.post("/defaults", **env))["active_profile"])
+        imported_profile = {**exported.json, "verified": False,
+                            "fields": {name: {**field, "verified": False}
+                                       for name, field in exported.json["fields"].items()}}
         for fields in ({"raw_json": exported.get_data(as_text=True)},
                        {"file": (io.BytesIO(exported.get_data()), "local.json")}):
-            self.assertEqual(self.result(self.post("/profile/import", **fields))["profile"], exported.json)
+            self.assertEqual(self.result(self.post("/profile/import", **fields))["profile"], imported_profile)
         self.assertEqual(official.read_bytes(), initial)
 
     def test_batch_worker_keeps_champion_default_with_custom_fields(self):

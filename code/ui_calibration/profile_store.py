@@ -6,6 +6,7 @@ import re
 import stat
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from threading import RLock
 
@@ -217,7 +218,7 @@ class ProfileStore:
         return _encode_profile(profile.to_dict())
 
     def import_json(self, raw_text, overwrite=True, max_bytes=MAX_IMPORT_BYTES) -> CalibrationProfile:
-        """限制导入字节数，校验 JSON 内容后保存并返回配置。"""
+        """限制导入字节数并校验 JSON；导入配置必须在本机重新验证后才能识别。"""
         if type(raw_text) is not str or type(max_bytes) is not int or max_bytes <= 0:
             raise CalibrationValidationError("导入需要 JSON 文本和正整数大小限制")
         try:
@@ -225,7 +226,10 @@ class ProfileStore:
                 raise CalibrationValidationError("校准 JSON 超出导入大小限制")
         except UnicodeEncodeError as exc:
             raise CalibrationValidationError("校准 JSON 含有无效的 Unicode 字符") from exc
-        profile = _decode_profile(raw_text)
+        imported = _decode_profile(raw_text)
+        profile = replace(imported, verified=False,
+                          fields={name: replace(field, verified=False)
+                                  for name, field in imported.fields.items()})
         with _WRITE_LOCK:
             if not overwrite and self._profile_path(profile.profile_id).exists():
                 raise FileExistsError(f"校准配置已存在：{profile.profile_id}")
