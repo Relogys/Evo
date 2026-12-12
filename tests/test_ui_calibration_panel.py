@@ -140,7 +140,10 @@ class PanelTests(unittest.TestCase):
         field = FieldCalibration(name, image_to_normalized(roi, size), roi, source="auto", verified=True)
         profile_id = f"{page}-{size[0]}x{size[1]}" + (f"-{aspect:.6f}" if aspect else "")
         now = "2026-12-09T00:00:00+00:00"
-        ProfileStore().save(CalibrationProfile(profile_id, size, (0, 0, *size), {name: field}, now, now,
+        required = {"summary": ("placement", "damage", "kda"), "lobby": ("lobby_panel",),
+                    "xp": ("rp_shown", "combat_total", "bonus_total", "placement_total"), "hud": ("hud_damage",)}
+        fields = {key: replace(field, field=key) for key in (name, *required.get(page, ()))}
+        ProfileStore().save(CalibrationProfile(profile_id, size, (0, 0, *size), fields, now, now,
                                                page_type=page, language="en", source="auto", verified=True, game_aspect=aspect,
                                                official_fingerprint=fingerprint))
         ready = self.onboarding_status()

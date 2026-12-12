@@ -785,20 +785,21 @@ class ScreenWatcher:
         self.on_read = on_read
         self.xp_regions = xp_regions
         self.xp_user_regions = False  # 经验值页的校准区域是玩家自己保存的：先用它读（平时先用官方区域）
-        self.on_xp_official = None  # 官方区域读出了经验值页的 RP 时调用（官方区域(截图)）
+        self.on_xp_official = None  # 每次停留最多反馈一次官方区域的 RP 校验结果
         self.xp_environment = None
         self.current = None  # 现在停在哪个画面（None = 都不是）
         self.last = None  # 这个画面最近的一帧和时间，离开时存下来
         self.frames = 0  # 在这个画面已经看到了几帧
         self.enter_path = None  # 进入这个画面时存的截图（没存为 None）
         self.placement = None  # 这一次停在淘汰画面读到的名次
-        self.held = None  # 先留着、还没读的经验值页最后一帧：(截图, 截图路径, 时间)
+        self.held = None  # 末帧连同本次访问的环境、官方读数和回调一起保留
         self._reset_xp()
 
     def _reset_xp(self):
         """这一次停在经验值页的状态（进入别的画面时清掉）。时间用 time.monotonic()（测试时是假时钟）。"""
         self.still = None  # 数字可能停下来的这一段：(开头那张的几格, 开头的时刻)
         self.xp_reads = 0  # 这次停留读了几次
+        self.xp_official_ok = None  # None 表示没在数字稳定后试过官方区域
         self.xp_read_at = None  # 上一次读的时刻
         self.xp_full = False  # 这次停留读全了（离开时就不用再读最后一帧）
 
@@ -850,7 +851,10 @@ class ScreenWatcher:
                     self.log(f"[{last_time:%H:%M:%S}] 离开{self._label(self.current)}，截图没存下")
                     path = None
             if read_last:
-                self.held = (last_frame, path, last_time, self.xp_environment, self.xp_cfg)
+                self.held = (last_frame, path, last_time, self.xp_environment, self.xp_cfg,
+                             self.xp_official_ok, self.on_xp_official)
+            elif self.current == "xp" and self.xp_official_ok is not None and self.on_xp_official is not None:
+                self.on_xp_official(last_frame, self.xp_official_ok)
         self._read_held()
 
     def _watch_xp(self, frame, now, *, calibrated_rois=None):
@@ -878,12 +882,12 @@ class ScreenWatcher:
         # 刚在这一页校准出来的（官方区域认不出这一页）先用它读
         for rois in self._xp_orders(rois, calibrated_first=calibrated_rois is not None):
             rp, known = read_rp(self.engine, frame, self.xp_cfg, field_rois=rois)
+            if rois is None:
+                self.xp_official_ok = bool(self.xp_official_ok) or rp is not None
             if rp is not None:
                 break
         else:
             return  # 顶部的数字和三个合计还对不上：动画多半还没播完
-        if rois is None and self.on_xp_official is not None:
-            self.on_xp_official(frame)
         self.log(f"[{now:%H:%M:%S}] 经验值页的数字停下了，RP {rp:+d} 对上了")
         if self.on_read is not None and self.post.xp_pending():
             self.on_read(now)
@@ -908,14 +912,22 @@ class ScreenWatcher:
         """识别先留着的经验值页最后一帧（总结页正在读时不读）。"""
         if self.held is None or self.busy():
             return
-        frame, path, when, environment, cfg = self.held
+        frame, path, when, environment, cfg, official_ok, report = self.held
         self.held = None
         rois = self.xp_regions(frame, environment, probe=True, exiting=True) if self.xp_regions is not None else None
         tries = []
         for rois in self._xp_orders(rois):
             tries.append(read_xp(self.engine, frame, cfg, field_rois=rois))
+            if rois is None:
+                # 末帧可能仍在播放动画。只有稳定帧也试过才记失败，0 分和负分同样有效。
+                result = tries[-1][0]
+                delta = result.get("rp_delta")
+                if delta is not None and delta == result.get("rp_shown"):
+                    official_ok = True
             if not tries[-1][1]:
                 break
+        if official_ok is not None and report is not None:
+            report(frame, official_ok)
         reading, problems = min(tries, key=lambda read: len(read[1]))
         if self.post.on_xp(reading, problems, path, when) and self.on_read is not None:
             self.on_read(when)
@@ -1319,7 +1331,6 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                           load_config("eliminated.json", lang), post, run_dir, log, keep_all=keep,
                           busy=screens_busy,
                           on_read=cues.xp_read, xp_regions=xp_regions)
-    other.on_xp_official = partial(note_official, "xp")
 
     def save_hud(frame, name):
         path = screenshots.path_for(run_dir, name)
@@ -1596,6 +1607,9 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 slow.lap("录像")
                 if on_xp:
                     other.xp_environment = lang, game_ratio, bars
+                    # 总结页忙时，补读会延后，仍记在这次访问的比例上。
+                    other.on_xp_official = lambda image, ok, ratio=game_ratio, ctx=(lang, bars): (
+                        roi_resolver.note_official("xp", image.shape[1::-1], ratio, ok, context=ctx))
                 other.update(None if on_summary else screen, frame, now, calibrated_xp_rois=calibrated_xp_rois)
                 if left_results or screen in ("lobby", "match_start"):
                     live_cal.finish_match_calibration()

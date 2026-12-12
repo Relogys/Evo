@@ -43,6 +43,50 @@ class OfficialFirstTests(unittest.TestCase):
     def resolver(self, **options):
         return RoiResolver(self.store, official_first=True, **options)
 
+    def test_suspended_page_only_blocks_matching_environment(self):
+        self.store.save(profile("old", aspect=WIDE))
+        resolver = self.resolver()
+        resolver.guided_calibration_active = True
+        for _ in range(FAILURE_THRESHOLD):
+            resolver.record_result(("old",), False)
+        self.assertFalse(resolver.may_calibrate("summary", HD, WIDE, language="en"))
+        self.assertTrue(resolver.may_calibrate("summary", HD, 4 / 3, language="en"))
+        self.assertTrue(resolver.may_calibrate("summary", HD, WIDE, language="zh-CN"))
+        self.assertTrue(resolver.may_calibrate("summary", HD, WIDE, language="en", bars=(.02, 0, .02, 0)))
+
+    def test_xp_failure_history_isolated_after_restart(self):
+        health = self.resolver().health
+        health.context = "zh-CN", None
+        health.note_official("xp", HD, WIDE, False)
+        new = self.resolver().health
+        for context in (("en", None), ("zh-CN", (.02, 0, .02, 0))):
+            new.context = context
+            self.assertIsNone(new.official_failures("xp", HD, WIDE))
+        new.context = "zh-CN", (0, 0, 0, 0)
+        self.assertEqual(new.official_failures("xp", HD, WIDE), 1)
+        self.assertIsNone(new.official_failures("xp", HD, 4 / 3))
+
+    def test_progress_requires_matching_verified_fields(self):
+        from ui_calibration import state
+
+        path = self.root / "state.json"
+        item = profile("partial", aspect=WIDE)
+        self.store.save(item)
+
+        def ready(language="en", bars=None):
+            state.record_resolution_seen(HD, has_summary=False, has_pack=False, state_path=path,
+                                         screen_context=(language, bars))
+            result = state.build_calibration_status(self.store, path, aspect=WIDE)
+            self.assertEqual(result["summary_ready"], result["wizard_steps"][1]["done"])
+            return result["summary_ready"]
+
+        self.assertFalse(ready())
+        anchor = item.fields["screen_summary"]
+        self.store.save(replace(item, fields={k: replace(anchor, field=k) for k in ("placement", "damage", "kda")}))
+        self.assertTrue(ready())
+        self.assertFalse(ready("zh-CN"))
+        self.assertFalse(ready(bars=(.02, 0, .02, 0)))
+
     def test_auto_profiles_wait_until_official_regions_fail(self):
         self.store.save(profile("auto-hd"))
         resolver = self.resolver()
@@ -119,6 +163,52 @@ class OfficialFirstTests(unittest.TestCase):
             clock[0] += 2
             self.assertFalse(resolver.resolve_summary(HD, "en", WIDE).active)
             token.assert_called_once()
+
+
+class XpVisitTests(unittest.TestCase):
+    def setUp(self):
+        self.tick = 0
+        self.frame = np.zeros((1080, 1920, 3), np.uint8)
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="evo-xp-")))
+        self.enterContext(patch.object(live_collect, "time", SimpleNamespace(monotonic=lambda: self.tick)))
+        self.enterContext(patch("live_collect._shot", return_value=False))
+        self.rp = self.enterContext(patch("live_collect.read_rp", return_value=(None, {})))
+        self.final = self.enterContext(patch("live_collect.read_xp", return_value=({"rp_delta": None}, ["missing"])))
+        self.watcher = live_collect.ScreenWatcher(Mock(), {"screens": {"xp": {"label": "xp"}}},
+            game_lang.load("xp.json", "zh-CN"), {}, {}, Mock(), self.folder, Mock(), keep_all=False)
+        self.report = self.watcher.on_xp_official = Mock()
+
+    def visit(self, frames):
+        for _ in range(frames):
+            self.watcher.update("xp", self.frame, datetime.now())
+            self.tick += 1
+        self.watcher.update(None, self.frame, datetime.now())
+
+    def test_retries_count_once_and_skipped_animation_does_not_count(self):
+        self.visit(1)
+        self.report.assert_not_called()
+        self.visit(8)
+        self.assertGreater(self.rp.call_count, 1)
+        self.assertEqual([c.args[1] for c in self.report.call_args_list], [False])
+
+    def test_final_frame_recovery_and_valid_zero(self):
+        self.final.return_value = ({"rp_delta": -48, "rp_shown": -48}, [])
+        self.visit(6)
+        self.rp.return_value = (0, {})
+        self.final.return_value = ({"rp_delta": 0, "rp_shown": 0}, [])
+        self.visit(6)
+        self.assertEqual([c.args[1] for c in self.report.call_args_list], [True, True])
+
+    def test_delayed_read_uses_previous_report_and_rejects_unmatched_rp(self):
+        self.watcher.busy = lambda: self.tick >= 4
+        self.visit(5)
+        self.report.assert_not_called()
+        self.watcher.on_xp_official = Mock()
+        self.watcher.busy = lambda: False
+        self.final.return_value = ({"rp_delta": 5, "rp_shown": 12}, ["mismatch"])
+        self.watcher.update(None, self.frame, datetime.now())
+        self.assertEqual([c.args[1] for c in self.report.call_args_list], [False])
+        self.watcher.on_xp_official.assert_not_called()
 
 
 class SummaryOrderTests(unittest.TestCase):
@@ -248,7 +338,7 @@ class LobbyOrderTests(unittest.TestCase):
 def main():
     loader = unittest.defaultTestLoader
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
-                               for case in (OfficialFirstTests, SummaryOrderTests, LobbyOrderTests))
+                               for case in (OfficialFirstTests, SummaryOrderTests, LobbyOrderTests, XpVisitTests))
     return unittest.TextTestRunner(verbosity=2, stream=sys.stdout).run(suite).wasSuccessful()
 
 

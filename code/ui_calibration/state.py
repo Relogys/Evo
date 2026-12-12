@@ -11,8 +11,8 @@ from threading import RLock
 import paths
 
 from .health import FAILURE_THRESHOLD, CalibrationHealth
-from .models import (HUD_FIELDS, LOBBY_FIELDS, PAGE_FIELDS, SUMMARY_FIELDS, XP_FIELDS, CalibrationValidationError,
-                     packs_rule_fingerprint)
+from .geometry import bars_to_content_rect, content_rect_to_bars, roi_edge_error
+from .models import PAGE_FIELDS, CalibrationValidationError, packs_rule_fingerprint
 from .pack_calibrate import PACK_FIELD_LABELS
 from .profile_store import ProfileStore, _atomic_write
 from .resolver import (PAGE_FINGERPRINTS, count_inapplicable_profiles, detect_target_aspect, is_official_aspect,
@@ -25,7 +25,21 @@ PACK_REQUIRED_FIELDS = ("pack_button",)
 PACK_REWARD_REQUIRED_FIELDS = ("pack_reward_title", "pack_reward_grid", "pack_reward_currency", "pack_reward_item",
                                "pack_heirloom_label")
 PACK_ANY_REWARD_FIELDS = {"pack_single_anchor", "pack_reward_grid", "pack_reward_title"}
-_PAGE_EVIDENCE = {"summary": SUMMARY_FIELDS, "lobby": LOBBY_FIELDS, "xp": XP_FIELDS, "hud": HUD_FIELDS}
+_PAGE_EVIDENCE = {
+    "summary": {"placement", "kda", "damage"},
+    "lobby": {"lobby_panel"},
+    "xp": {"rp_shown", "combat_total", "bonus_total", "placement_total"},
+    "hud": {"hud_own_legend"},
+}
+
+
+def page_ready(page, fields):
+    """部分区域仍能辅助读数，但仅有标题或头像不能结束本页校准。"""
+    return (_PAGE_EVIDENCE[page].issubset(fields) and
+            (page != "hud" or any(key in fields for key in (
+                "hud_kp_row", "hud_damage", "hud_rp_delta", "hud_squads_left"))))
+
+
 _WIZARD_STEPS = (
     ("lobby", "第 1 步 · 进入排位大厅", "进入排位大厅，等待本机校准大厅。"),
     ("summary", "第 2 步 · 打 1 把排位赛", "结算时在总结页停留 1–2 秒，等待校准总结页与左右队友。"),
@@ -80,6 +94,17 @@ def _clean(value):
     state = {name: value.get(name) is True for name in (
         "onboarding_dismissed", "resolution_changed", "guided_calibration_active")}
     state.update({name: _size(value.get(name)) for name in ("last_screen_size", "previous_screen_size")})
+    language = value.get("screen_language")
+    state["screen_language"] = language if language in ("zh-CN", "zh-TW", "en") else None
+    rect = value.get("screen_rect")
+    state["screen_rect"] = None
+    if state["last_screen_size"] and isinstance(rect, list) and len(rect) == 4:
+        try:
+            content_rect_to_bars(state["last_screen_size"], rect)
+        except CalibrationValidationError:
+            pass
+        else:
+            state["screen_rect"] = rect
     for name in ("last_event", "updated_at", "detected_aspect_label"):
         item = value.get(name)
         state[name] = item if isinstance(item, str) and not any(0xD800 <= ord(ch) <= 0xDFFF for ch in item) else None
@@ -143,6 +168,7 @@ def _set_resolution(state, screen_size, has_summary, has_pack):
     changed = old is not None and size != old
     if changed:
         state["previous_screen_size"] = old
+        state["screen_language"] = state["screen_rect"] = None
     state["last_screen_size"] = size
     both = has_summary and has_pack
     pending = state["resolution_changed"]
@@ -157,11 +183,14 @@ def _set_resolution(state, screen_size, has_summary, has_pack):
 
 
 def record_resolution_seen(screen_size, *, has_summary: bool, has_pack: bool, state_path=None,
-                           aspect_detection=None) -> dict:
+                           aspect_detection=None, screen_context=None) -> dict:
     with _state_write_lock(state_path) as path:
         state = load_state(path)
         previous = state.copy()
         _set_resolution(state, screen_size, has_summary, has_pack)
+        if screen_context is not None:
+            language, bars = screen_context
+            state.update(screen_language=language, screen_rect=list(bars_to_content_rect(screen_size, bars)))
         if aspect_detection is not None:
             ratio, label, supported, ignored = aspect_detection
             state.update(detected_aspect=ratio, detected_aspect_label=label, official_aspect_supported=supported,
@@ -213,6 +242,8 @@ def build_calibration_status(store=None, state_path=None, *, screen_size=None, a
         elif not unadapted:
             state["ignored_profile_count"] = 0
     health = CalibrationHealth(store.root)
+    if current == tuple(state["last_screen_size"] or ()) and state["screen_rect"]:
+        health.context = state["screen_language"], content_rect_to_bars(current, state["screen_rect"])
     official_failed = {page for page in (*_PAGE_EVIDENCE, "pack") if current and
                        official_regions_fail(health, page, current, effective_aspect)}
     sizes = {name: set() for name in _PAGES}
@@ -224,6 +255,7 @@ def build_calibration_status(store=None, state_path=None, *, screen_size=None, a
     pack_single_ready = False
     pack_reward_missing = missing_pack_reward_labels((), has_batch_label=False)
     fingerprints = {}
+    verified_pages = {}
     for profile in store.list_profiles():
         page = profile.page_type
         if not profile.verified or profile.source == "official" or page not in sizes:
@@ -243,15 +275,27 @@ def build_calibration_status(store=None, state_path=None, *, screen_size=None, a
             if health.profile_failures(profile) >= FAILURE_THRESHOLD:
                 continue
             matches_current = profile.resolution == current and matches_profile_aspect(profile, effective_aspect)
+            if page in _PAGE_EVIDENCE and matches_current and current == tuple(state["last_screen_size"] or ()):
+                language, rect = state["screen_language"], state["screen_rect"]
+                if ((language and language != profile.language)
+                        or (rect and roi_edge_error(profile.content_rect, rect) > 2)):
+                    continue
             enabled = guided or page in official_failed or is_user_calibration(profile)
             if matches_current and enabled and not verified.isdisjoint(PAGE_FIELDS[page]):
                 local_pages.add(page)
-            core_evidence = page in _PAGE_EVIDENCE and not verified.isdisjoint(_PAGE_EVIDENCE[page])
-            if matches_current and core_evidence:
-                wizard_core.add(page)
+            if page in _PAGE_EVIDENCE:
+                # 同一环境下手动框和自动框可以互补。不同语言的字段不拼在一起。
+                group = (page, profile.resolution, profile.language, profile.content_rect)
+                saved, active = verified_pages.setdefault(group, (set(), set()))
+                saved.update(verified)
                 if enabled:
+                    active.update(verified)
+                if page_ready(page, saved):
+                    sizes[page].add(profile.resolution)
+                    if matches_current:
+                        wizard_core.add(page)
+                if matches_current and page_ready(page, active):
                     local_core.add(page)
-            if page in _PAGE_EVIDENCE and not core_evidence:
                 continue
             if page != "pack" or verified.issuperset(PACK_REQUIRED_FIELDS):
                 sizes[page].add(profile.resolution)
