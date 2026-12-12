@@ -47,21 +47,25 @@
   }
 
   function updateWizard(status) {
+    if (!wizard || !start) return;
     const active = Boolean(status.guided_calibration_active);
     start.disabled = active;
     start.setAttribute("aria-expanded", String(active));
     if (!active && document.activeElement === stop) start.focus();
     wizard.hidden = !active;
     notices.toggleAttribute("data-cal-guided", active);
-    const steps = new Map(status.wizard_steps.map((step) => [step.key, step]));
+    const wizardSteps = Array.isArray(status.wizard_steps) ? status.wizard_steps : [];
+    const steps = new Map(wizardSteps.map((step) => [step.key, step]));
     wizard.querySelectorAll("[data-cal-wizard-step]").forEach((row) => {
-      const { done, current } = steps.get(row.dataset.calWizardStep);
+      const step = steps.get(row.dataset.calWizardStep);
+      if (!step) return;
+      const { done, current } = step;
       row.classList.toggle("is-ready", done);
       if (current) row.setAttribute("aria-current", "step");
       else row.removeAttribute("aria-current");
       row.querySelector("[data-cal-wizard-check]").hidden = !done;
     });
-    wizard.querySelector("[data-cal-wizard-progress]").value = status.wizard_steps.filter((step) => step.done).length;
+    wizard.querySelector("[data-cal-wizard-progress]").value = wizardSteps.filter((step) => step.done).length;
     wizard.querySelector("[data-cal-wizard-complete]").hidden = !status.wizard_completed;
   }
 
@@ -187,7 +191,7 @@
         errorOutput.hidden = false;
         errorOutput.textContent = message;
       } finally {
-        button.disabled = button === start && !wizard.hidden;
+        button.disabled = button === start && !wizard?.hidden;
         submitting = false;
         schedulePoll();
       }

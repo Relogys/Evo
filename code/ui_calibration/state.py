@@ -79,7 +79,14 @@ def _state_write_lock(state_path):
                 import fcntl
 
                 fcntl.flock(lock, fcntl.LOCK_EX)
-            yield path
+            try:
+                yield path
+            finally:
+                if os.name == "nt":
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def _size(value):

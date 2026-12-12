@@ -891,7 +891,7 @@ function annotatedPng() {
     const reading = displayReading(readings.get(readingKey(box)));
     const text = `${labelFor(box.name)}: ${reading}`;
     const labelWidth = Math.min(width, Math.ceil(context.measureText(text).width) + 2 * padding);
-    const left = Math.min(x, width - labelWidth);
+    const left = Math.max(0, Math.min(x, width - labelWidth));
     const above = y - line - labelHeight;
     const top = above >= 0 ? above : Math.min(y + line, height - labelHeight);
     context.fillStyle = "rgba(16, 19, 24, 0.85)";
@@ -908,6 +908,7 @@ function annotatedPng() {
 }
 
 function saveAnnotated() {
+  if (!work || !picture || !image.complete || !image.naturalWidth) return;
   run("正在保存标注图…", async () => {
     const file = await annotatedPng();
     const { filename, relative_path: path, download_url: downloadUrl } = await post("saveAnnotated", {

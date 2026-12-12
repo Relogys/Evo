@@ -171,8 +171,8 @@ class LiveAutoTests(unittest.TestCase):
                            fields={name: replace(anchor, field=name) for name in fields})
 
         for page, name in (("lobby", "lobby_screen"), ("summary", "screen_summary")):
-            self.store.save(profile(page, name))
-        hud_profile = profile("hud", "hud_own_legend", "hud_top_right")
+            self.store.save(profile(page, *verified_fields(page, replace(anchor, field=name))))
+        hud_profile = profile("hud", "hud_own_legend", "hud_top_right", "hud_damage")
         self.assertFalse(self.resolver.resolve_hud(size, language, ratio).active)
         legends = LegendDetector()
         key, portrait = next(iter(legends.raw.items()))
@@ -608,7 +608,7 @@ class LiveAutoTests(unittest.TestCase):
                 status = build_calibration_status(self.store, self.state_path)
                 self.assertFalse(status["full_ready"])
                 save("pack", "pack_button", "pack_single_anchor")
-            save("hud", "hud_own_legend")
+            save("hud", "hud_own_legend", "hud_damage")
             status = build_calibration_status(self.store, self.state_path)
             self.assertTrue(status["pack_any_reward_ready"])
             self.assertTrue(status["full_ready"])
