@@ -95,7 +95,7 @@ class PanelTests(unittest.TestCase):
         self.app = panel_app.app
         self.client = self.app.test_client()
         self.token = self.app.config["TOKEN"]
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="evo-ui-cal-panel-")))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="evo-ui-cal-panel-"))).resolve()
         self.db = self.root / "data" / "evo.db"
         self.captures = self.root / "captures"
         self.workspace = self.db.parent / "ui_calibration" / "workspace"
