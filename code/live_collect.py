@@ -94,7 +94,7 @@ from ui_calibration.resolver import FAILURE_THRESHOLD, RoiResolver, is_official_
 from xp_page import numbers_moved, numbers_snapshot, read_rp, read_xp
 
 LATE_FIELDS = ("placement", "squad_kills")  # 总结页上晚 1–2 秒才滑进来的项
-STUCK_SECONDS, STUCK_READS = 4, 4  # 总结页看了这么多秒、读了这么多次还没读全：这套区域读不出来，换另一套
+STUCK_SECONDS, STUCK_READS = 2, 4  # 总结页停留满 2 秒且至少读了 4 次仍缺关键项，下一帧尝试备用区域
 ROI_CHECK_SECONDS = 2  # 隔多久看一次校准配置有没有变
 MODEL_IDLE_SECONDS = 120  # 识别模型闲置这么久就释放
 NO_SCREEN_WARNING_MINUTES = 45  # 这么久一个画面都没认出来，在日志里提醒（可能是游戏更新了界面，参照图过时了）

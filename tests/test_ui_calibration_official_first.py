@@ -177,12 +177,28 @@ class SummaryOrderTests(unittest.TestCase):
         with patch("live_collect.read_summary", side_effect=self.readings(False)) as read:
             self.visit(watcher, 12)
         used = [call.kwargs["roi_overrides"] is not None for call in read.call_args_list]
-        self.assertEqual(used[:live_collect.STUCK_READS + 1], [False] * (live_collect.STUCK_READS + 1))
-        self.assertTrue(used[-1])
+        # 每秒一帧，满 2 秒时只读过 3 次，仍须等到第 4 次读完。
+        self.assertEqual(used, [False] * 4 + [True, True])
         row, = storage.all_matches(self.conn)
         self.assertEqual(row["damage"], 120)
         self.assertFalse(row["needs_review"])
         self.assertEqual(self.resolver.health.official_failures("summary", HD, WIDE), FAILURE_THRESHOLD)
+
+    def test_summary_fallback_waits_two_seconds(self):
+        for _ in range(FAILURE_THRESHOLD):
+            self.resolver.note_official("summary", HD, WIDE, False)
+        watcher = self.watcher()
+        frame = np.zeros((*HD[::-1], 3), np.uint8)
+        now = datetime(2026, 12, 11, 20)
+        with patch("live_collect.read_summary", side_effect=self.readings(False)) as read:
+            for tick in (0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8, 1.99, 2.0):
+                self.clock[0] = tick
+                watcher.update(True, frame, now)
+                self.assertEqual(watcher.visit["stuck"], tick >= 2.0)
+                self.assertIsNone(read.call_args.kwargs["roi_overrides"])
+            self.clock[0] = 2.3
+            watcher.update(True, frame, now)
+            self.assertIsNotNone(read.call_args.kwargs["roi_overrides"])
 
     def test_keeps_official_reading_when_calibrated_regions_are_worse(self):
         for _ in range(FAILURE_THRESHOLD):
