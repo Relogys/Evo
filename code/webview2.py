@@ -147,6 +147,29 @@ def unblock(log, root=APP_DIR):
     return removed
 
 
+def run_window(url, focus, queue):
+    """窗口子进程的轻量入口（放这里避免 multiprocessing spawn 重导 evo_app 里的 pystray/icons 等托盘模块）。
+    电脑上没有 WebView2 时先问用户要不要装；不装、没装上，就让托盘程序改用浏览器打开。"""
+    try:
+        if not available():
+            if not ask():
+                queue.put(("no-webview2", "用户选了先不装"))
+                return
+            ok, detail = install()
+            if not ok:
+                tell_failed()
+                queue.put(("no-webview2", detail))
+                return
+            queue.put(("installed", detail))
+        import app_window
+
+        app_window.run(url, focus)
+    except Exception:  # noqa: BLE001
+        import traceback
+
+        queue.put(("error", traceback.format_exc()))
+
+
 if __name__ == "__main__":
     print(f"WebView2：{installed_version() or '没有（或版本太旧 / .NET Framework 太旧）'}")
     print(f"安装程序：{SETUP}（{'有' if SETUP.exists() else '没有'}）")

@@ -1152,8 +1152,25 @@ def show():
 
 # ---------- 设置页"录像"一栏 ----------
 
+_REAL_FIND_FFMPEG = recorder.find_ffmpeg
+_FFMPEG_CACHE = (None, 0.0, None)  # (key, monotonic, path)
+_FFMPEG_CACHE_TTL = 15.0
+
+
 def _ffmpeg():
-    return recorder.find_ffmpeg(DATA_DIR)
+    global _FFMPEG_CACHE
+    if recorder.find_ffmpeg is not _REAL_FIND_FFMPEG:
+        return recorder.find_ffmpeg(DATA_DIR)
+    key = (str(DATA_DIR), str(paths.EXE_DIR), os.environ.get("EVO_FFMPEG"),
+           os.environ.get("PATH"), os.environ.get("LOCALAPPDATA"))
+    now = time.monotonic()
+    cached_key, at, cached_path = _FFMPEG_CACHE
+    if cached_key == key and (now - at) < _FFMPEG_CACHE_TTL:
+        if cached_path is None or Path(cached_path).is_file():
+            return cached_path
+    found = recorder.find_ffmpeg(DATA_DIR)
+    _FFMPEG_CACHE = (key, now, found)
+    return found
 
 
 def _obs_dir():

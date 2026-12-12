@@ -11,7 +11,7 @@ import subprocess
 import sys
 from contextlib import closing
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 
@@ -28,11 +28,13 @@ from ui_calibration import (
     bars_to_content_rect, build_calibration_status, official_pack_boxes, official_summary_boxes,
     set_onboarding_dismissed,
 )
+from ui_calibration.health import CalibrationHealth
 from ui_calibration.models import PAGE_FIELDS as EDITABLE_FIELDS, packs_rule_fingerprint, validate_profile_id
 from ui_calibration.pack_calibrate import PACK_FIELD_LABELS
-from ui_calibration.profile_store import MAX_IMPORT_BYTES
+from ui_calibration.profile_store import MAX_IMPORT_BYTES, _atomic_write
 from ui_calibration.resolver import (OFFICIAL_PAGE_BOXES, PAGE_FINGERPRINTS, base_transform, matches_environment,
                                      with_derived_teammates)
+from ui_calibration.state import set_guided_calibration
 
 bp = Blueprint("ui_calibration", __name__, url_prefix="/tools/ui-calibration")
 api = Blueprint("ui_calibration_api", __name__, url_prefix="/api/ui-calibration")
@@ -43,6 +45,10 @@ MAX_IMAGE_BYTES = 20 * 1024 * 1024
 WORKSPACE_LIMIT = 10
 _IMAGE_ID = re.compile(r"[0-9a-f]{24}")
 _IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
+_ANNOTATED_DIR = Path("ui_calibration") / "annotated"
+_ANNOTATED_NAME = re.compile(
+    rf"(?:{'|'.join(SUPPORTED_PAGES)})_[1-9][0-9]{{0,3}}x[1-9][0-9]{{0,3}}_[0-9]{{8}}_[0-9]{{6}}\.png"
+)
 _IMAGE_ERRORS = (OSError, ValueError, SyntaxError, Image.DecompressionBombError)
 _workspace_lock = Lock()
 _profile_lock = Lock()
@@ -131,6 +137,18 @@ def onboarding_dismiss():
     if type(dismissed) is not bool:
         return _error("dismissed 必须是布尔值")
     set_onboarding_dismissed(dismissed)
+    return onboarding_status()
+
+
+@api.post("/start-auto-calibration")
+def start_auto_calibration():
+    set_guided_calibration(True)
+    return onboarding_status()
+
+
+@api.post("/stop-auto-calibration")
+def stop_auto_calibration():
+    set_guided_calibration(False)
     return onboarding_status()
 
 
@@ -258,24 +276,28 @@ def _recent_matches():
     return recent
 
 
-def _clean_image(stream):
+def _clean_image(stream, *, formats=_IMAGE_FORMATS):
     raw = stream.read(MAX_IMAGE_BYTES + 1)
     if len(raw) > MAX_IMAGE_BYTES:
         raise CalibrationValidationError("截图文件不能超过 20 MB")
     source = io.BytesIO(raw)
     try:
-        with Image.open(source, formats=_IMAGE_FORMATS) as image:
+        with Image.open(source, formats=formats) as image:
             _dimensions(*image.size)
+            if formats == ("PNG",) and getattr(image, "is_animated", False):
+                raise CalibrationValidationError("标注图须为单帧 PNG")
             image.verify()
         source.seek(0)
-        with Image.open(source, formats=_IMAGE_FORMATS) as image:
-            clean = image.convert("RGB")
+        with Image.open(source, formats=formats) as image:
+            alpha = formats == ("PNG",) and ("A" in image.getbands() or "transparency" in image.info)
+            clean = image.convert("RGBA" if alpha else "RGB")
             clean.info.clear()
             return clean
     except CalibrationValidationError:
         raise
     except _IMAGE_ERRORS as exc:
-        raise CalibrationValidationError("请提供可以正常读取的 PNG、JPEG 或 WEBP 截图") from exc
+        choices = "PNG 标注图" if formats == ("PNG",) else "PNG、JPEG 或 WEBP 截图"
+        raise CalibrationValidationError(f"请提供可以正常读取的 {choices}") from exc
 
 
 def _stage_image(stream):
@@ -333,6 +355,59 @@ def upload():
     if file is None:
         return _error("请选择要上传的截图")
     return _stage_image(file.stream)
+
+
+def _annotated_folder():
+    folder = paths.DATA_DIR.resolve() / _ANNOTATED_DIR
+    if folder.resolve() != folder or folder.is_relative_to(paths.CONFIG_DIR.resolve()):
+        raise CalibrationValidationError("标注图目录必须位于本地数据文件夹内")
+    return folder
+
+
+@bp.post("/annotated/save")
+def save_annotated():
+    page_type = request.form.get("page_type")
+    if page_type not in SUPPORTED_PAGES:
+        return _error("未知的校准页面")
+    file = request.files.get("file")
+    if file is None:
+        return _error("请提供要保存的 PNG 标注图")
+    folder = _annotated_folder()
+    with _clean_image(file.stream, formats=("PNG",)) as clean, io.BytesIO() as output:
+        width, height = clean.size
+        clean.save(output, format="PNG")
+        content = output.getvalue()
+    if len(content) > MAX_IMAGE_BYTES:
+        return _error("标注图文件不能超过 20 MB", 413)
+
+    timestamp = datetime.now()
+    while True:
+        filename = f"{page_type}_{width}x{height}_{timestamp:%Y%m%d_%H%M%S}.png"
+        try:
+            _atomic_write(folder / filename, content, overwrite=False)
+        except FileExistsError:
+            timestamp += timedelta(seconds=1)
+        else:
+            break
+    return jsonify(ok=True, filename=filename, relative_path=(_ANNOTATED_DIR / filename).as_posix(),
+                   download_url=url_for(".download_annotated", filename=filename, t=current_app.config["TOKEN"]))
+
+
+@bp.get("/annotated/<filename>")
+def download_annotated(filename):
+    token = request.args.get("t", "")
+    if not secrets.compare_digest(token.encode("utf-8"), current_app.config["TOKEN"].encode("utf-8")):
+        return _error("口令无效", 403)
+    if not _ANNOTATED_NAME.fullmatch(filename):
+        return _error("找不到标注图", 404)
+    path = _annotated_folder() / filename
+    try:
+        if path.resolve() == path and stat.S_ISREG(path.lstat().st_mode):
+            return send_file(path, mimetype="image/png", as_attachment=True, download_name=filename,
+                             conditional=False, etag=False)
+    except FileNotFoundError:
+        pass
+    return _error("找不到标注图", 404)
 
 
 @bp.post("/image/from-match")
@@ -548,6 +623,7 @@ def save_profile():
         profile = CalibrationProfile.from_dict(data)
         if page_type in OFFICIAL_PAGE_BOXES and profile.fields.keys() - set(EDITABLE_FIELDS[page_type]):
             return _error("识别字段必须属于当前页面")
+        profile.metadata["saved_in_calibration_center"] = True  # 玩家自己存的：识别时先用它（见 resolver.is_user_calibration）
         store.save(profile)
         count = len(store.list_backups(profile.profile_id))
     return jsonify(ok=True, profile=profile.to_dict(), backups_count=count)
@@ -575,6 +651,7 @@ def reset_profile():
             matches = (profile and profile.page_type == page_type and (language is None or language == profile.language)
                        and (resolution is None or resolution == profile.resolution))
             deleted = int(bool(matches) and store.delete(profile_id))
+        CalibrationHealth(store.root).forget_page(page_type)  # 恢复默认：重新从官方区域读起，不会马上又校准回来
     return jsonify(ok=True, deleted=deleted)
 
 

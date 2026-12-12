@@ -8,7 +8,8 @@
       是不是"从另一页切过来"由服务器判断（panel_app.py 的 page_switch），同一页里的操作不播放。
       滑多远由 _side.html 里的脚本量出来（--from）："设置"和上面几项隔着一段空白，不能按格数算。
       没用浏览器自带的跨页面过渡（View Transitions）：实测它让每次切换先多等约 0.3 秒，反而显得慢 */
-.page-enter { animation: evo-rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.page-enter { animation: evo-page-enter 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes evo-page-enter { from { opacity: 0.96; transform: translateY(4px); } }
 .nav-pill.slide { animation: evo-slide 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @keyframes evo-slide { from { transform: translateY(var(--from, 0)); } }
 /* 侧边栏展开 / 收起（base.html 的 startViewTransition）：只在这时给侧边栏和内容起名字。
@@ -16,6 +17,7 @@
    侧边栏像拉开 / 合上，内容跟着左右挪，新旧两版淡入淡出 */
 .side-moving .side { view-transition-name: evo-side; }
 .side-moving .page { view-transition-name: evo-page; }
+::view-transition { background: var(--bg); }
 ::view-transition-group(evo-side), ::view-transition-group(evo-page) {
   overflow: clip; animation-duration: 240ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
 ::view-transition-old(evo-side), ::view-transition-new(evo-side), ::view-transition-old(evo-page), ::view-transition-new(evo-page) {

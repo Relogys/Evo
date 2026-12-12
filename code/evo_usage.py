@@ -83,7 +83,16 @@ class LiveUsage:
         self.cpus = cpus or process_info.logical_cpus()
         self._last = None  # (时刻, {进程号: (启动时刻, CPU 时间)})
         self._cpu = None  # 上一次算出的 CPU
+        self._reading = None  # (时刻, 最近一次 read() 结果)，供页面渲染短时复用
         self._lock = threading.Lock()  # 页面是多线程的
+
+    def cached(self, max_age=2.0):
+        """页面渲染侧边栏卡片用：max_age 秒内已有采样直接复用，避免每次切页同步等 NtQuerySystemInformation。
+        /usage 轮询仍调 read() 实时采样。"""
+        with self._lock:
+            if self._reading is not None and 0 <= self.clock() - self._reading[0] < max_age:
+                return self._reading[1]
+        return self.read()
 
     def read(self):
         """{"memory": 合计 MB, "cpu": 整台电脑的 %（第一次、隔了很久时是 None）, "parts": {角色: MB（没开着是 None）}}。
@@ -104,7 +113,9 @@ class LiveUsage:
                 self._cpu = _cpu_used(self._last[1], procs, pids) / gap / self.cpus * 100
             if gap is None or gap >= self.MIN_GAP:
                 self._last = (now, _base(procs, pids))
-            return {"memory": sum(v for v in parts.values() if v), "cpu": self._cpu, "parts": parts}
+            result = {"memory": sum(v for v in parts.values() if v), "cpu": self._cpu, "parts": parts}
+            self._reading = (now, result)
+            return result
 
 
 _live = None
@@ -292,7 +303,9 @@ def card(db_path=storage.DB_PATH, meter=None):
     """右上角「Evo 占用」要的东西：现在的（第一次打开时 CPU 是 "—"，页面一秒后再问）和最近几局的平均（没有局时 None）。
     整台电脑的 CPU 照样记在 usage.json 和日志里，页面上不显示（2026-11-15 用户觉得看不懂，删掉了）。"""
     avg = average(recent(usage_path(db_path)))
-    return {"now": now_view((meter or live()).read()), "recent": None if avg is None else {
+    src = meter or live()
+    reading = src.cached() if hasattr(src, "cached") else src.read()
+    return {"now": now_view(reading), "recent": None if avg is None else {
         "n": avg["n"], "cpu": cpu_text(avg["cpu"]), "memory": mb_text(avg["memory"]),
         "peak": mb_text(avg["memory_peak"])}}
 

@@ -102,6 +102,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+html { background: var(--bg); }
 body {
   background: var(--bg);
   color: var(--text);
@@ -123,9 +124,9 @@ a { color: inherit; text-decoration: none; }
 
 /* ---------- Evo 窗口：自定义标题栏和改大小的细条（只在 Evo 窗口里显示，见 app_window.py）---------- */
 .in-app { overflow: hidden; }
-/* 只让标题栏下面的内容滚动（滚动条不会压到标题栏上） */
-/* scrollbar-gutter：一直留着滚动条的位置。不然页面比窗口长时才出现滚动条，内容变窄、往左挪一下（2026-11-02，PR #3） */
-.in-app body { position: fixed; top: 34px; left: 0; right: 0; bottom: 0; overflow-y: auto; scrollbar-gutter: stable; user-select: none; }
+/* 只让标题栏下面的内容滚动（滚动条不会压到标题栏上），隐藏原生竖向滚动条以免占位和遮挡右侧缩放边 */
+.in-app body { position: fixed; top: 34px; left: 0; right: 0; bottom: 0; overflow-y: auto; scrollbar-width: none; user-select: none; }
+.in-app body::-webkit-scrollbar { display: none; }
 .in-app input, .in-app select, .in-app .setting-path { user-select: text; }
 .titlebar { position: fixed; top: 0; left: 0; right: 0; height: 34px; display: flex; align-items: stretch;
   background: var(--titlebar-bg); border-bottom: 1px solid var(--border); z-index: 1000; }
@@ -156,11 +157,12 @@ a { color: inherit; text-decoration: none; }
 :root { --side-w: 216px; --side-pad: 12px; }
 .side-collapsed { --side-w: 70px; --side-pad: 6px; }
 .side { position: fixed; top: 0; bottom: 0; left: 0; z-index: 20; width: var(--side-w); display: flex; flex-direction: column; gap: 12px;
-  padding: 14px var(--side-pad) 12px; overflow-x: hidden; overflow-y: auto; scrollbar-width: none;
+  padding: 14px var(--side-pad) 12px; overflow: hidden;
   background: var(--side-bg); border-right: 1px solid var(--border); }
 .in-app .side { top: 34px; }
 body:has(.side) { padding-left: var(--side-w); }
-.side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 0 2px 0 6px; }
+.side-head, .acct-anchor, .side-foot { flex: none; }
+.side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 0 2px 0 8px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--accent); }
 .brand img { flex: none; }
 .brand-name { color: var(--text); font-weight: 700; font-size: 22px; letter-spacing: 3px; }
@@ -182,14 +184,28 @@ body:has(.side) { padding-left: var(--side-w); }
 .side .pill { align-self: flex-start; margin: 0 0 0 6px; padding: 4px 10px; font-size: 12px; }
 /* 账户页"游戏账号"里"属于 [下拉框]"的小字（原来也用在侧边栏的切换账号上，2026-12-01 换成账户块，见文件末尾"账户"一节） */
 .account-label { color: var(--muted); font-size: 13px; }
-/* 导航：一个 nav，"设置"被推到最下面 */
-.nav { flex: 1; display: flex; flex-direction: column; gap: 4px; }
-.nav a { position: relative; isolation: isolate; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px;
+/* 导航：上面几项在 .nav-main，「反馈」「设置」在 .nav-fixed、推到最下面。窗口矮时只有 .nav-main 自己滚（滚动条藏着，
+   还能滚的那一边渐隐，_side.html 的脚本加 more-above / more-below），「反馈」「设置」和底部的展开 / 收起按钮一直看得见。
+   .nav-main 左右各伸出 --side-pad：选中那一项左边贴着窗口边的红色竖条在它里面，不会被滚动区裁掉 */
+.nav { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.nav-main { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 4px;
+  overflow-x: hidden; overflow-y: auto; scrollbar-width: none; scroll-padding-block: 28px;
+  margin: 0 calc(-1 * var(--side-pad)); padding: 0 var(--side-pad); }
+.nav-main::-webkit-scrollbar { display: none; }
+.nav-main.more-below { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+.nav-main.more-above { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px);
+  mask-image: linear-gradient(to bottom, transparent, #000 28px); }
+.nav-main.more-above.more-below { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.nav-fixed { flex: none; margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
+.nav a { flex: none; position: relative; isolation: isolate; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px;
   border-radius: 6px; color: var(--muted); font-size: 15px; }
 .nav a:hover { color: var(--text); }
 .nav a:hover:not(.active) { background: var(--side-hover-bg); }
+.nav a.nav-pending { background: var(--side-hover-bg); color: var(--text); opacity: 0.78; cursor: progress; }
+.es-nav a.nav-pending { opacity: 0.72; cursor: progress; }
 .nav a.active { color: var(--nav-on-text); font-weight: 500; }
-.nav a.nav-end { margin-top: auto; }
 .nav-icon { flex: none; }
 .nav-label { white-space: nowrap; }
 .nav-tag { margin-left: auto; flex: none; padding: 1px 6px; border: 1px solid var(--warn-border); border-radius: 4px; background: var(--warn-bg);
@@ -207,8 +223,7 @@ body:has(.side) { padding-left: var(--side-w); }
 .icon-btn { margin-left: auto; width: 36px; height: 36px; border-radius: 4px; border: 1px solid var(--border); background: var(--card); color: var(--muted); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 
 /* 收起：只留图标，不写文字（2026-11-19 用户要求；名字留给读屏软件，鼠标指上去、用键盘移过去时在右边显示，见下面的 .side-tip）；
-   主题按钮挪到最下面，切换账号变成人像按钮，"演示数据"只剩一个点 */
-.side-collapsed .side { gap: 10px; }
+   主题按钮挪到最下面，切换账号变成人像按钮，"演示数据"只剩一个点。顶部边距、间距与导航行高与展开态保持一致，避免切换时图标上下偏移 */
 .side-collapsed .side-head { justify-content: center; padding: 0; }
 .side-collapsed .brand-name, .side-collapsed .side-theme-top, .side-collapsed .side-label { display: none; }
 .side-collapsed .side-theme-bottom { display: flex; }
@@ -220,9 +235,8 @@ body:has(.side) { padding-left: var(--side-w); }
 .side-collapsed .nav-label, .side-collapsed .pill-text {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .side-collapsed .nav-tag { display: none; }  /* 收起时悬停提示里写着「（测试）」 */
-.side-collapsed .nav { gap: 2px; }
-.side-collapsed .nav a { justify-content: center; min-height: 44px; padding: 0; }
-.side-collapsed .side-foot { gap: 3px; padding-top: 10px; }  /* 2026-12-05 从 6 改成 3：多了「组队」和铃铛，默认窗口（1280×860，Evo 窗口里减去 34 的标题栏）收起时照样一屏放下；12-10「组队」拿掉了，照旧 3 */
+.side-collapsed .nav a { justify-content: center; padding: 0; }
+.side-collapsed .side-foot { gap: 4px; padding-top: 8px; }  /* 默认窗口（1280×860）收起时一屏放下全部导航与展开按钮；更矮窗口仅导航内部滚动，展开按钮常驻底边 */
 .side-collapsed .side-toggle { justify-content: center; padding: 0; }
 .side-collapsed .side-toggle svg { transform: scaleX(-1); }  /* « 变成 » */
 /* 只有图标的地方，鼠标指上去、用键盘移过去时在右边显示名字（base.html 的脚本放到那一项旁边）。

@@ -568,26 +568,8 @@ def port_free(port):
 
 
 def window_process(url, focus, queue):
-    """窗口子进程的入口：打开 Evo 窗口，关掉窗口这个进程就退出。打不开时把原因交给托盘程序。
-    电脑上没有 WebView2 时先问用户要不要装（webview2.py）；不装、没装上，就让托盘程序改用浏览器打开。"""
-    try:
-        if not webview2.available():
-            if not webview2.ask():
-                queue.put(("no-webview2", "用户选了先不装"))
-                return
-            ok, detail = webview2.install()
-            if not ok:
-                webview2.tell_failed()
-                queue.put(("no-webview2", detail))
-                return
-            queue.put(("installed", detail))
-        import app_window
-
-        app_window.run(url, focus)
-    except Exception:  # noqa: BLE001
-        import traceback
-
-        queue.put(("error", traceback.format_exc()))
+    """兼容旧入口与测试：委托轻量模块 webview2.run_window，避免窗口子进程重导托盘模块。"""
+    return webview2.run_window(url, focus, queue)
 
 
 class PanelServer:
@@ -601,6 +583,15 @@ class PanelServer:
         self.on_window_closed = on_window_closed or (lambda: None)  # 用户关掉窗口后调用（退出程序时不算）
         self._closing = False
         self._no_webview2 = False  # 这次运行里已经问过要不要装 WebView2、没装上：不再问，直接用浏览器
+
+    def warm(self):
+        """后台预热本地面板服务（与托盘初始化并行，减少冷启动等面板首开的时间）。"""
+        def run():
+            with self._lock:
+                if not self._closing:
+                    self._start_server()
+
+        threading.Thread(target=run, name="panel-warm", daemon=True).start()
 
     def open(self, window=True):
         with self._lock:
@@ -622,7 +613,7 @@ class PanelServer:
                 return url
             ctx = multiprocessing.get_context("spawn")
             self._focus, queue = ctx.Event(), ctx.Queue()
-            self._window = ctx.Process(target=window_process, args=(url, self._focus, queue), name="evo-window",
+            self._window = ctx.Process(target=webview2.run_window, args=(url, self._focus, queue), name="evo-window",
                                        daemon=True)
             self._window.start()
             evo_usage.mark(self._window.pid, "window")
@@ -676,6 +667,7 @@ class PanelServer:
                 self.log("打开面板失败：本机端口 5000–5019 均无法监听")
                 return None
             threading.Thread(target=self._server.serve_forever, name="panel", daemon=True).start()
+            threading.Thread(target=panel_app.warm_templates, name="panel-templates", daemon=True).start()
             self.url = f"http://127.0.0.1:{self._server.server_port}/"
             self.log(f"面板已启动：{self.url}")
         return self.url
@@ -899,6 +891,8 @@ def main():
             ic.visible = True
             recorder.start()
             listen_for_show(show_window)  # 再次双击 Evo 时弹出窗口
+            if not args.background:
+                panel.open(window=not args.no_window)  # 先弹出窗口，其余低优后台检查随后并行启动
             start_update_checker(log, icon.notify, stop_update_checker,  # 用户同意了才联网检查新版本
                                  UPDATE_FIRST_DELAY_BACKGROUND if args.background else UPDATE_FIRST_DELAY)
             start_notice_checker(log, icon.notify, stop_update_checker,  # 公告：和检查新版本共用一个开关
@@ -930,11 +924,11 @@ def main():
                 data_move.watch_auto_move(log, stop_update_checker)  # 数据还在 C 盘旧的默认位置：Apex 没开时自动搬到程序旁边
 
             threading.Thread(target=clean_then_move, name="pool-leftovers", daemon=True).start()
-            if not args.background:
-                panel.open(window=not args.no_window)  # 一打开 Evo 就弹出窗口，而不是只在托盘里
         except Exception:  # noqa: BLE001  打包后没有终端窗口：出错要写进日志，不然什么都看不到
             logger.exception("启动时出错")
 
+    if not args.background:
+        panel.warm()
     icon.run(setup=setup)
     log("Evo 已退出")
 

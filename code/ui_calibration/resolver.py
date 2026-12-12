@@ -1,5 +1,6 @@
 """按截图环境和优先级解析已验证的识别区域。"""
 
+import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
@@ -8,19 +9,35 @@ import game_lang
 import layout
 
 from .geometry import bars_to_content_rect, clamp_pixel_roi, image_to_normalized, normalized_to_image, roi_edge_error
+from .health import FAILURE_THRESHOLD, CalibrationHealth
 from .models import (PAGE_FIELDS, SUMMARY_FIELDS, CalibrationValidationError,
                      FieldCalibration, compute_config_fingerprint, packs_rule_fingerprint)
 from .profile_store import ProfileStore
 from .teammates_roi import derive_teammate_rois, teammate_field_label
 
 _SOURCE_PRIORITY = {"manual": 3, "assisted": 2, "auto": 1}
-FAILURE_THRESHOLD = 3
 
 
 def is_official_aspect(aspect: float | None) -> bool:
     """沿用画面换算的容差和超宽屏范围。"""
     return (aspect is None or any(abs(aspect - ratio) < layout.SAME_ASPECT for ratio in game_aspect.ASPECTS.values())
             or game_aspect.WIDE[1] <= aspect <= game_aspect.WIDE[2])
+
+
+def is_user_calibration(profile) -> bool:
+    """玩家自己保存的（不是对局中自动存下的）：玩家说了算，先用它读。"""
+    return (profile.source in ("manual", "assisted") or profile.metadata.get("saved_in_calibration_center") is True
+            or any(item.user_confirmed for item in profile.fields.values()))
+
+
+def official_regions_fail(health, page, size, aspect) -> bool:
+    """官方区域在这种画面上是不是读不出来。官方支持的比例要连着几局读不出来才算，别的比例读不出来一次就算；
+    没试过的时候，官方支持的比例当作读得出来，别的比例当作读不出来（这样才会去找没认出来的画面）。"""
+    ratio = aspect or size[0] / size[1]
+    failures = health.official_failures(page, size, ratio)
+    if not is_official_aspect(ratio):
+        return failures is None or failures > 0
+    return failures is not None and failures >= FAILURE_THRESHOLD
 
 
 def fullscreen_video_size():
@@ -299,20 +316,27 @@ class ResolvedPage:
     sources: dict[str, str] = field(default_factory=dict)
     active: bool = False
     pack_heirloom_rois: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
+    user_saved: bool = False  # 有玩家自己保存的区域：先用它读；只有自动存下的：官方区域读不出来才用
 
 
 ResolvedCalibration = ResolvedPage
 
 
 class RoiResolver:
-    """按优先级逐字段补齐，配置文件变更时才重读 JSON。"""
+    """按优先级逐字段补齐，配置文件变更时才重读 JSON。
+    official_first：记录程序用。自动存下的区域，只在官方区域读不出来的画面上启用（玩家自己保存的不受影响）。
+    check_seconds：隔多久看一次配置文件夹（结算页上每一帧都会来查）；自己刚存过、删过的马上看。"""
 
-    def __init__(self, store=None):
+    def __init__(self, store=None, *, official_first=False, check_seconds=0.0, clock=time.monotonic):
         self.store = ProfileStore() if store is None else store
+        self.official_first, self.check_seconds, self.clock = official_first, check_seconds, clock
+        self.guided_calibration_active = False
+        self.health = CalibrationHealth(self.store.root)
         self._revision = None
+        self._checked = None  # 上次看配置文件夹：（时刻, 那时仓库自己写过几次）
         self._profiles = []
+        self._fingerprints = {}
         self.suspended_profiles: set[str] = set()
-        self._summary_failures: dict[str, int] = {}
 
     @property
     def revision(self) -> tuple | None:
@@ -320,36 +344,80 @@ class RoiResolver:
         return self._revision
 
     def _current_profiles(self):
+        now, writes = self.clock(), self.store.writes
+        if self._checked is not None and self._checked[1] == writes and 0 <= now - self._checked[0] < self.check_seconds:
+            return self._profiles
+        self._checked = now, writes
         try:
             revision = self.store.revision_token()
             if revision != self._revision:
                 profiles = (p for p in self.store.list_profiles() if p.verified is True and p.source in _SOURCE_PRIORITY)
                 self._profiles = sorted(profiles, key=_priority, reverse=True)
                 self._revision = revision
-                self.suspended_profiles.clear()
-                self._summary_failures.clear()
+                self._fingerprints.clear()
+                self.health.reload()
+                self.suspended_profiles = {p.profile_id for p in self._profiles
+                                           if self.health.profile_failures(p) >= FAILURE_THRESHOLD}
         except (OSError, CalibrationValidationError):
             # 配置仓库暂时不可读时，按官方区域识别，下次查询再检查。
             self._revision, self._profiles = None, []
         return self._profiles
 
-    def record_summary_result(self, profile_ids: tuple[str, ...], success: bool, *, revision=None) -> bool:
-        """记录一局的读数，暂停连续失败的配置，直到仓库发生变化。"""
+    def _fingerprint(self, page, language):
+        key = page, language
+        if key not in self._fingerprints:
+            self._fingerprints[key] = PAGE_FINGERPRINTS[page](language)
+        return self._fingerprints[key]
+
+    def official_fails(self, page, size, aspect) -> bool:
+        return not self.official_first or official_regions_fail(self.health, page, size, aspect)
+
+    def auto_profiles_enabled(self, page, size, aspect) -> bool:
+        """向导期间允许使用已验证区域，官方区域的健康记录继续独立维护。"""
+        return self.guided_calibration_active or self.official_fails(page, size, aspect)
+
+    def note_official(self, page, size, aspect, success, *, context=None):
+        """记录程序用官方区域读了一次这个画面：读出来没有。"""
+        if self.official_first:
+            self.health.note_official(page, size, aspect, success, context=context)
+
+    def may_calibrate(self, page, size, aspect, *, language=None, bars=None) -> bool:
+        """向导开启或官方区域读不出来时才校准，已有停用配置时仍等玩家确认。"""
+        if not self.auto_profiles_enabled(page, size, aspect):
+            return False
+        if not self.suspended_profiles:
+            return True
+        # 对局内只查已有索引。停用一份配置不应阻止其他语言、比例或黑边重新定位。
+        profiles = self._profiles if page == "hud" else self._current_profiles()
+        for p in profiles:
+            if p.profile_id not in self.suspended_profiles or p.page_type != page or p.resolution != tuple(size):
+                continue
+            if page == "pack":
+                return False
+            if not matches_environment(p, page, size, language or p.language, aspect, bars):
+                continue
+            fitted = p.metadata.get("fitted_aspect", size[0] / size[1])
+            if (p.game_aspect is None and aspect and type(fitted) in (int, float)
+                    and abs(fitted - aspect) >= layout.SAME_ASPECT):
+                continue
+            return False
+        return True
+
+    def record_result(self, profile_ids: tuple[str, ...], success: bool, *, revision=None) -> bool:
+        """记录一局的读数，连续几局读不出来就停用这份配置，直到它重新保存。"""
         if not profile_ids:
             return False
-        self._current_profiles()
+        profiles = {p.profile_id: p for p in self._current_profiles()}
         if revision is not None and revision != self._revision:
             return False  # 读数来自玩家重存前的区域。
         triggered = False
         for profile_id in dict.fromkeys(profile_ids):
-            if success:
-                self._summary_failures.pop(profile_id, None)
-            elif profile_id not in self.suspended_profiles:
-                count = self._summary_failures.get(profile_id, 0) + 1
-                self._summary_failures[profile_id] = count
-                if count >= FAILURE_THRESHOLD:
-                    self.suspended_profiles.add(profile_id)
-                    triggered = True
+            profile = profiles.get(profile_id)
+            if profile is None or profile_id in self.suspended_profiles:
+                continue
+            if self.health.note_profile(profile, success) >= FAILURE_THRESHOLD:
+                self.suspended_profiles.add(profile_id)
+                triggered = True
         return triggered
 
     def _resolve(self, profiles, page_type, resolution, language, aspect, bars, fingerprint):
@@ -359,6 +427,9 @@ class RoiResolver:
             if profile.profile_id in self.suspended_profiles:
                 continue
             if not matches_environment(profile, page_type, resolution, language, aspect, bars, fingerprint):
+                continue
+            user_saved = is_user_calibration(profile)
+            if not user_saved and not self.auto_profiles_enabled(page_type, resolution, aspect):
                 continue
             contributed = False
             for name, field_cal in profile.fields.items():
@@ -372,6 +443,7 @@ class RoiResolver:
                 contributed = True
             if contributed:
                 profile_ids.append(profile.profile_id)
+                result.user_saved |= user_saved
             if page_type == "pack" and (label := profile.fields.get("pack_heirloom_label")) and label.verified:
                 variants = profile.metadata.get("heirloom_labels")
                 for name in ("batch", "single"):
@@ -400,8 +472,8 @@ class RoiResolver:
         profiles = self._current_profiles()
         if not any(profile.page_type == "summary" for profile in profiles):
             return ResolvedPage("summary")
-        return self._resolve(profiles, "summary", resolution, language, aspect, bars,
-                             official_summary_fingerprint(language, cfg))
+        fingerprint = self._fingerprint("summary", language) if cfg is None else official_summary_fingerprint(language, cfg)
+        return self._resolve(profiles, "summary", resolution, language, aspect, bars, fingerprint)
 
     def resolve_pack(self, screen_size, *, bars=None, aspect=None, language=None) -> ResolvedCalibration:
         """启用尺寸、黑边和规则匹配的开箱区域，开箱 OCR 自己核对多语言文字。"""
@@ -419,7 +491,7 @@ class RoiResolver:
         if not any(p.page_type == page and p.resolution == tuple(resolution) and p.language == language
                    for p in profiles):
             return ResolvedPage(page)
-        return self._resolve(profiles, page, resolution, language, aspect, bars, PAGE_FINGERPRINTS[page](language))
+        return self._resolve(profiles, page, resolution, language, aspect, bars, self._fingerprint(page, language))
 
     def resolve_lobby(self, resolution, language="zh-CN", aspect=None, bars=None) -> ResolvedPage:
         return self._resolve_official("lobby", resolution, language, aspect, bars)

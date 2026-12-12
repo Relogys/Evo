@@ -132,6 +132,7 @@ PACK_TESTS = {
 }
 TESTS.update(PACK_TESTS)
 TESTS["实战自动校准（首局、首箱和分辨率切换）"] = "test_ui_calibration_live_auto"
+TESTS["官方区域优先（读得出来不用自动校准、读不出来才换、坏配置重启后照样停用、2 秒查一次校准文件夹）"] = "test_ui_calibration_official_first"
 TESTS["素材池的侧边栏卡片和清理（卡片只剩去网站的入口、旧接口没了、删掉以前没传的截图和设置）"] = "test_pool_card"
 TESTS["素材池的同步脚本（给训练的人批量下载：钥匙、只下截图、一样的只存一份、服务器上没了本机也删、对不上跳过、429 重试、中途停了接着下）"] = "test_pool_sync"
 TESTS["更新日志（提交分类、草稿生成、幂等同步 CHANGELOG.md 与发版校验）"] = "test_changelog"

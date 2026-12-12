@@ -89,6 +89,21 @@ def live_checks():
     clock.now += 60
     out["隔了很久（上次打开页面是很久以前）：不算平均，重新开始"] = live.read()["cpu"] is None
 
+    snaps = [0]
+
+    def counting_snap():
+        snaps[0] += 1
+        return state["procs"]
+
+    cached_live = evo_usage.LiveUsage(root=10, clock=clock, snap=counting_snap, cpus=16)
+    first_c = cached_live.cached(max_age=2.0)
+    clock.now += 1.0
+    second_c = cached_live.cached(max_age=2.0)
+    clock.now += 2.5
+    third_c = cached_live.cached(max_age=2.0)
+    out["页面渲染短时复用 cached() 避免切页同步扫描进程，过期后再采样"] = (
+        snaps[0] == 2 and first_c == second_c and third_c is not None)
+
     evo_usage.mark(20, "record")
     evo_usage.mark(30, "window")
     clock.now += 2

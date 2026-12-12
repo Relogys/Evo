@@ -215,12 +215,12 @@ class MigrationTests(unittest.TestCase):
         resolver = RoiResolver(self.store)
         resolved = resolver.resolve_summary(SIZE)
         for i in range(FAILURE_THRESHOLD):
-            self.assertEqual(resolver.record_summary_result(resolved.profile_ids, False), i == FAILURE_THRESHOLD - 1)
+            self.assertEqual(resolver.record_result(resolved.profile_ids, False), i == FAILURE_THRESHOLD - 1)
         self.assertEqual(resolver.resolve_summary(SIZE).profile_ids, ("lower",))
         current = resolver.resolve_summary(SIZE)
         revision = resolver.revision
         self.store.save(replace(self.baseline, metadata={"repaired": True}))
-        self.assertFalse(resolver.record_summary_result(current.profile_ids, False, revision=revision))
+        self.assertFalse(resolver.record_result(current.profile_ids, False, revision=revision))
         self.assertEqual(resolver.resolve_summary(SIZE).profile_ids, ("original",))
         self.assertFalse(resolver.suspended_profiles)
 

@@ -16,6 +16,7 @@ import re
 import threading
 from ctypes import wintypes
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from fake_game import ROOT, report  # 要在项目代码之前导入（设置临时数据文件夹）
@@ -160,8 +161,10 @@ def draw_checks():
         form.UpdateStyles()  # WinForms 把样式整体写回去
         style = win.GetWindowLongPtrW(hwnd, app_window.GWL_STYLE)
         result["冲不掉"] = style & app_window.NATIVE_STYLE == app_window.NATIVE_STYLE
-        win.SetWindowLongPtrW(hwnd, -20, win.GetWindowLongPtrW(hwnd, -20))  # 扩展样式原样写一遍：不能跟着加
-        result["扩展样式不动"] = not win.GetWindowLongPtrW(hwnd, -20) & app_window.NATIVE_STYLE
+        result["可边缘缩放"] = bool(style & app_window.WS_THICKFRAME)
+        ex_before = win.GetWindowLongPtrW(hwnd, -20)
+        win.SetWindowLongPtrW(hwnd, -20, ex_before)  # 扩展样式原样写一遍：不能跟着加
+        result["扩展样式不动"] = win.GetWindowLongPtrW(hwnd, -20) == ex_before
         sp = splash.Splash(form, "dark")
         sp.scale = 1.0  # 不管这台电脑的缩放，按 100% 画
         result["盖上了"] = form.Controls.Count == 1 and form.Controls[0].Equals(sp.box)  # pythonnet 每次包一层新的，不能用 is
@@ -208,6 +211,7 @@ def draw_checks():
     return {
         "无边框窗口显示前已有可用的系统最小化命令": result["可以最小化"],
         "WinForms 把样式整体写回去（UpdateStyles）也冲不掉": result["冲不掉"],
+        "带 WS_CAPTION 时保留 WS_THICKFRAME 以支持边缘缩放": result["可边缘缩放"],
         "别人改扩展样式时不插手": result["扩展样式不动"],
         "盖在窗口上（拿掉以前是窗口里唯一的控件）": result["盖上了"],
         "标题栏、下边框、底色的颜色对": (p["titlebar"], p["border"], p["bg"]) == (c["titlebar"], c["border"], c["bg"]),
@@ -242,9 +246,43 @@ def api_checks():
         api._splash = fake
         api.page_shown("system")
         api.page_shown("system")
+    # CoreWebView2 就绪时卸载 pywebview 未使用的通配资源回调，避免切页阻塞 UI 线程
+    detached = []
+
+    class FakeEvent:
+        def __init__(self, name):
+            self.name = name
+
+        def __isub__(self, fn):
+            detached.append((self.name, fn))
+            return self
+
+        def __iadd__(self, fn):
+            detached.append(("add:" + self.name, fn))
+            return self
+
+    core = SimpleNamespace(
+        WebResourceRequested=FakeEvent("req"),
+        WebResourceResponseReceived=FakeEvent("resp"),
+        ContainsFullScreenElementChanged=FakeEvent("fs"),
+        RemoveWebResourceRequestedFilter=lambda uri, ctx: detached.append(("filter", uri)),
+    )
+    req_cb, resp_cb = object(), object()
+    browser = SimpleNamespace(on_web_resource_request=req_cb, on_web_resource_response=resp_cb, webview=SimpleNamespace(CoreWebView2=core))
+    api2 = app_window.WindowApi()
+    api2._window = SimpleNamespace(native=SimpleNamespace(browser=browser))
+    fake_core_mod = SimpleNamespace(CoreWebView2WebResourceContext=SimpleNamespace(All=0))
+    with mock.patch.dict("sys.modules", {"Microsoft": SimpleNamespace(), "Microsoft.Web": SimpleNamespace(),
+                                         "Microsoft.Web.WebView2": SimpleNamespace(),
+                                         "Microsoft.Web.WebView2.Core": fake_core_mod}):
+        api2._on_core_ready(SimpleNamespace(CoreWebView2=core), SimpleNamespace(IsSuccess=True))
     return {
         "主题没变、认不得的值：不写 settings.json；变了才写": writes == [("window_theme", "light"), ("window_theme", "system")],
         "网页画好了：拿掉启动画面（调几次都行）": fake.removed == 2,
+        "CoreWebView2 就绪后卸载未使用的全资源拦截回调并挂全屏监听": (
+            ("req", req_cb) in detached and ("resp", resp_cb) in detached
+            and ("filter", "*") in detached and api2._fullscreen_hooked and api2._resource_hooks_detached
+        ),
         "base.html：网页画好以后调 page_shown，带上现在选的主题": "api().page_shown(evoTheme())" in BASE
         and "requestAnimationFrame" in BASE,
         "base.html：换主题时告诉窗口": "winApi.remember_theme(choice)" in BASE,

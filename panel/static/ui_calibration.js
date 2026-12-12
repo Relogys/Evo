@@ -367,11 +367,15 @@ function renderCoordinates(box, skip = -1) {
 
 function renderReading(box) {
   const { result } = statusFor(box);
-  ui("value").textContent = result?.value == null ? placeholder : (result.display_value ?? String(result.value));
+  ui("value").textContent = displayReading(result);
   ui("raw").textContent = result?.raw || placeholder;
   const score = result ? result.score : box.saved?.confidence;
   ui("confidence").textContent = Number.isFinite(score) ? `${(score * 100).toFixed(1)}%` : placeholder;
   ui("time").textContent = Number.isFinite(result?.ms) ? `${result.ms.toFixed(0)} ms` : placeholder;
+}
+
+function displayReading(result) {
+  return result?.value == null ? placeholder : (result.display_value ?? String(result.value));
 }
 
 function renderConfirmation(box) {
@@ -456,6 +460,7 @@ function renderControls() {
   ui("defaults").disabled = !edit || !Object.keys(work.data.official_boxes).length;
   ui("reset").disabled = !edit;
   ui("save").disabled = ui("test-all").disabled = !edit || !fields.length;
+  ui("save-annotated").disabled = busy || !picture || !image.complete || !image.naturalWidth;
   ui("undo").disabled = !edit || !history.canUndo();
   ui("redo").disabled = !edit || !history.canRedo();
   ui("draw").setAttribute("aria-pressed", String(mode === "draw"));
@@ -856,6 +861,69 @@ function exportProfile() {
   link.click();
 }
 
+function annotatedPng() {
+  const width = image.naturalWidth;
+  const height = image.naturalHeight;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) throw new Error("无法创建标注画布");
+  context.drawImage(image, 0, 0);
+
+  const fontSize = Math.max(12, Math.round(Math.min(width, height) / 50));
+  const line = Math.max(1, Math.round(fontSize / 7));
+  for (const { rect } of fields) {
+    context.strokeStyle = "#101318";
+    context.lineWidth = line * 2.5;
+    context.strokeRect(...rect);
+    context.strokeStyle = "#ffdf4d";
+    context.lineWidth = line;
+    context.strokeRect(...rect);
+  }
+
+  const padding = Math.max(2, Math.round(fontSize / 4));
+  const labelHeight = Math.min(height, fontSize + 2 * padding);
+  context.font = `600 ${fontSize}px "Microsoft YaHei", "Segoe UI", sans-serif`;
+  context.textBaseline = "middle";
+  for (const box of fields) {
+    const [x, y] = box.rect;
+    const reading = displayReading(readings.get(readingKey(box)));
+    const text = `${labelFor(box.name)}: ${reading}`;
+    const labelWidth = Math.min(width, Math.ceil(context.measureText(text).width) + 2 * padding);
+    const left = Math.min(x, width - labelWidth);
+    const above = y - line - labelHeight;
+    const top = above >= 0 ? above : Math.min(y + line, height - labelHeight);
+    context.fillStyle = "rgba(16, 19, 24, 0.85)";
+    context.fillRect(left, top, labelWidth, labelHeight);
+    context.fillStyle = "#fff";
+    context.fillText(text, left + padding, top + labelHeight / 2, labelWidth - 2 * padding);
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("无法生成 PNG 标注图"));
+    }, "image/png");
+  });
+}
+
+function saveAnnotated() {
+  run("正在保存标注图…", async () => {
+    const file = await annotatedPng();
+    const { filename, relative_path: path, download_url: downloadUrl } = await post("saveAnnotated", {
+      file, page_type: work.env.page_type,
+    });
+    notify(`已保存到数据文件夹 · ${path}`, "good");
+    const url = new URL(downloadUrl, location.href);
+    if (url.origin === location.origin) {
+      const link = document.createElement("a");
+      link.href = url.href;
+      link.download = filename;
+      link.click();
+    }
+  });
+}
+
 const onClick = (id, action) => ui(id).addEventListener("click", action);
 onClick("upload", () => ui("image-file").click());
 onClick("import", () => ui("profile-file").click());
@@ -866,6 +934,7 @@ onClick("test-field", () => testBoxes(false));
 onClick("test-all", () => testBoxes(true));
 onClick("undo", () => restoreStep("undo"));
 onClick("redo", () => restoreStep("redo"));
+onClick("save-annotated", saveAnnotated);
 onClick("save", saveProfile);
 onClick("reset", resetProfiles);
 onClick("delete-profile", deleteProfile);
@@ -1007,6 +1076,19 @@ viewport.addEventListener("drop", (event) => {
   if (file && !busy) uploadPicture(file);
 });
 
+document.addEventListener("paste", (event) => {
+  if (event.defaultPrevented || busy || dialog.open || gesture ||
+      event.target?.closest?.("input,select,textarea,[contenteditable]")) return;
+  for (const item of event.clipboardData?.items ?? []) {
+    if (!item.type.startsWith("image/")) continue;
+    const file = item.getAsFile();
+    if (!file) continue;
+    event.preventDefault();
+    uploadPicture(file);
+    break;
+  }
+});
+
 document.addEventListener("keydown", (event) => {
   if (dialog.open || event.defaultPrevented || event.target.closest("input,select,textarea,[contenteditable]")) return;
   const key = event.key.toLowerCase();
@@ -1043,6 +1125,7 @@ viewport.addEventListener("keydown", (event) => {
   paintView();
 });
 
+image.addEventListener("load", renderControls);
 image.addEventListener("error", () => {
   if (!picture) return;
   picture = null;

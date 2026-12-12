@@ -606,6 +606,10 @@ class PackScreenDetector:
                 if detected.page != "other":
                     self.fast_path_hits += 1
         calibrator = self.auto_calibrator
+        # 官方区域读得出来的画面不用校准，读法和没有校准时一样（多试的那几步会慢，还会漏记）
+        size = frame.shape[1], frame.shape[0]
+        if calibrator is not None and not calibrator.pack_calibrating(size, aspect):
+            calibrator = None
         if detected.page == "other":
             self.fallback_hits += 1
             detected = self._read_standard(frame, missing_title=calibrator is not None and not

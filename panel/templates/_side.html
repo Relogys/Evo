@@ -2,7 +2,8 @@
    - 展开（216 像素）：图标和文字一行，主题按钮在标志右边；收起（70 像素）：只有图标、不写文字（用户 11-19 要求），主题按钮挪到最下面。
      只有图标的地方都有 data-tip：鼠标指上去、用键盘移过去时右边显示名字（#side-tip，base.html 的脚本）；名字照样留给读屏软件
      收没收起记在 localStorage 的 evo-side（base.html 开头的脚本在画页面之前就加上 side-collapsed，换页不闪）
-   - 「反馈」「设置」在导航最下面（同一个 nav，「反馈」靠 margin-top: auto 推下去，「设置」跟在它下面；反馈是 2026-11-30 加的）
+   - 「反馈」「设置」在导航最下面（反馈是 2026-11-30 加的）：放在 .nav-fixed 里，一直看得见；上面几项在 .nav-main 里，
+     窗口矮时只有它自己滚（2026-12-11 审 #149 时改的：以前窗口一矮这两项就被挤进滚动区看不见）
    - 账户块（2026-12-01）：一直都在，点了弹出账户菜单（切换看哪个游戏账号、账户设置）；收起时只剩头像
    - 消息的铃铛（2026-12-05，消息中心，panel_messages.py）：展开时在主题按钮左边，收起时在最下面主题按钮上面；右上角是没读的条数
      （unread_messages，页面开着时每 30 秒问一次 /messages/unread，只读本机文件）
@@ -36,7 +37,7 @@
 <header class="side" id="side">
   <div class="side-head">
     <div class="brand">
-      <img src="{{ url_for('app_icon') }}" alt="" width="30" height="30">
+      <img src="{{ url_for('app_icon', v=asset_tag) }}" alt="" width="30" height="30">
       <span class="brand-name">EVO</span>
     </div>
     <div class="side-head-btns">
@@ -153,13 +154,19 @@
         if (e.key === "Escape" && !menu.hidden) { open(false); chip.focus(); }
       });
       window.addEventListener("resize", function () { if (!menu.hidden) place(); });
-      document.getElementById("side").addEventListener("scroll", function () { if (!menu.hidden) place(); });
+      var sideEl = document.getElementById("side");
+      sideEl.addEventListener("scroll", function () { if (!menu.hidden) place(); });
+      var navEl = sideEl.querySelector(".nav-main");
+      if (navEl) navEl.addEventListener("scroll", function () { if (!menu.hidden) place(); });
       new MutationObserver(function () { if (!menu.hidden) place(); })
         .observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     })();
   </script>
   <nav class="nav" aria-label="主导航">
-    {% for endpoint, label in nav %}
+    {% set nav_fixed = ('feedback.page', 'settings.page') %}
+    {% for part in ('nav-main', 'nav-fixed') %}
+    <div class="{{ part }}">
+    {% for endpoint, label in nav if (endpoint in nav_fixed) == (part == 'nav-fixed') %}
     {# 选中那一项的底色是单独的一块（nav-pill，左边的红色竖条也在它上面）：从别的页面切过来时，它从上一页的那一项滑过来（下面的脚本量出距离，见 style.css 的"动效"）。
        电竞页的子页（训练赛积分 2026-12-01、每周总结 2026-12-05）、工具页里的各个工具（启动项，2026-12-02）、数据页的「赛季」标签（2026-12-03 从侧边栏并进去的）
        也算在"电竞""工具""数据"上：选中、但读屏念的是"当前一组"，不是"当前页" #}
@@ -176,18 +183,9 @@
       {% if testing %}<span class="nav-tag">测试</span>{% endif %}
     </a>
     {% endfor %}
+    </div>
+    {% endfor %}
   </nav>
-  <script>
-    // 选中那一项的底色从上一页的那一项滑过来：量出两项之间的距离（"设置"和上面几项隔着一段空白，不能按格数算）
-    (function () {
-      var pill = document.querySelector(".nav-pill.slide");
-      if (!pill) return;
-      var items = Array.prototype.slice.call(document.querySelectorAll(".nav a"));
-      var here = pill.parentNode, from = items[items.indexOf(here) + Number(pill.dataset.shift)];
-      if (from) pill.style.setProperty("--from", (from.offsetTop - here.offsetTop) + "px");
-      else pill.classList.remove("slide");
-    })();
-  </script>
   <div class="side-foot">
     {% include "_pool.html" %}
     {# 赛季倒计时 2026-12-03 挪到总览页（_season_countdown.html），给赞助位腾地方 #}
@@ -201,6 +199,38 @@
       <span class="side-label">收起</span>
     </button>
   </div>
+  <script>
+    // 放在侧边栏最后：上面的东西都有了，才量得出导航那一块有多高
+    // 上面几项放不下时：这一页的那一项被挡住就滚到看得见；还能往上、往下滚时那一边渐隐（滚动条藏着，靠它看出下面还有）
+    (function () {
+      var main = document.querySelector(".nav-main");
+      if (!main) return;
+      var cur = main.querySelector("a.active");
+      if (cur && main.scrollHeight > main.clientHeight) {
+        var top = cur.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+        var pad = 28;  // 和 .nav-main 的 scroll-padding 一样：别停在渐隐里
+        if (top + cur.offsetHeight > main.scrollTop + main.clientHeight - pad) main.scrollTop = top + cur.offsetHeight - main.clientHeight + pad;
+        else if (top < main.scrollTop + pad) main.scrollTop = Math.max(0, top - pad);
+      }
+      function edges() {
+        main.classList.toggle("more-above", main.scrollTop > 1);
+        main.classList.toggle("more-below", main.scrollTop + main.clientHeight < main.scrollHeight - 1);
+      }
+      main.addEventListener("scroll", edges, { passive: true });
+      if (window.ResizeObserver) new ResizeObserver(edges).observe(main);
+      window.addEventListener("resize", edges);
+      edges();
+    })();
+    // 选中那一项的底色从上一页的那一项滑过来：量出两项在屏幕上隔多远（"反馈""设置"和上面几项隔着一段空白，上面几项还可能滚过，不能按格数算）
+    (function () {
+      var pill = document.querySelector(".nav-pill.slide");
+      if (!pill) return;
+      var items = Array.prototype.slice.call(document.querySelectorAll(".nav a"));
+      var here = pill.parentNode, from = items[items.indexOf(here) + Number(pill.dataset.shift)];
+      if (from) pill.style.setProperty("--from", (from.getBoundingClientRect().top - here.getBoundingClientRect().top) + "px");
+      else pill.classList.remove("slide");
+    })();
+  </script>
   <div class="side-tip" id="side-tip" aria-hidden="true" hidden></div>
   <script>
     // 铃铛上的数：页面开着、窗口在前面时每 30 秒问一次（托盘在后台记了新消息时跟着变；只读本机文件，不联网）

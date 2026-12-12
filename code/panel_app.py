@@ -18,8 +18,10 @@ notice_check.py，共用一个开关，可以关掉）、你点了才下载的�
 import argparse
 import base64
 import functools
+import hashlib
 import io
 import mimetypes
+import re
 import secrets
 import socket
 import threading
@@ -141,12 +143,53 @@ def close_db(_exc):
         conn.close()
 
 
+_STYLE_IMPORT_RE = re.compile(r'^@import\s+url\("([^"]+)"\);[^\n]*\r?\n?', re.M)
+
+
+def _build_style_bundle():
+    """把 panel/static/style.css 的同目录 @import 拼成单份字节并算版本指纹：
+    页面带 ?v=<指纹> 请求时一次拿到整份且可长期缓存，裸 /static/style.css 保持原样不破坏测试与外部引用。"""
+    static_dir = PANEL_DIR / "static"
+    entry = static_dir / "style.css"
+    try:
+        raw = entry.read_text(encoding="utf-8")
+    except OSError:
+        return b"", storage.APP_VERSION
+
+    def inline(match):
+        name = match.group(1)
+        if "/" in name or "\\" in name or ".." in name or not name.endswith(".css"):
+            return match.group(0)
+        part = static_dir / name
+        if not part.is_file():
+            return match.group(0)
+        return part.read_text(encoding="utf-8") + "\n"
+
+    bundled = _STYLE_IMPORT_RE.sub(inline, raw).encode("utf-8")
+    digest = hashlib.sha256(storage.APP_VERSION.encode("utf-8") + b"\0" + bundled).hexdigest()[:10]
+    return bundled, digest
+
+
+_STYLE_BUNDLE, ASSET_TAG = _build_style_bundle()
+
+
 @app.after_request
 def cache_fonts(response):
-    """字体文件不会变（要换字体就换文件名）：让窗口直接用缓存，不用每打开一页都先问一遍"变了没有"。
-    不然问的这一会儿数字和英文先用系统字体画、回来再换成 Chakra Petch，宽窄不同，文字会跳一下（2026-11-02）。"""
-    if request.path.startswith("/static/fonts/") and response.status_code in (200, 304):
+    """静态资源缓存与防旧页滞留：
+    - 字体和带当前版本指纹 ?v=<ASSET_TAG> 的静态资源长期缓存，切页不反复 304 阻塞渲染或闪图标
+    - 动态 HTML 加 no-store，避免无后退按钮的 WebView2 窗口把历史页面留在 BFCache 里抬高内存"""
+    versioned = request.args.get("v") == ASSET_TAG and (
+        request.path.startswith("/static/") or request.path == "/app-icon.png"
+    )
+    static_img = request.path.startswith("/static/") and request.path.lower().endswith(
+        (".svg", ".png", ".jpg", ".jpeg", ".webp")
+    )
+    if (request.path.startswith("/static/fonts/") or versioned) and response.status_code in (200, 304):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif static_img and response.status_code in (200, 304):
+        response.headers["Cache-Control"] = "public, max-age=600"
+    elif response.mimetype == "text/html":
+        response.headers.setdefault("Cache-Control", "no-store")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -165,8 +208,11 @@ def security_checks():
         abort(403)
     if request.method == "POST" and request.blueprint in ("ui_calibration", "ui_calibration_api"):
         # 读取表单口令前限制请求大小，给截图之外的表单字段留出空间。
-        limit = panel_ui_calibration.MAX_IMAGE_BYTES if request.endpoint == "ui_calibration.upload" else 0
+        image_upload = request.endpoint in ("ui_calibration.upload", "ui_calibration.save_annotated")
+        limit = panel_ui_calibration.MAX_IMAGE_BYTES if image_upload else 0
         request.max_content_length = limit + 1024 * 1024
+    if request.method in ("GET", "HEAD") and request.path == "/static/style.css" and request.args.get("v") == ASSET_TAG and _STYLE_BUNDLE:
+        return Response(_STYLE_BUNDLE, mimetype="text/css; charset=utf-8")
     # 修改、删除必须带上口令（防止别的网页偷偷替你提交）
     if request.method == "POST" and not secrets.compare_digest(
         str(request.form.get("token") or "").encode(), app.config["TOKEN"].encode()
@@ -201,6 +247,7 @@ def template_globals():
     return {
         # 在 Evo 自己的窗口里打开（app_window.py 会在 User-Agent 里带上 EvoApp）：显示自定义标题栏
         "in_app": "EvoApp/" in request.headers.get("User-Agent", ""),
+        "asset_tag": ASSET_TAG,
         "token": app.config["TOKEN"],
         "cal_onboarding": panel_ui_calibration.build_calibration_status(),
         "sidebar_auto_seconds": sidebar_auto_seconds(),
@@ -389,6 +436,22 @@ def icon_png():
 def app_icon():
     """Evo 的图标（窗口标题栏、浏览器标签页用）。"""
     return Response(icon_png(), mimetype="image/png")
+
+
+_WARM_TEMPLATES = (
+    "overview.html", "matches.html", "recordings.html", "stats.html",
+    "settings.html", "_settings_recording.html", "_finance.html", "_shots.html",
+    "esports.html", "esports_scrims.html", "esports_weekly.html",
+)
+
+
+def warm_templates():
+    """后台预编译高频模板，避免首次点进设置页等页面时同步编译卡顿。"""
+    for name in _WARM_TEMPLATES:
+        try:
+            app.jinja_env.get_template(name)
+        except Exception:  # noqa: BLE001 预热失败不影响按需编译
+            pass
 
 
 # ---------- 启动 ----------

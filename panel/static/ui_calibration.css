@@ -14,7 +14,7 @@
 .ui-cal-local-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .ui-cal-local-head h2 { flex: 1 0 auto; margin: 0; font-size: 16px; }
 .ui-cal-local dl, .ui-cal-local dd { margin: 0; }
-.ui-cal-env, .ui-cal-aspect, .ui-cal-state-badge {
+.ui-cal-env, .ui-cal-state-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -25,12 +25,43 @@
   font-size: 12px;
 }
 .ui-cal-env dt { color: var(--muted); }
-.ui-cal-aspect { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-border); }
-.ui-cal-aspect.is-ready, .ui-cal-page-state.is-ready .ui-cal-state-badge {
+.ui-cal-aspect { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+.ui-cal-aspect[data-ratio-tone="pending"] { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-border); }
+.ui-cal-aspect[data-ratio-tone="official"], .ui-cal-aspect[data-ratio-tone="adapted"],
+.ui-cal-page-state.is-ready .ui-cal-state-badge, .ui-cal-wizard-step.is-ready {
   color: var(--cal-text);
   background: var(--cal-bg);
   border-color: var(--cal-border);
 }
+.ui-cal-wizard {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ui-cal-wizard > div { flex: 1 1 28ch; min-width: 0; }
+.ui-cal-wizard-progress { display: block; width: 100%; height: 8px; margin: 0 0 8px; accent-color: var(--cal-text); }
+.cal-notices[data-cal-guided] :is([data-cal-onboarding], [data-cal-res-alert], [data-cal-aspect-alert]) { display: none; }
+.ui-cal-wizard-steps { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.ui-cal-wizard-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-inline-start-width: 3px;
+  border-radius: 6px;
+  background: var(--inset);
+  font-size: 13px;
+}
+.ui-cal-wizard-step[aria-current="step"] {
+  border-color: var(--info-border);
+  border-inline-start-color: var(--info-text);
+  background: var(--info-bg);
+}
+.ui-cal-wizard-step p { grid-column: 1 / -1; margin: 0; color: var(--muted); }
+.ui-cal-wizard-complete { margin: 8px 0 0; color: var(--cal-text); font-size: 13px; }
+.ui-cal-wizard-error { margin: 0; color: var(--bad); font-size: 13px; }
 .ui-cal-local-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 @container page (max-width: 660px) {
   .ui-cal-local-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

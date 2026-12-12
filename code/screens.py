@@ -180,10 +180,10 @@ class ScreenDetector:
 
     def check(self, frame, name):
         """这一帧是不是这个画面：外观像了，再读关键字（文字轮廓和上次读到关键字时几乎一样就不再读）。"""
-        if self._check(frame, name):
-            return True
-        return (name in self.roi_overrides and screen_of(self.cfg, name) in ("summary", "lobby", "xp")
-                and self._check(frame, name, official=True))
+        if name in self.roi_overrides and screen_of(self.cfg, name) in ("summary", "lobby", "xp") \
+                and self._check(frame, name, official=True):
+            return True  # 先看官方的位置，认不出来再看校准过的
+        return self._check(frame, name)
 
     def _check(self, frame, name, *, official=False):
         key = (name, None) if official else name

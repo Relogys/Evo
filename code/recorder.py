@@ -71,13 +71,16 @@ def find_ffmpeg(data_dir=None):
     2026-12-06（维护者 #75 的意见）：以前第一个候选是设置里的 `recording_ffmpeg`，可 Evo 从来没写过这个键——
     它只会被别人塞进数据文件夹的 settings.json 决定，而且白名单改个名就能绕过，所以**干脆不读它了**。
     数据文件夹里的 `ffmpeg\\ffmpeg.exe` 照旧认：那是玩家自己放的。"""
-    candidates = [str(paths.EXE_DIR / "ffmpeg" / "ffmpeg.exe")]
-    if data_dir:
-        candidates.append(str(Path(data_dir) / "ffmpeg" / "ffmpeg.exe"))
-    candidates += [os.environ.get("EVO_FFMPEG"), shutil.which("ffmpeg")]
+    for path in (paths.EXE_DIR / "ffmpeg" / "ffmpeg.exe",
+                 Path(data_dir) / "ffmpeg" / "ffmpeg.exe" if data_dir else None,
+                 os.environ.get("EVO_FFMPEG")):
+        if path and Path(path).is_file():
+            return str(path)
+    which = shutil.which("ffmpeg")
+    if which and Path(which).is_file():
+        return str(which)
     pattern = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffmpeg.exe")
-    candidates += sorted(glob.glob(pattern))[-1:]
-    for path in candidates:
+    for path in sorted(glob.glob(pattern))[-1:]:
         if path and Path(path).is_file():
             return str(path)
     return None

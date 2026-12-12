@@ -89,6 +89,7 @@ class ProfileStore:
     def __init__(self, root=None):
         self.root = Path(paths.DB_DIR / "ui_calibration" if root is None else root).resolve()
         self._config_dir = paths.CONFIG_DIR.resolve()
+        self.writes = 0  # 这个对象存过、删过几次（同一进程里刚改过的，读的人马上就知道）
         if self.root.is_relative_to(self._config_dir):
             raise CalibrationValidationError("校准配置必须存放在官方配置目录之外")
 
@@ -177,6 +178,7 @@ class ProfileStore:
                 except FileNotFoundError:
                     pass
             _atomic_write(path, content, overwrite=overwrite)
+            self.writes += 1
             return path
 
     def delete(self, profile_id, backup=True) -> bool:
@@ -190,6 +192,7 @@ class ProfileStore:
                 path.unlink()
             except FileNotFoundError:
                 return False
+            self.writes += 1
             return True
 
     def reset_page(self, page_type, language=None, resolution=None, backup=True) -> int:

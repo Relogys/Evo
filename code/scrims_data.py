@@ -216,17 +216,31 @@ def _cache_path(kind):
     return CACHE_PATH if kind == "scrims" else WEEKLY_CACHE_PATH
 
 
+_MEM_CACHE = {}  # kind -> ((path_str, mtime_ns, size), fetched, parsed)：只留解析好的，服务器的原始回答不留在内存里
+
+
 def cached(now=None, kind="scrims"):
-    """存着的 {"fetched", "answer"}；没有、坏了、超过 MAX_AGE 返回 None。"""
+    """存着的 {"fetched", "parsed"}；没有、坏了、超过 MAX_AGE 返回 None。按文件 mtime+size 复用解析结果。"""
     now = time.time() if now is None else now
+    path = _cache_path(kind)
     try:
-        saved = json.loads(_cache_path(kind).read_text(encoding="utf-8"))
-        fetched = float(saved["fetched"])
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        hit = _MEM_CACHE.get(kind)
+        if hit is not None and hit[0] == key:
+            _, fetched, parsed = hit
+        else:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            fetched = float(saved["fetched"])
+            parsed = _read(saved.get("answer"), kind)
+            if parsed is None:
+                return None
+            _MEM_CACHE[kind] = (key, fetched, parsed)
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if not -300 <= now - fetched <= MAX_AGE or not _read(saved.get("answer"), kind):
+    if not -300 <= now - fetched <= MAX_AGE:
         return None
-    return {"fetched": fetched, "answer": saved["answer"]}
+    return {"fetched": fetched, "parsed": parsed}
 
 
 def forget():
@@ -268,7 +282,7 @@ def get(force=False, now=None, kind="scrims"):
     with _locks[kind]:
         saved = cached(now, kind)
         if saved and not force and 0 <= now - saved["fetched"] < FRESH:
-            return {**_read(saved["answer"], kind), "ok": True, "error": None, "fetched": saved["fetched"]}
+            return {**saved["parsed"], "ok": True, "error": None, "fetched": saved["fetched"]}
         try:
             answer = _download(kind)
             got = _read(answer, kind)
@@ -294,6 +308,6 @@ def get(force=False, now=None, kind="scrims"):
             os.replace(temp, path)
             return {**got, "ok": True, "error": None, "fetched": now}
         if saved:
-            return {**_read(saved["answer"], kind), "ok": False, "error": error, "fetched": saved["fetched"]}
+            return {**saved["parsed"], "ok": False, "error": error, "fetched": saved["fetched"]}
         return {"off": False, "feed": None, "ok": False, "error": error, "fetched": None, "lag": None,
                 "notices": None, "notices_lag": None}

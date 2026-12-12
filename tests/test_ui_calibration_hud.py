@@ -120,18 +120,25 @@ class HudCalibrationTests(unittest.TestCase):
                 self.assertTrue(buffer(self.frame, 52, in_match=True, confirmed_alive=True))
                 self.assertEqual(len(manager._hud_frames), 3)
                 self.assertEqual([confirmed for confirmed, _ in manager._hud_frames], [True, False, False])
-                self.assertFalse(np.shares_memory(manager._hud_frames[0][1], self.frame))
+                self.assertFalse(any(np.shares_memory(piece, self.frame) for _, _, piece in manager._hud_frames[0][1].parts))
                 latest = self.frame.copy()
                 self.engine.mark(latest, self.boxes["hud_squads_left"], "8")
                 self.assertTrue(buffer(latest, 55, in_match=True))
                 self.assertFalse(buffer(self.spectate, 58, in_match=True))
                 self.assertFalse(buffer(self.knocked, 61, in_match=True))
-                np.testing.assert_array_equal(manager._hud_last_frame, latest)
-                self.assertFalse(np.shares_memory(manager._hud_last_frame, latest))
+                kept = manager._hud_last_frame
+                for x, y, piece in kept.parts:  # 只留 HUD 那几块，原样留着
+                    np.testing.assert_array_equal(piece, latest[y:y + piece.shape[0], x:x + piece.shape[1]])
+                    self.assertFalse(np.shares_memory(piece, latest))
+                self.assertLess(kept.nbytes, latest.nbytes / 5)
+                restored = kept.restore()
+                self.assertEqual(restored.shape, latest.shape)
+                x, y, w, h = self.boxes["hud_squads_left"]["pixel_roi"]
+                np.testing.assert_array_equal(restored[y:y + h, x:x + w], latest[y:y + h, x:x + w])
                 engine.assert_not_called()
 
             def replay(frame, *, field_rois):
-                self.assertIs(frame, manager._hud_last_frame)
+                np.testing.assert_array_equal(frame, manager._hud_last_frame.restore())
                 self.assertTrue(store.list_profiles("hud")[0].verified)
                 self.assertEqual(field_rois, manager.resolver.resolve_hud(self.size, aspect=16 / 9).field_rois)
                 self.assertIsNotNone(hud.own_legend(frame, field_rois))
@@ -139,7 +146,7 @@ class HudCalibrationTests(unittest.TestCase):
 
             def calibrate(frames, **opts):
                 self.assertEqual(len(frames), 4)
-                np.testing.assert_array_equal(frames[-1], latest)
+                np.testing.assert_array_equal(frames[-1], manager._hud_last_frame.restore())
                 return auto_calibrate_hud(frames, **opts)
 
             callback = Mock(wraps=replay)

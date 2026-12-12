@@ -3,6 +3,8 @@
 from itertools import islice
 from statistics import mean
 
+import numpy as np
+
 import game_lang
 from hud import KP_ROW, Hud, best_match
 
@@ -24,6 +26,47 @@ def hud_probe_rois(size, hud, ratio, bars):
                 ("hud_knocked_border", hud.cfg, {**knock, "roi": knock["border"]}),
                 ("hud_knocked_name", hud.cfg, {**knock, "roi": knock["name"]}),
             )}
+
+
+def hud_kept_boxes(size, hud, language, aspect, bars, *, margin=8):
+    """校准 HUD 要看的地方：各候选比例的 HUD 区域，挨得近的并成一块（左下角、右上角、顶部）。"""
+    boxes = []
+    for ratio in candidate_aspects(size, aspect):
+        regions = [entry["pixel_roi"] for entry in official_hud_boxes(size, language, ratio, bars, hud.cfg).values()]
+        regions.append(_official_box(size, hud.legends.cfg, {"roi": hud.cfg["spectate"]["player_box"]},
+                                     ratio, bars, "")["pixel_roi"])
+        for x, y, w, h in regions:
+            boxes.append((max(0, x - margin), max(0, y - margin), min(size[0], x + w + margin),
+                          min(size[1], y + h + margin)))
+    merged = []
+    for box in boxes:
+        while True:
+            near = next((other for other in merged if box[0] <= other[2] and other[0] <= box[2]
+                         and box[1] <= other[3] and other[1] <= box[3]), None)
+            if near is None:
+                break
+            merged.remove(near)
+            box = min(box[0], near[0]), min(box[1], near[1]), max(box[2], near[2]), max(box[3], near[3])
+        merged.append(box)
+    return merged
+
+
+class HudFrame:
+    """对局中留着的一张截图：只留 HUD 那几块，占整张的一成左右；赛后用的时候拼回原来的大小，别处是黑的。"""
+
+    def __init__(self, frame, boxes):
+        self.shape = frame.shape
+        self.parts = [(x0, y0, frame[y0:y1, x0:x1].copy()) for x0, y0, x1, y1 in boxes]
+
+    @property
+    def nbytes(self):
+        return sum(piece.nbytes for _, _, piece in self.parts)
+
+    def restore(self):
+        frame = np.zeros(self.shape, dtype=np.uint8)
+        for x, y, piece in self.parts:
+            frame[y:y + piece.shape[0], x:x + piece.shape[1]] = piece
+        return frame
 
 
 def auto_calibrate_hud(frames, *, language="zh-CN", aspect=None, engine=None, bars=None):
