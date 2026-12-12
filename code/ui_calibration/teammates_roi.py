@@ -41,14 +41,18 @@ def derive_teammate_rois(field_rois: dict, image_size, cfg: dict | None = None,
     _, _, cw, ch = bounds
     fields = {name: roi for name, roi in field_rois.items() if _valid_box(roi)}
     official = cfg["fields"]
+    base_w, base_h = cfg["base_resolution"]
+    pid_x, pid_y, pid_w, pid_h = cfg["teammates"]["player_id"]["roi"]
     kda, respawns = fields.get("kda"), fields.get("respawns")
-    sx = kda[2] / official["kda"]["roi"][2] if kda else cw / 1920
+    sx = kda[2] / official["kda"]["roi"][2] if kda else cw / base_w
     resp_y = official["respawns"]["roi"][1]
-    sy = ch / 1080
+    sy = ch / base_h
     if kda and respawns and respawns[1] > kda[1]:
         sy = (respawns[1] - kda[1]) / (resp_y - official["kda"]["roi"][1])
     # 部分校准配置只有几行数字，仍可用同列的任一行估算 ID 的位置。
     row = next((name for name in ("respawns", "kda", "damage", "survival_time", "revives") if name in fields), None)
+    id_dx = pid_x - official["kda"]["roi"][0]
+    id_w, id_h = max(pid_w, 340), max(pid_h, 54)
     result = {}
     for slot in TEAMMATE_SLOTS:
         dx = round(cfg["teammates"]["offsets"][slot] * sx)
@@ -59,9 +63,9 @@ def derive_teammate_rois(field_rois: dict, image_size, cfg: dict | None = None,
                 x, y, w, h = fields[own]
                 candidates[name] = (x + dx, y, w, h)
         if row:
-            x = (kda or fields[row])[0] + dx - round(12 * sx)
-            y = fields[row][1] + round((resp_y - official[row]["roi"][1] + 215) * sy)
-            candidates["id"] = (x, y, round(340 * sx), round(54 * sy))
+            x = (kda or fields[row])[0] + dx + round(id_dx * sx)
+            y = fields[row][1] + round((pid_y - official[row]["roi"][1]) * sy)
+            candidates["id"] = (x, y, round(id_w * sx), round(id_h * sy))
         for name in _SLOT_FIELDS:
             key = prefix + name
             roi = _clip(fields[key], bounds) if key in fields else None

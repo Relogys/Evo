@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -45,6 +46,8 @@ REAL_CALIBRATION_NEEDED = state.calibration_needed
 URL = "/tools/ui-calibration"
 ONBOARDING_STATUS = "/api/ui-calibration/onboarding-status"
 ONBOARDING_DISMISS = "/api/ui-calibration/onboarding-dismiss"
+WIZARD_START = "/api/ui-calibration/start-auto-calibration"
+WIZARD_STOP = "/api/ui-calibration/stop-auto-calibration"
 ROOT = CODE.parent
 STATIC = ROOT / "panel" / "static"
 SIZE = (1920, 1080)
@@ -92,7 +95,7 @@ class PanelTests(unittest.TestCase):
         self.app = panel_app.app
         self.client = self.app.test_client()
         self.token = self.app.config["TOKEN"]
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="evo-ui-cal-panel-")))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="evo-ui-cal-panel-"))).resolve()
         self.db = self.root / "data" / "evo.db"
         self.captures = self.root / "captures"
         self.workspace = self.db.parent / "ui_calibration" / "workspace"
@@ -105,6 +108,7 @@ class PanelTests(unittest.TestCase):
 
     def post(self, path, **data):
         response = self.client.post(URL + path, data={"token": self.token, **data})
+        response.request.input_stream.close()
         self.assertTrue(response.is_json, response.status_code)
         self.assertEqual(response.headers.get("Cache-Control"), "no-store")
         return response
@@ -136,7 +140,10 @@ class PanelTests(unittest.TestCase):
         field = FieldCalibration(name, image_to_normalized(roi, size), roi, source="auto", verified=True)
         profile_id = f"{page}-{size[0]}x{size[1]}" + (f"-{aspect:.6f}" if aspect else "")
         now = "2026-12-09T00:00:00+00:00"
-        ProfileStore().save(CalibrationProfile(profile_id, size, (0, 0, *size), {name: field}, now, now,
+        required = {"summary": ("placement", "damage", "kda"), "lobby": ("lobby_panel",),
+                    "xp": ("rp_shown", "combat_total", "bonus_total", "placement_total"), "hud": ("hud_damage",)}
+        fields = {key: replace(field, field=key) for key in (name, *required.get(page, ()))}
+        ProfileStore().save(CalibrationProfile(profile_id, size, (0, 0, *size), fields, now, now,
                                                page_type=page, language="en", source="auto", verified=True, game_aspect=aspect,
                                                official_fingerprint=fingerprint))
         ready = self.onboarding_status()
@@ -196,6 +203,99 @@ class PanelTests(unittest.TestCase):
         self.assertNotIn("data-cal-onboarding", watch)
         self.assertNotIn("data-cal-res-alert", watch)
         self.assertNotIn("calibration_notices.js", watch)
+
+    def test_guided_calibration_endpoints_and_progress(self):
+        state.record_resolution_seen(SIZE, has_summary=False, has_pack=False,
+                                     aspect_detection=(16 / 9, "16:9", True, 0))
+        state.set_onboarding_dismissed(True)
+        self.save_auto_profile("lobby", SIZE)
+        store = ProfileStore()
+        saved = store.list_profiles()
+        for route in (WIZARD_START, WIZARD_STOP):
+            for data in ({}, {"token": "错误"}):
+                self.assertEqual(self.client.post(route, data=data).status_code, 403)
+            self.assertEqual(self.client.get(route).status_code, 405)
+        self.assertFalse(state.load_state()["guided_calibration_active"])
+        page = self.client.get(URL).get_data(as_text=True)
+        self.assertIn("本机自动校准状态", page)
+        self.assertIn("当前比例来源", page)
+        self.assertIn('data-cal-center-aspect>官方比例 · 16:9（官方适配）<', page)
+        self.assertIn('data-cal-center-wizard hidden', page)
+        for control in ("upload", "match", "page-type", "language", "aspect", "auto", "profiles",
+                        "defaults", "import", "export", "delete-profile"):
+            self.assertIn(f'id="ui-cal-{control}"', page)
+        self.assertIn("按 Ctrl+V 粘贴剪贴板图片", page)
+        self.assertIn('id="ui-cal-save-annotated" disabled>保存标注图', page)
+
+        response = self.client.post(WIZARD_START, data={"token": self.token})
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        status = self.result(response)["status"]
+        self.assertTrue(status["guided_calibration_active"])
+        self.assertTrue(status["onboarding_dismissed"])
+        self.assertEqual(store.list_profiles(), saved)
+        self.assertEqual([item["key"] for item in status["wizard_steps"]], ["lobby", "summary", "xp_hud", "pack"])
+        self.assertEqual([item["done"] for item in status["wizard_steps"]], [True, False, False, False])
+        page = self.client.get(URL).get_data(as_text=True)
+        self.assertIn('data-cal-center-wizard>', page)
+        self.assertIn('data-cal-wizard-step="summary" aria-current="step"', page)
+        self.assertIn('max="4" value="1"', page)
+        self.assertIn(f'action="{WIZARD_STOP}"', page)
+        for key, pending in (("summary", "xp_hud"), ("xp", "xp_hud"), ("hud", "pack"), ("pack", "pack")):
+            self.save_auto_profile(key, SIZE)
+            status = self.onboarding_status()
+            self.assertEqual([item["key"] for item in status["wizard_steps"] if item["current"]], [pending])
+            self.assertFalse(status["wizard_completed"])
+        pack, = store.list_profiles("pack")
+        partial = replace(pack.fields["pack_button"], field="pack_reward_title")
+        store.save(replace(pack, fields={**pack.fields, partial.field: partial}))
+        status = self.onboarding_status()
+        self.assertTrue(status["pack_any_reward_ready"])
+        self.assertFalse(status["full_ready"])
+        self.assertTrue(status["prompt_pack_after_match"])
+        single = replace(pack.fields["pack_button"], field="pack_single_anchor")
+        store.save(replace(pack, fields={**pack.fields, partial.field: partial, single.field: single}))
+        status = self.onboarding_status()
+        self.assertTrue(status["wizard_completed"] and status["full_ready"])
+        self.assertFalse(status["pack_reward_ready"] or status["prompt_pack_after_match"])
+        self.assertTrue(all(item["done"] and not item["current"] for item in status["wizard_steps"]))
+        self.assertEqual(status["ratio_source_label"], "官方比例 · 16:9（本机重新适配）")
+
+        saved = store.list_profiles()
+        response = self.client.post(WIZARD_STOP, data={"token": self.token})
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        stopped = self.result(response)["status"]
+        self.assertFalse(stopped["guided_calibration_active"])
+        self.assertTrue(stopped["wizard_completed"])
+        self.assertEqual(stopped["ratio_source_label"], "官方比例 · 16:9（官方适配）")
+        self.assertEqual(store.list_profiles(), saved)
+        self.assertIn('data-cal-center-wizard hidden', self.client.get(URL).get_data(as_text=True))
+
+    def test_ratio_source_uses_page_health_and_ignores_suspended_profiles(self):
+        from ui_calibration.health import FAILURE_THRESHOLD, CalibrationHealth
+
+        idle = self.onboarding_status()
+        self.assertEqual((idle["ratio_source_tone"], idle["ratio_source_label"]), ("idle", "等待检测游戏比例"))
+        store = ProfileStore()
+        for size, ratio, label in ((SIZE, 16 / 9, "16:9"), ((1920, 1320), 16 / 11, "16:11")):
+            supported = size == SIZE
+            state.record_resolution_seen(size, has_summary=False, has_pack=False,
+                                         aspect_detection=(ratio, label, supported, 0))
+            for page in ("summary", "lobby", "xp", "hud"):
+                self.save_auto_profile(page, size, aspect=None if supported else ratio)
+            health = CalibrationHealth(store.root)
+            if supported:
+                self.assertEqual(self.onboarding_status()["ratio_source_tone"], "official")
+                for _ in range(FAILURE_THRESHOLD):
+                    health.note_official("lobby", size, ratio, False)
+            adapted = self.onboarding_status()
+            prefix = "官方比例" if supported else "非官方比例"
+            self.assertEqual(adapted["ratio_source_label"], f"{prefix} · {label}（本机重新适配）")
+            lobby = next(p for p in store.list_profiles("lobby") if p.resolution == size)
+            for _ in range(FAILURE_THRESHOLD):
+                health.note_profile(lobby, False)
+            status = self.onboarding_status()
+            self.assertEqual(status["ratio_source_tone"], "official" if supported else "pending")
+            self.assertFalse(status["lobby_ready"])
 
     def test_dismiss_onboarding_requires_csrf_and_persists(self):
         for fields in ({}, {"token": "wrong"}):
@@ -344,7 +444,7 @@ class PanelTests(unittest.TestCase):
         self.assertIn('data-cal-core-pending="lobby" hidden', banner)
         self.assertIn('data-cal-core-pending="summary">总结页', banner)
         self.assertNotIn('data-cal-onboarding', html)
-        self.assertIn('data-cal-center-aspect>非官方比例 16:11<', html)
+        self.assertIn('data-cal-center-aspect>非官方比例 · 16:11（待重新适配）<', html)
         self.save_auto_profile("hud", size, aspect=ratio)
         self.assertTrue(self.onboarding_status()["prompt_pack_after_match"])
         for page in ("summary", "xp"):
@@ -388,10 +488,26 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
         '[data-cal-center-reward-detail]': detail }[selector]) });
   });
   const centerEvent = { textContent: '' };
-  const centerAspect = node({ textContent: '', classList: classList() });
+  const centerAspect = node({ textContent: '', parentElement: { dataset: {} } });
+  const wizardRows = ['lobby', 'summary', 'xp_hud', 'pack'].map((calWizardStep) => {
+    const check = node(), attrs = new Map();
+    return node({ dataset: { calWizardStep }, check, attrs, classList: classList(),
+      querySelector: () => check, setAttribute: (key, value) => attrs.set(key, value),
+      removeAttribute: (key) => attrs.delete(key) });
+  });
+  const complete = node(), bar = { value: 0 }, wizardError = node();
+  const wizard = node({ hidden: true, querySelectorAll: () => wizardRows,
+    querySelector: (selector) => ({ '[data-cal-wizard-progress]': bar, '[data-cal-wizard-complete]': complete }[selector]) });
+  function wizardButton(action) {
+    const button = node({ setAttribute: () => {}, focus: () => { document.activeElement = button; } });
+    button.form = { action, addEventListener(event, callback) { assert.equal(event, 'submit'); this.submit = callback; } };
+    return button;
+  }
+  const start = wizardButton('/start'), stop = wizardButton('/stop'), posts = [];
   const center = hasCenter ? node({
     querySelector: (selector) => ({ '[data-cal-center-event]': centerEvent, '[data-cal-center-resolution]': resolution,
-      '[data-cal-center-aspect]': centerAspect }[selector]),
+      '[data-cal-center-aspect]': centerAspect, '[data-cal-center-wizard]': wizard, '[data-cal-wizard-error]': wizardError,
+      '[data-cal-start-wizard]': start, '[data-cal-stop-wizard]': stop }[selector]),
     querySelectorAll: () => centerPages,
   }) : null;
   const aspectLabel = { textContent: '' };
@@ -403,6 +519,7 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
   const aspectTemplate = { content: { firstElementChild: { cloneNode: () => aspectAlert } } };
   const notices = {
     dataset: { calStatusUrl: '/status' },
+    toggleAttribute: () => {},
     parentElement: { querySelector: () => center },
     querySelector: (selector) => ({ '[data-cal-onboarding]': onboarding, '[data-cal-res-alert]': alert,
       '[data-cal-pack-prompt]': packPrompt,
@@ -417,10 +534,17 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
     addEventListener: (event, callback) => { assert.equal(event, 'visibilitychange'); visibilityChanged = callback; },
   };
   runInNewContext(script, {
-    document, AbortController, matchMedia: () => ({ matches: true }),
+    document, AbortController, URLSearchParams, FormData: class extends Map {
+      constructor() { super([['token', 'test-token']]); }
+    }, matchMedia: () => ({ matches: true }),
     setTimeout: (callback, delay) => { assert.equal(delay, 5000); timer = callback; return 1; },
     clearTimeout: () => { timer = undefined; },
-    fetch: async (url) => {
+    fetch: async (url, options) => {
+      if (options.method === 'POST') {
+        assert.equal(options.body.get('token'), 'test-token');
+        posts.push(url);
+        return { ok: Boolean(status), json: async () => ({ ok: true, status }) };
+      }
       assert.equal(url, '/status');
       requests += 1;
       return { ok: true, json: async () => ({ ok: true, status }) };
@@ -434,8 +558,13 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
     assert.equal(typeof timer, 'function');
     await timer();
   }
+  const submit = (button, nextStatus) => {
+    status = nextStatus;
+    return button.form.submit({ preventDefault() {} });
+  };
   return { onboarding, alert, packPrompt, steps, resolution, pending, centerPages, centerAspect, centerEvent, poll, setVisibility,
-    aspectAlert, aspectLabel, pendingCore,
+    aspectAlert, aspectLabel, pendingCore, wizardRows, wizard, wizardError, complete, bar, start, stop, posts, submit,
+    focused: () => document.activeElement,
     polling: () => Boolean(timer), requests: () => requests };
 }
 
@@ -488,7 +617,10 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
   assert.equal(switchedAspect.aspectAlert.isConnected, true);
 
   const center = openPage(false, true);
-  await center.poll({ ...finished, lobby_sizes: [[2560, 1440]], xp_sizes: [[1920, 1080]], lobby_ready: true,
+  const wizardSteps = ['lobby', 'summary', 'xp_hud', 'pack'].map((key, index) => ({ key, current: index === 0, done: false }));
+  const pendingSource = { ratio_source_label: '非官方比例 · 16:11（待重新适配）', ratio_source_tone: 'pending' };
+  await center.poll({ ...finished, ...pendingSource, wizard_steps: wizardSteps,
+    lobby_sizes: [[2560, 1440]], xp_sizes: [[1920, 1080]], lobby_ready: true,
     hud_sizes: [[1920, 1080], [2560, 1440]], pack_reward_sizes: [], last_event: '已保存大厅校准',
     pack_single_ready: true, pack_reward_ready: false, pack_reward_missing: ['奖励货币'],
     detected_aspect_label: '16:11', official_aspect_supported: false });
@@ -503,16 +635,40 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
   assert.equal(reward.detail.textContent, '缺：奖励货币');
   assert.equal(reward.detail.title, '缺：奖励货币');
   assert.equal(reward.detail.hidden, false);
-  assert.equal(center.centerAspect.textContent, '非官方比例 16:11');
+  assert.equal(center.centerAspect.textContent, pendingSource.ratio_source_label);
+  assert.equal(center.centerAspect.parentElement.dataset.ratioTone, 'pending');
   assert.equal(center.centerEvent.textContent, '已保存大厅校准');
-  await center.poll({ ...finished, detected_aspect_label: '16:9', official_aspect_supported: true,
-    pack_single_ready: true, pack_reward_ready: true, pack_reward_missing: [] });
+  const official = { ...finished, ratio_source_label: '官方比例 · 16:9（官方适配）', ratio_source_tone: 'official',
+    pack_single_ready: true, pack_reward_ready: true, pack_reward_missing: [], wizard_steps: wizardSteps };
+  await center.poll(official);
   assert.equal(reward.badge.textContent, '已校准');
   assert.equal(reward.classList.has('is-ready'), true);
   assert.equal(reward.detail.hidden, true);
   assert.equal(reward.detail.title, '');
-  assert.equal(center.centerAspect.textContent, '官方已适配');
-  assert.equal(center.centerAspect.classList.has('is-ready'), true);
+  assert.equal(center.centerAspect.textContent, official.ratio_source_label);
+  assert.equal(center.centerAspect.parentElement.dataset.ratioTone, 'official');
+  assert.equal(center.wizard.hidden, true);
+  await center.submit(center.start, null);
+  assert.match(center.wizardError.textContent, /没能开启/);
+  const active = { ...official, guided_calibration_active: true,
+    wizard_steps: wizardSteps.map((step, index) => ({ ...step, done: index === 0, current: index === 1 })) };
+  await center.submit(center.start, active);
+  assert.equal(center.wizardError.hidden, true);
+  assert.equal(center.wizard.hidden, false);
+  assert.equal(center.start.disabled, true);
+  assert.equal(center.focused(), center.stop);
+  assert.equal(center.bar.value, 1);
+  assert.equal(center.wizardRows[0].check.hidden, false);
+  assert.equal(center.wizardRows[1].attrs.get('aria-current'), 'step');
+  await center.poll({ ...active, wizard_completed: true,
+    wizard_steps: wizardSteps.map((step) => ({ ...step, done: true, current: false })) });
+  assert.equal(center.complete.hidden, false);
+  assert.equal(center.bar.value, 4);
+  await center.submit(center.stop, official);
+  assert.deepEqual(center.posts, ['/start', '/start', '/stop']);
+  assert.equal(center.wizard.hidden, true);
+  assert.equal(center.start.disabled, false);
+  assert.equal(center.focused(), center.start);
   assert.equal(center.polling(), true);
   center.setVisibility('hidden');
   assert.equal(center.polling(), false);
@@ -592,6 +748,125 @@ function openPage(isOnboarding, hasCenter = false, hasAspectAlert = false) {
                 self.assertEqual(response.status_code, 200)
                 if name.endswith(".js"):
                     self.assertNotRegex(response.get_data(as_text=True), r"\.innerHTML\s*(?:\+?=)(?!=)")
+
+    @unittest.skipUnless(shutil.which("node"), "没有 Node.js")
+    def test_clipboard_and_annotated_canvas(self):
+        script = r"""
+import assert from 'node:assert/strict';
+
+function element() {
+  const attrs = new Map(), events = new Map(), children = [];
+  return {
+    dataset: {}, style: {}, events, children, clientWidth: 600, clientHeight: 350,
+    classList: { toggle() {}, add() {} },
+    setAttribute: (key, value) => attrs.set(key, value), getAttribute: (key) => attrs.get(key),
+    querySelectorAll: () => [], append: (...items) => children.push(...items),
+    replaceChildren: (...items) => children.splice(0, children.length, ...items),
+    addEventListener: (event, callback) => events.set(event, callback),
+    get options() { return children; },
+  };
+}
+
+const elements = new Map(), downloads = [], drawings = [], requests = [];
+const ui = (key) => {
+  if (!elements.has(key)) elements.set(key, element());
+  return elements.get(key);
+};
+const base = 'http://localhost:5000';
+globalThis.location = new URL(base);
+globalThis.window = element();
+globalThis.ResizeObserver = class { observe() {} };
+globalThis.document = {
+  ...element(),
+  getElementById: (id) => ui(id.replace('ui-cal-', '')),
+  createElementNS: () => element(),
+  createElement: (tag) => {
+    if (tag === 'canvas') return canvas;
+    const item = element();
+    if (tag === 'a') item.click = () => downloads.push([item.href, item.download]);
+    return item;
+  },
+};
+const context = {
+  measureText: (text) => ({ width: [...text].length * 10 }),
+};
+for (const name of ['drawImage', 'strokeRect', 'fillRect', 'fillText']) {
+  context[name] = (...args) => drawings.push([name, ...args]);
+}
+const canvas = {
+  getContext: (type) => (assert.equal(type, '2d'), context),
+  toBlob: (callback, type) => callback(new Blob(['annotated'], { type })),
+};
+const screenshot = new File(['screenshot'], 'clipboard.png', { type: 'image/png' });
+const fileName = 'summary_1920x1080_20261212_102030.png';
+const output = `ui_calibration/annotated/${fileName}`;
+const routes = { upload: '/image/upload', testAll: '/test-all', saveAnnotated: '/annotated/save' };
+ui('bootstrap').textContent = JSON.stringify({
+  token: 'evo-token', urls: routes, pageTypes: [['summary', '战绩总结页', true]],
+  languages: [['en', 'English']], summaryFields: [{ name: 'damage', label: '伤害' }],
+  packFields: [], extraPageFields: {}, profiles: [], recentMatches: [],
+});
+ui('page-type').value = 'summary';
+ui('language').value = 'en';
+ui('aspect').value = 'auto';
+globalThis.fetch = async (url, { method, body }) => {
+  requests.push(url);
+  assert.equal(method, 'POST');
+  assert.equal(body.get('token'), 'evo-token');
+  assert.equal(body.get('page_type'), 'summary');
+  const data = { ok: true };
+  if (url === routes.upload) {
+    assert.equal(body.get('file').name, screenshot.name);
+    Object.assign(data, { width: 1920, height: 1080, image_id: 'image', url: '/image/id', profiles: [],
+      content_rect: [0, 0, 1920, 1080], official_boxes: {
+        damage: { label: '伤害', pixel_roi: [21, 200, 80, 45] }, banner: { label: '横幅', pixel_roi: [40, 2, 120, 30] },
+      } });
+  } else if (url === routes.testAll) {
+    data.result = { ok: true, fields: { damage: { status: 'ok', value: 1824, display_value: '1,824' } } };
+  } else {
+    assert.equal(url, routes.saveAnnotated);
+    assert.equal(body.get('file').type, 'image/png');
+    Object.assign(data, { filename: fileName, relative_path: output, download_url: `/${output}?t=evo-token` });
+  }
+  return { ok: true, json: async () => data };
+};
+await import('./panel/static/ui_calibration.js');
+const paste = document.events.get('paste');
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+let prevented = 0;
+const preventDefault = () => prevented++;
+paste({ clipboardData: { items: [{ type: 'text/plain' }] }, preventDefault });
+assert.equal(prevented, 0);
+assert.equal(requests.length, 0);
+assert.equal(ui('save-annotated').disabled, true);
+paste({ clipboardData: { items: [{ type: 'image/png', getAsFile: () => screenshot }] }, preventDefault });
+await settle();
+assert.equal(prevented, 1);
+assert.deepEqual(requests, [routes.upload]);
+assert.equal(ui('save-annotated').disabled, true);
+Object.assign(ui('image'), { complete: true, naturalWidth: 1920, naturalHeight: 1080 });
+ui('image').events.get('load')();
+assert.equal(ui('save-annotated').disabled, false);
+ui('test-all').events.get('click')();
+await settle();
+ui('save-annotated').events.get('click')();
+await settle();
+assert.deepEqual(requests, [routes.upload, routes.testAll, routes.saveAnnotated]);
+assert.equal(canvas.width, 1920);
+assert.equal(canvas.height, 1080);
+assert.deepEqual(drawings[0], ['drawImage', ui('image'), 0, 0]);
+assert.equal(drawings.filter(([action]) => action === 'strokeRect').length, 4);
+const labels = drawings.filter(([action]) => action === 'fillText');
+assert.equal(labels[0][1], '伤害: 1,824');
+assert.ok(labels[0][3] < 200);
+assert.equal(labels[1][1], '横幅: —');
+assert.ok(labels[1][3] > 2 && labels[1][3] < 32);
+assert.match(ui('status').textContent, /已保存到数据文件夹/);
+assert.ok(ui('status').textContent.includes(output));
+assert.deepEqual(downloads, [[`${base}/${output}?t=evo-token`, fileName]]);
+"""
+        done = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, capture_output=True, timeout=10)
+        self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
 
     @unittest.skipUnless(shutil.which("node"), "没有 Node.js")
     def test_javascript_math(self):
@@ -771,6 +1046,89 @@ assert.equal(calibrationHistory.redo().readings.get('damage'), 1250);
         self.assertEqual(self.post("/defaults", width=1920, height=1080, bars="[0.5,0,0.5,0]").status_code, 400)
         self.assertEqual(self.post("/defaults", width=1920, height=1080, aspect="1e-320").status_code, 400)
         self.assertFalse(self.workspace.exists())
+
+    def test_save_and_download_annotated_png(self):
+        original = Image.new("RGBA", (1024, 384), (5, 40, 20, 127))
+        metadata = PngImagePlugin.PngInfo()
+        metadata.add_text("Comment", "导出时清除")
+        upload = io.BytesIO()
+        original.save(upload, format="PNG", pnginfo=metadata, compress_level=0)
+        raw = upload.getvalue()
+        self.assertGreater(len(raw), 1024 * 1024)
+        with patch("panel_ui_calibration.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 12, 10, 20, 30)
+            saved, second = [
+                self.result(self.post("/annotated/save", page_type="summary", file=(io.BytesIO(raw), "ignored.png")))
+                for _ in range(2)
+            ]
+        self.assertEqual(saved["filename"], "summary_1024x384_20261212_102030.png")
+        self.assertEqual(second["filename"], "summary_1024x384_20261212_102031.png")
+        self.assertEqual(saved["relative_path"], f'ui_calibration/annotated/{saved["filename"]}')
+        actual = self.root / saved["relative_path"]
+        self.assertEqual({p.name for p in actual.parent.iterdir()}, {saved["filename"], second["filename"]})
+        with Image.open(actual) as image:
+            self.assertEqual((image.format, image.size, image.mode), ("PNG", original.size, original.mode))
+            self.assertEqual(image.tobytes(), original.tobytes())
+            self.assertEqual(image.info, {})
+        with self.client.get(saved["download_url"]) as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "image/png")
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertIn(f'attachment; filename={saved["filename"]}', response.headers["Content-Disposition"])
+            self.assertEqual(response.data, actual.read_bytes())
+
+    def test_rejects_invalid_annotated_posts_and_downloads(self):
+        def save(raw, page_type="summary"):
+            return self.post("/annotated/save", page_type=page_type, file=(io.BytesIO(raw), "anything.png"))
+
+        output = io.BytesIO()
+        Image.new("RGB", (32, 24)).save(output, format="PNG")
+        png = output.getvalue()
+        for token in (None, "错误"):
+            data = {"page_type": "summary", "file": (io.BytesIO(png), "valid.png")}
+            if token is not None:
+                data["token"] = token
+            with self.client.post(URL + "/annotated/save", data=data) as response:
+                self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.post("/annotated/save", page_type="custom").status_code, 400)
+        self.assertEqual(save(png, "../summary").status_code, 400)
+        self.assertEqual(save(png[:40]).status_code, 400)
+        for size, fmt in (((32, 24), "JPEG"), ((15, 16), "PNG"), ((7681, 16), "PNG"), ((16, 4321), "PNG")):
+            with self.subTest(size=size, format=fmt):
+                output = io.BytesIO()
+                Image.new("RGB", size).save(output, format=fmt)
+                self.assertEqual(save(output.getvalue()).status_code, 400)
+        output = io.BytesIO()
+        Image.new("RGB", (32, 24)).save(output, format="PNG", save_all=True,
+                                       append_images=[Image.new("RGB", (32, 24), "red")])
+        self.assertEqual(save(output.getvalue()).status_code, 400)
+        self.assertEqual(save(b"\0" * (panel_ui_calibration.MAX_IMAGE_BYTES + 1)).status_code, 400)
+        self.assertEqual(save(b"\0" * (panel_ui_calibration.MAX_IMAGE_BYTES + 1024 * 1024)).status_code, 413)
+        folder = self.root / "ui_calibration" / "annotated"
+        self.assertFalse(folder.exists())
+        saved = self.result(save(png, "custom"))
+        url = URL + "/annotated/"
+        self.assertEqual(self.client.get(url + saved["filename"]).status_code, 403)
+        self.assertEqual(self.client.get(url + saved["filename"], query_string={"t": "错误"}).status_code, 403)
+        self.assertEqual(self.client.get(saved["download_url"], headers={"Sec-Fetch-Site": "cross-site"}).status_code, 403)
+        for name in ("%2e%2e%2fsecret.png", "custom_32x24_20261212_000000.PNG", "else_32x24_20261212_000000.png",
+                     "custom_32x24_20000101_000000.png"):
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(url + name, query_string={"t": self.token}).status_code, 404)
+        diverted = self.root / "external.png"
+        diverted.write_bytes(png)
+        real_resolve = Path.resolve
+        target = folder / saved["filename"]
+
+        def redirected(path, *args, **kwargs):
+            return diverted if path in (target, folder) else real_resolve(path, *args, **kwargs)
+
+        with patch.object(Path, "resolve", redirected):
+            self.assertEqual(self.client.get(saved["download_url"]).status_code, 400)
+            self.assertEqual(save(png, "custom").status_code, 400)
+        with patch.object(Path, "resolve", lambda path, **kw: diverted if path == target else real_resolve(path, **kw)):
+            self.assertEqual(self.client.get(saved["download_url"]).status_code, 404)
+        self.assertEqual(diverted.read_bytes(), png)
 
     def test_match_workspace_limit_and_executor_injection(self):
         """合法战绩截图转成 PNG，暂存只留最近十张，执行器可以注入。"""

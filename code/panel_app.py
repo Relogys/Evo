@@ -208,7 +208,8 @@ def security_checks():
         abort(403)
     if request.method == "POST" and request.blueprint in ("ui_calibration", "ui_calibration_api"):
         # 读取表单口令前限制请求大小，给截图之外的表单字段留出空间。
-        limit = panel_ui_calibration.MAX_IMAGE_BYTES if request.endpoint == "ui_calibration.upload" else 0
+        image_upload = request.endpoint in ("ui_calibration.upload", "ui_calibration.save_annotated")
+        limit = panel_ui_calibration.MAX_IMAGE_BYTES if image_upload else 0
         request.max_content_length = limit + 1024 * 1024
     if request.method in ("GET", "HEAD") and request.path == "/static/style.css" and request.args.get("v") == ASSET_TAG and _STYLE_BUNDLE:
         return Response(_STYLE_BUNDLE, mimetype="text/css; charset=utf-8")

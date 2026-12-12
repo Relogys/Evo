@@ -291,12 +291,21 @@ def calibration_checks():
           patch.object(teammates, "read_player_id", return_value="0" * 21) as ids):
         mates = teammates.read_teammates(None, img, cfg, mode="wildcard", roi_overrides=overrides)
 
+    stretched_4k_own = {"kda": (1496, 856, 360, 68), "respawns": (1496, 1302, 360, 63)}
+    stretched_4k_boxes = derive_teammate_rois(stretched_4k_own, (3840, 2160), cfg)
+    custom_cfg = {**cfg, "teammates": {**cfg["teammates"], "player_id": {**cfg["teammates"]["player_id"],
+                                                                         "roi": [736, 940, 300, 38]}}}
+    custom_boxes = derive_teammate_rois(own, size, custom_cfg)
+
     return {
-        "左右卡片按中卡宽度平移，ID 按行距缩放，显式框优先":
+        "左右卡片按中卡宽度平移，ID 按配置偏移与行距缩放，显式框优先":
             set(boxes) == set(TEAMMATE_FIELD_NAMES) and boxes["teammate_left_kda"] == (290, 593, 240, 47)
             and boxes["teammate_right_kda"] == (1704, 593, 240, 47)
-            and boxes["teammate_left_id"] == (274, 1149, 453, 61)
-            and boxes["teammate_right_id"] == tuple(exact["teammate_right_id"]),
+            and boxes["teammate_left_id"] == (274, 1176, 453, 61)
+            and boxes["teammate_right_id"] == tuple(exact["teammate_right_id"])
+            and custom_boxes["teammate_left_id"][1] == boxes["teammate_left_id"][1] + round(18 * (314 / 279))
+            and stretched_4k_boxes["teammate_left_id"] == (412, 1684, 680, 86)
+            and stretched_4k_boxes["teammate_right_id"] == (2532, 1684, 680, 86),
         "裁掉越过有效画面左边的队友框":
             derive_teammate_rois(own, size, cfg, (300, 0, 2260, 1440))["teammate_left_kda"] == (300, 593, 230, 47),
         "外卡补读使用队友像素框且跳过最后两项":

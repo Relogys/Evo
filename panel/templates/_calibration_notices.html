@@ -20,7 +20,7 @@
 </div>
 {% endmacro %}
 
-<div class="cal-notices" data-cal-status-url="{{ url_for('ui_calibration_api.onboarding_status') }}">
+<div class="cal-notices" data-cal-status-url="{{ url_for('ui_calibration_api.onboarding_status') }}"{% if in_calibration_center and cal_onboarding.guided_calibration_active %} data-cal-guided{% endif %}>
 {% if cal_onboarding.needs_ranked_calibration %}
   {{ unadapted_aspect_alert(cal_onboarding) }}
 {% elif cal_onboarding.should_show_onboarding %}

@@ -94,7 +94,7 @@ from ui_calibration.resolver import FAILURE_THRESHOLD, RoiResolver, is_official_
 from xp_page import numbers_moved, numbers_snapshot, read_rp, read_xp
 
 LATE_FIELDS = ("placement", "squad_kills")  # 总结页上晚 1–2 秒才滑进来的项
-STUCK_SECONDS, STUCK_READS = 4, 4  # 总结页看了这么多秒、读了这么多次还没读全：这套区域读不出来，换另一套
+STUCK_SECONDS, STUCK_READS = 2, 4  # 总结页停留满 2 秒且至少读了 4 次仍缺关键项，下一帧尝试备用区域
 ROI_CHECK_SECONDS = 2  # 隔多久看一次校准配置有没有变
 MODEL_IDLE_SECONDS = 120  # 识别模型闲置这么久就释放
 NO_SCREEN_WARNING_MINUTES = 45  # 这么久一个画面都没认出来，在日志里提醒（可能是游戏更新了界面，参照图过时了）
@@ -219,9 +219,9 @@ class SummaryWatcher:
         overrides, size, aspect = None, frame.shape[1::-1], layout.game_aspect()
         if self.roi_resolver is not None:
             resolved = self.roi_resolver.resolve_summary(size, self.cfg["language"], aspect, layout.bars(), cfg=self.cfg)
-            # 先用官方区域读，几秒还没读全再换校准过的区域；玩家自己保存的校准反过来，先用他的
-            calibrated = resolved.active and (not self.roi_resolver.official_first
-                                              or resolved.user_saved != visit["stuck"])
+            # 默认先读官方区域。向导期间或玩家主动保存过区域时，先试校准框。
+            prefer_calibrated = resolved.user_saved or self.roi_resolver.guided_calibration_active
+            calibrated = resolved.active and (not self.roi_resolver.official_first or prefer_calibrated != visit["stuck"])
             overrides = resolved.field_rois if calibrated else None
             roi_ids = resolved.profile_ids if calibrated else ()
             revision = self.roi_resolver.revision
@@ -785,20 +785,21 @@ class ScreenWatcher:
         self.on_read = on_read
         self.xp_regions = xp_regions
         self.xp_user_regions = False  # 经验值页的校准区域是玩家自己保存的：先用它读（平时先用官方区域）
-        self.on_xp_official = None  # 官方区域读出了经验值页的 RP 时调用（官方区域(截图)）
+        self.on_xp_official = None  # 每次停留最多反馈一次官方区域的 RP 校验结果
         self.xp_environment = None
         self.current = None  # 现在停在哪个画面（None = 都不是）
         self.last = None  # 这个画面最近的一帧和时间，离开时存下来
         self.frames = 0  # 在这个画面已经看到了几帧
         self.enter_path = None  # 进入这个画面时存的截图（没存为 None）
         self.placement = None  # 这一次停在淘汰画面读到的名次
-        self.held = None  # 先留着、还没读的经验值页最后一帧：(截图, 截图路径, 时间)
+        self.held = None  # 末帧连同本次访问的环境、官方读数和回调一起保留
         self._reset_xp()
 
     def _reset_xp(self):
         """这一次停在经验值页的状态（进入别的画面时清掉）。时间用 time.monotonic()（测试时是假时钟）。"""
         self.still = None  # 数字可能停下来的这一段：(开头那张的几格, 开头的时刻)
         self.xp_reads = 0  # 这次停留读了几次
+        self.xp_official_ok = None  # None 表示没在数字稳定后试过官方区域
         self.xp_read_at = None  # 上一次读的时刻
         self.xp_full = False  # 这次停留读全了（离开时就不用再读最后一帧）
 
@@ -850,7 +851,10 @@ class ScreenWatcher:
                     self.log(f"[{last_time:%H:%M:%S}] 离开{self._label(self.current)}，截图没存下")
                     path = None
             if read_last:
-                self.held = (last_frame, path, last_time, self.xp_environment, self.xp_cfg)
+                self.held = (last_frame, path, last_time, self.xp_environment, self.xp_cfg,
+                             self.xp_official_ok, self.on_xp_official)
+            elif self.current == "xp" and self.xp_official_ok is not None and self.on_xp_official is not None:
+                self.on_xp_official(last_frame, self.xp_official_ok)
         self._read_held()
 
     def _watch_xp(self, frame, now, *, calibrated_rois=None):
@@ -878,12 +882,12 @@ class ScreenWatcher:
         # 刚在这一页校准出来的（官方区域认不出这一页）先用它读
         for rois in self._xp_orders(rois, calibrated_first=calibrated_rois is not None):
             rp, known = read_rp(self.engine, frame, self.xp_cfg, field_rois=rois)
+            if rois is None:
+                self.xp_official_ok = bool(self.xp_official_ok) or rp is not None
             if rp is not None:
                 break
         else:
             return  # 顶部的数字和三个合计还对不上：动画多半还没播完
-        if rois is None and self.on_xp_official is not None:
-            self.on_xp_official(frame)
         self.log(f"[{now:%H:%M:%S}] 经验值页的数字停下了，RP {rp:+d} 对上了")
         if self.on_read is not None and self.post.xp_pending():
             self.on_read(now)
@@ -908,14 +912,22 @@ class ScreenWatcher:
         """识别先留着的经验值页最后一帧（总结页正在读时不读）。"""
         if self.held is None or self.busy():
             return
-        frame, path, when, environment, cfg = self.held
+        frame, path, when, environment, cfg, official_ok, report = self.held
         self.held = None
         rois = self.xp_regions(frame, environment, probe=True, exiting=True) if self.xp_regions is not None else None
         tries = []
         for rois in self._xp_orders(rois):
             tries.append(read_xp(self.engine, frame, cfg, field_rois=rois))
+            if rois is None:
+                # 末帧可能仍在播放动画。只有稳定帧也试过才记失败，0 分和负分同样有效。
+                result = tries[-1][0]
+                delta = result.get("rp_delta")
+                if delta is not None and delta == result.get("rp_shown"):
+                    official_ok = True
             if not tries[-1][1]:
                 break
+        if official_ok is not None and report is not None:
+            report(frame, official_ok)
         reading, problems = min(tries, key=lambda read: len(read[1]))
         if self.post.on_xp(reading, problems, path, when) and self.on_read is not None:
             self.on_read(when)
@@ -1268,7 +1280,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 set_screen_roi(language, resolved, "xp_screen")
         if resolved is None:
             resolved = roi_resolver.resolve_xp(frame.shape[1::-1], language, ratio, bars)
-        other.xp_user_regions = resolved.user_saved or not roi_resolver.official_first
+        other.xp_user_regions = (resolved.user_saved or not roi_resolver.official_first
+                                 or roi_resolver.guided_calibration_active)
         return resolved.field_rois or None
 
     def note_official(page, frame, success=True):
@@ -1318,7 +1331,6 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                           load_config("eliminated.json", lang), post, run_dir, log, keep_all=keep,
                           busy=screens_busy,
                           on_read=cues.xp_read, xp_regions=xp_regions)
-    other.on_xp_official = partial(note_official, "xp")
 
     def save_hud(frame, name):
         path = screenshots.path_for(run_dir, name)
@@ -1479,9 +1491,9 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                     watched_geometry = layout.game_aspect(), layout.bars()
                     fitted = apply_fitted_geometry(size)
                 game_ratio, bars = layout.game_aspect(), layout.bars()
-                environment = frame.shape[:2], game_ratio, bars
-                if not in_match.active and (refresh_rois or environment != roi_environment):
-                    refresh_rois, roi_environment = False, environment
+                current_roi_environment = frame.shape[:2], game_ratio, bars, roi_resolver.guided_calibration_active
+                if not in_match.active and (refresh_rois or current_roi_environment != roi_environment):
+                    refresh_rois, roi_environment = False, current_roi_environment
                     # 自动识别语言时，各语言分别用自己的区域比轮廓、读关键字。
                     for candidate in detector.detectors:
                         cfg = summary.cfg if candidate == lang else None
@@ -1492,7 +1504,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                         set_screen_roi(candidate, roi_resolver.resolve_xp(size, candidate, game_ratio, bars), "xp_screen")
                     hud_resolved = roi_resolver.resolve_hud(size, lang, game_ratio, bars)
                     hud.field_rois, hud_profiles = hud_resolved.field_rois, hud_resolved.profile_ids
-                elif in_match.active and environment != roi_environment and screen_rois:
+                elif in_match.active and current_roi_environment != roi_environment and screen_rois:
                     # 尺寸改变时先沿用官方区，离开对局后再读配置仓库。
                     hud.field_rois, hud_profiles = {}, ()
                     for candidate in screen_rois:
@@ -1545,7 +1557,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                         if calibrated is not None:
                             set_screen_roi(lang, calibrated, "lobby_screen")
                             lobby_rois = calibrated.field_rois
-                            lobby.user_regions = calibrated.user_saved or not roi_resolver.official_first
+                            lobby.user_regions = (calibrated.user_saved or not roi_resolver.official_first
+                                                  or roi_resolver.guided_calibration_active)
                 if screen is not None or in_match.active or sampled_hud or seasons.on or packs.active:
                     live_cal.reset_page_probe_baseline()
                 if in_match.active or sampled_hud:
@@ -1594,6 +1607,9 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 slow.lap("录像")
                 if on_xp:
                     other.xp_environment = lang, game_ratio, bars
+                    # 总结页忙时，补读会延后，仍记在这次访问的比例上。
+                    other.on_xp_official = lambda image, ok, ratio=game_ratio, ctx=(lang, bars): (
+                        roi_resolver.note_official("xp", image.shape[1::-1], ratio, ok, context=ctx))
                 other.update(None if on_summary else screen, frame, now, calibrated_xp_rois=calibrated_xp_rois)
                 if left_results or screen in ("lobby", "match_start"):
                     live_cal.finish_match_calibration()
@@ -1601,7 +1617,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 if screen == "lobby" and not in_match.active and lobby_rois is None and not lobby.done:
                     lobby_resolved = roi_resolver.resolve_lobby(size, lang, game_ratio, bars)
                     lobby_rois = lobby_resolved.field_rois or None
-                    lobby.user_regions = lobby_resolved.user_saved or not roi_resolver.official_first
+                    lobby.user_regions = (lobby_resolved.user_saved or not roi_resolver.official_first
+                                          or roi_resolver.guided_calibration_active)
                 lobby.update(screen, frame, now, field_rois=lobby_rois)
                 slow.lap("大厅")
                 if seasons.on and feed.fresh:

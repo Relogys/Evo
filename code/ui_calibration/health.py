@@ -46,7 +46,16 @@ class CalibrationHealth:
 
     def __init__(self, root):
         self.path = Path(root) / FILE_NAME
+        self.context = None  # 已锁定的游戏语言和四侧黑边比例，未锁定时沿用旧键
         self._data = self._read()
+
+    def _official_key(self, page, size, aspect, context):
+        key = _key(page, size, aspect)
+        if context and context[0] and page in ("summary", "lobby", "xp", "hud"):
+            language, bars = context
+            edges = (round(value * size[i % 2]) for i, value in enumerate(bars or (0, 0, 0, 0)))
+            key += f"|{language}|" + ",".join(map(str, edges))
+        return key
 
     def _read(self):
         try:
@@ -65,10 +74,10 @@ class CalibrationHealth:
 
     def official_failures(self, page, size, aspect):
         """连续几次没读出来；读出来过是 0，没试过是 None。"""
-        return self._data["official"].get(_key(page, size, aspect))
+        return self._data["official"].get(self._official_key(page, size, aspect, self.context))
 
-    def note_official(self, page, size, aspect, success):
-        key = _key(page, size, aspect)
+    def note_official(self, page, size, aspect, success, *, context=None):
+        key = self._official_key(page, size, aspect, self.context if context is None else context)
         before = self._data["official"].get(key)
         after = 0 if success else min((before or 0) + 1, FAILURE_THRESHOLD)
         if after != before:
