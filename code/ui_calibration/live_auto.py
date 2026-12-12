@@ -23,6 +23,7 @@ HUD_FRAME_LIMIT = 3
 HUD_FRAME_SPACING = 10.0
 HUD_LAST_FRAME_SPACING = 3.0
 PROBE_LONGEST = 30.0  # 一直校不出来：隔 2、4、8……秒再试，最长隔这么久；打完一局从头来
+STATE_CHECK_SECONDS = 2.0
 _GEOMETRY_PAGES = ("lobby", "summary", "xp")
 _MILESTONES = ("core_ready", "full_ready")
 CORE_READY_MESSAGE = "战绩核心 4 页校准已完成（大厅 / 对局 HUD / 总结页 / 经验值页）"
@@ -50,6 +51,8 @@ class LiveCalibrationManager:
         self._milestones_announced = set()
         self._match_calibrated = set()
         self._state = state.load_state(state_path)
+        self.resolver.guided_calibration_active = self._state["guided_calibration_active"]
+        self._next_state_check = float("-inf")
         self._last_size = None
         self._last_aspect = None
         self._next_video_check = float("-inf")
@@ -117,13 +120,29 @@ class LiveCalibrationManager:
         aspect = self._aspect_for(size, aspect)
         for profile, ratio, bars in self._geometry_profiles.get((tuple(size), language or self._language), ()):
             if (profile.profile_id not in self.resolver.suspended_profiles and matches_profile_aspect(profile, aspect)
-                    and (is_user_calibration(profile) or self.resolver.official_fails(profile.page_type, size, aspect))):
+                    and (is_user_calibration(profile)
+                         or self.resolver.auto_profiles_enabled(profile.page_type, size, aspect))):
                 return ratio, bars
         return None
 
     def refresh(self):
         """下次在非对局帧检查玩家在面板保存或移除的配置。"""
         self._refresh_summary = True
+
+    def _sync_guided_calibration(self, *, force=False):
+        """只在对局外读取面板开关，限频检查。"""
+        now = self.clock()
+        if not force and now < self._next_state_check:
+            return
+        self._next_state_check = now + STATE_CHECK_SECONDS
+        self._state = state.load_state(self.state_path)
+        guided = self._state["guided_calibration_active"]
+        if guided != self.resolver.guided_calibration_active:
+            self.resolver.guided_calibration_active = guided
+            self.refresh()
+            self.restart_probes()
+            self.reset_probe_baseline()
+            self.reset_page_probe_baseline()
 
     def reset_probe_baseline(self):
         self._last_mean = None
@@ -177,6 +196,7 @@ class LiveCalibrationManager:
 
     def on_frame(self, frame, *, language=None, bars=None, aspect=None, inspect_video_config=True) -> dict:
         """在对局外检查尺寸及比例，定期只读视频设置。"""
+        self._sync_guided_calibration()
         size = frame.shape[1], frame.shape[0]
         self._language = language or self._language
         ratio = self._inspect_aspect(size, aspect, inspect_video_config)
@@ -369,7 +389,7 @@ class LiveCalibrationManager:
             self.reset_probe_baseline()
             return None
         resolved = self._resolve_summary(size, self._language, aspect, bars)
-        if resolved.active:
+        if self._page_already_calibrated("summary", resolved):
             return None
         now = time.monotonic() if now_ts is None else now_ts
         environment = size, self._language, tuple(bars) if bars is not None else None, aspect
@@ -388,7 +408,7 @@ class LiveCalibrationManager:
         try:
             # 临近触发时再看一次仓库，避免覆盖刚在面板启用的配置。
             self.refresh()
-            if self._resolve_summary(size, self._language, aspect, bars).active:
+            if self._page_already_calibrated("summary", self._resolve_summary(size, self._language, aspect, bars)):
                 return None
             target = None if is_official_aspect(aspect) else aspect
             profile = self._summary_candidate(frame, size, self._language, bars, now, target)
@@ -408,12 +428,18 @@ class LiveCalibrationManager:
             return None
 
     def _may_calibrate(self, page, size, aspect, *, recognized=False):
-        """官方区域读得出来就不校准。recognized：已经认出是这个画面，先等官方区域读一次再说。"""
+        """向导关闭时，已认出的画面先等官方区域读一次。"""
         if not self.resolver.official_first:
             return True
-        if recognized and self.resolver.health.official_failures(page, size, aspect) is None:
+        if (recognized and not self.resolver.guided_calibration_active
+                and self.resolver.health.official_failures(page, size, aspect) is None):
             return False
         return self.resolver.may_calibrate(page, size, aspect)
+
+    def _page_already_calibrated(self, page, resolved):
+        if self.resolver.guided_calibration_active:
+            return any(name in resolved.field_rois for name in state._PAGE_EVIDENCE[page])
+        return resolved.active
 
     def pack_calibrating(self, size, aspect):
         return self._may_calibrate("pack", size, self._aspect_for(size, aspect))
@@ -441,7 +467,8 @@ class LiveCalibrationManager:
             # 只更新此分辨率的自动配置，让来自其他配置的覆盖保留各自的优先级。
             profile_id = f"auto-pack-{size[0]}x{size[1]}"
             existing = self.store.load(profile_id)
-            if existing is not None and (existing.page_type != "pack" or existing.source != "auto"):
+            if existing is not None and (existing.page_type != "pack" or existing.source != "auto"
+                                         or is_user_calibration(existing)):
                 self.log(f"开箱自动校准的配置名称已被占用：{profile_id}")
                 return None
             # 同画幅的旧配置可能记录了推测的比例，新发现的框通过回读后一起更新。
@@ -512,7 +539,7 @@ class LiveCalibrationManager:
             return None
         resolve = getattr(self.resolver, f"resolve_{page}")
         try:
-            if resolve(size, language, aspect, bars).active:
+            if self._page_already_calibrated(page, resolve(size, language, aspect, bars)):
                 return None
             environment = size, language, tuple(bars) if bars is not None else None, aspect
             if not force and not self._probe_due(page, environment, now_ts):
@@ -522,7 +549,7 @@ class LiveCalibrationManager:
             if candidate.mode != "auto" or profile is None or not profile.verified:
                 return None
             detected_bars = content_rect_to_bars(size, profile.content_rect)
-            if resolve(size, language, aspect, detected_bars).active:
+            if self._page_already_calibrated(page, resolve(size, language, aspect, detected_bars)):
                 return None
             profile = tag_auto_profile(profile, aspect)
             if not self._save_page_profile(profile):
@@ -636,6 +663,7 @@ class LiveCalibrationManager:
         replay_frame = self._hud_last_frame
         if replay_frame is None:
             return None
+        self._sync_guided_calibration(force=True)
         kept = [frame for _, frame in self._hud_frames]
         if all(frame is not replay_frame for frame in kept):
             kept.append(replay_frame)

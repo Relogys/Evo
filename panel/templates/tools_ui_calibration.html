@@ -5,7 +5,9 @@
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='ui_calibration.css') }}">
 {% endblock %}
-{% block calibration_notices %}{% include "_calibration_notices.html" %}{% endblock %}
+{% block calibration_notices %}
+{% with in_calibration_center=true %}{% include "_calibration_notices.html" %}{% endwith %}
+{% endblock %}
 
 {% block content %}
 <div id="ui-cal-app" class="ui-cal-app">
@@ -21,8 +23,35 @@
         <dt>当前分辨率</dt>
         <dd class="num" data-cal-center-resolution>{{ cal_onboarding.current_screen_size|join('×') if cal_onboarding.current_screen_size else '—' }}</dd>
       </dl>
-      <span class="ui-cal-aspect num{% if cal_onboarding.official_aspect_supported %} is-ready{% endif %}" data-cal-center-aspect{% if not cal_onboarding.detected_aspect_label %} hidden{% endif %}>{{ '官方已适配' if cal_onboarding.official_aspect_supported else '非官方比例 ' ~ cal_onboarding.detected_aspect_label }}</span>
+      <dl class="ui-cal-env ui-cal-aspect" data-ratio-tone="{{ cal_onboarding.ratio_source_tone }}">
+        <dt>当前比例来源</dt>
+        <dd class="num" data-cal-center-aspect>{{ cal_onboarding.ratio_source_label }}</dd>
+      </dl>
+      <form method="post" action="{{ url_for('ui_calibration_api.start_auto_calibration') }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" class="btn btn-primary" data-cal-start-wizard aria-controls="ui-cal-wizard" aria-expanded="{{ 'true' if cal_onboarding.guided_calibration_active else 'false' }}"{% if cal_onboarding.guided_calibration_active %} disabled{% endif %}>自动校准</button>
+      </form>
     </header>
+    <p class="ui-cal-wizard-error" data-cal-wizard-error role="status" hidden></p>
+    <div class="ui-cal-wizard" id="ui-cal-wizard" data-cal-center-wizard{% if not cal_onboarding.guided_calibration_active %} hidden{% endif %}>
+      <div aria-live="polite">
+        <progress class="ui-cal-wizard-progress" data-cal-wizard-progress aria-label="自动校准进度" max="{{ cal_onboarding.wizard_steps|length }}" value="{{ cal_onboarding.wizard_steps|selectattr('done')|list|length }}"></progress>
+        <ol class="ui-cal-wizard-steps" aria-label="自动校准步骤">
+          {% for step in cal_onboarding.wizard_steps %}
+          <li class="ui-cal-wizard-step{% if step.done %} is-ready{% endif %}" data-cal-wizard-step="{{ step.key }}"{% if step.current %} aria-current="step"{% endif %}>
+            <strong>{{ step.title }}</strong>
+            <span data-cal-wizard-check{% if not step.done %} hidden{% endif %}><span aria-hidden="true">✓</span><span class="sr-only">已完成</span></span>
+            <p>{{ step.detail }}</p>
+          </li>
+          {% endfor %}
+        </ol>
+        <p class="ui-cal-wizard-complete" data-cal-wizard-complete{% if not cal_onboarding.wizard_completed %} hidden{% endif %}>自动校准已完成</p>
+      </div>
+      <form method="post" action="{{ url_for('ui_calibration_api.stop_auto_calibration') }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" class="btn" data-cal-stop-wizard aria-controls="ui-cal-wizard">收起向导</button>
+      </form>
+    </div>
     <dl class="ui-cal-local-grid" aria-live="polite">
       {% for key, label in (('summary', '战绩总结页'), ('pack', '开箱页'), ('pack_reward', '组合包奖励页'),
                             ('xp', '经验值页'), ('lobby', '大厅'), ('hud', '对局界面')) %}
@@ -103,7 +132,7 @@
         </div>
       </div>
       <div class="ui-cal-viewport" id="ui-cal-viewport" tabindex="0" aria-label="校准画布" aria-describedby="ui-cal-canvas-help">
-        <p class="ui-cal-empty" id="ui-cal-empty">拖入截图，或上传 PNG、JPG、WEBP</p>
+        <p class="ui-cal-empty" id="ui-cal-empty">拖入截图、按 Ctrl+V 粘贴剪贴板图片，或上传 PNG、JPG、WEBP</p>
         <div class="ui-cal-stage" id="ui-cal-stage" hidden>
           <img id="ui-cal-image" alt="校准用原始截图" draggable="false" hidden>
           <svg id="ui-cal-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -170,7 +199,10 @@
       <button type="button" class="btn" id="ui-cal-reset" disabled>恢复默认</button>
     </div>
     <p class="ui-cal-status" id="ui-cal-status" role="status" aria-live="polite" aria-atomic="true"></p>
-    <button type="button" class="btn btn-primary" id="ui-cal-save" disabled>保存校准配置</button>
+    <div class="ui-cal-actions">
+      <button type="button" class="btn" id="ui-cal-save-annotated" disabled>保存标注图</button>
+      <button type="button" class="btn btn-primary" id="ui-cal-save" disabled>保存校准配置</button>
+    </div>
   </footer>
 
   <dialog class="card ui-cal-dialog" id="ui-cal-dialog" aria-labelledby="ui-cal-dialog-title" aria-describedby="ui-cal-dialog-text">
@@ -194,6 +226,7 @@
     'upload': url_for('ui_calibration.upload'), 'match': url_for('ui_calibration.from_match'),
     'defaults': url_for('ui_calibration.defaults'), 'testField': url_for('ui_calibration.test_field'),
     'testAll': url_for('ui_calibration.test_all'), 'save': url_for('ui_calibration.save_profile'),
+    'saveAnnotated': url_for('ui_calibration.save_annotated'),
     'autoCalibrate': url_for('ui_calibration.auto_calibrate'), 'recalibrateField': url_for('ui_calibration.recalibrate_field'),
     'reset': url_for('ui_calibration.reset_profile'), 'import': url_for('ui_calibration.import_profile'),
     'export': url_for('ui_calibration.export_profile', profile_id='__profile__')

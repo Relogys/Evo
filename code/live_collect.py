@@ -219,9 +219,9 @@ class SummaryWatcher:
         overrides, size, aspect = None, frame.shape[1::-1], layout.game_aspect()
         if self.roi_resolver is not None:
             resolved = self.roi_resolver.resolve_summary(size, self.cfg["language"], aspect, layout.bars(), cfg=self.cfg)
-            # 先用官方区域读，几秒还没读全再换校准过的区域；玩家自己保存的校准反过来，先用他的
-            calibrated = resolved.active and (not self.roi_resolver.official_first
-                                              or resolved.user_saved != visit["stuck"])
+            # 默认先读官方区域。向导期间或玩家主动保存过区域时，先试校准框。
+            prefer_calibrated = resolved.user_saved or self.roi_resolver.guided_calibration_active
+            calibrated = resolved.active and (not self.roi_resolver.official_first or prefer_calibrated != visit["stuck"])
             overrides = resolved.field_rois if calibrated else None
             roi_ids = resolved.profile_ids if calibrated else ()
             revision = self.roi_resolver.revision
@@ -1268,7 +1268,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 set_screen_roi(language, resolved, "xp_screen")
         if resolved is None:
             resolved = roi_resolver.resolve_xp(frame.shape[1::-1], language, ratio, bars)
-        other.xp_user_regions = resolved.user_saved or not roi_resolver.official_first
+        other.xp_user_regions = (resolved.user_saved or not roi_resolver.official_first
+                                 or roi_resolver.guided_calibration_active)
         return resolved.field_rois or None
 
     def note_official(page, frame, success=True):
@@ -1479,9 +1480,9 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                     watched_geometry = layout.game_aspect(), layout.bars()
                     fitted = apply_fitted_geometry(size)
                 game_ratio, bars = layout.game_aspect(), layout.bars()
-                environment = frame.shape[:2], game_ratio, bars
-                if not in_match.active and (refresh_rois or environment != roi_environment):
-                    refresh_rois, roi_environment = False, environment
+                current_roi_environment = frame.shape[:2], game_ratio, bars, roi_resolver.guided_calibration_active
+                if not in_match.active and (refresh_rois or current_roi_environment != roi_environment):
+                    refresh_rois, roi_environment = False, current_roi_environment
                     # 自动识别语言时，各语言分别用自己的区域比轮廓、读关键字。
                     for candidate in detector.detectors:
                         cfg = summary.cfg if candidate == lang else None
@@ -1492,7 +1493,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                         set_screen_roi(candidate, roi_resolver.resolve_xp(size, candidate, game_ratio, bars), "xp_screen")
                     hud_resolved = roi_resolver.resolve_hud(size, lang, game_ratio, bars)
                     hud.field_rois, hud_profiles = hud_resolved.field_rois, hud_resolved.profile_ids
-                elif in_match.active and environment != roi_environment and screen_rois:
+                elif in_match.active and current_roi_environment != roi_environment and screen_rois:
                     # 尺寸改变时先沿用官方区，离开对局后再读配置仓库。
                     hud.field_rois, hud_profiles = {}, ()
                     for candidate in screen_rois:
@@ -1545,7 +1546,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                         if calibrated is not None:
                             set_screen_roi(lang, calibrated, "lobby_screen")
                             lobby_rois = calibrated.field_rois
-                            lobby.user_regions = calibrated.user_saved or not roi_resolver.official_first
+                            lobby.user_regions = (calibrated.user_saved or not roi_resolver.official_first
+                                                  or roi_resolver.guided_calibration_active)
                 if screen is not None or in_match.active or sampled_hud or seasons.on or packs.active:
                     live_cal.reset_page_probe_baseline()
                 if in_match.active or sampled_hud:
@@ -1601,7 +1603,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 if screen == "lobby" and not in_match.active and lobby_rois is None and not lobby.done:
                     lobby_resolved = roi_resolver.resolve_lobby(size, lang, game_ratio, bars)
                     lobby_rois = lobby_resolved.field_rois or None
-                    lobby.user_regions = lobby_resolved.user_saved or not roi_resolver.official_first
+                    lobby.user_regions = (lobby_resolved.user_saved or not roi_resolver.official_first
+                                          or roi_resolver.guided_calibration_active)
                 lobby.update(screen, frame, now, field_rois=lobby_rois)
                 slow.lap("大厅")
                 if seasons.on and feed.fresh:

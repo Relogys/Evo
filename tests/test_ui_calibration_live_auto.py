@@ -97,6 +97,54 @@ class LiveAutoTests(unittest.TestCase):
     def test_collect_uses_first_summary_rois_immediately(self):
         self.check_collect_first_summary("summary", "16:9")
 
+    def test_guided_calibration_enables_official_frames_and_resolution_changes(self):
+        first, second = (np.full((*size[::-1], 3), 38, np.uint8) for size in (HD, QHD))
+        resolver = RoiResolver(self.store, official_first=True)
+        clock = Mock(return_value=0.0)
+        manager = LiveCalibrationManager(self.store, resolver, state_path=self.state_path, clock=clock)
+        saved = self.store.save(mock_summary(first, language="en").profile)
+        original = saved.read_bytes()
+        aspect = 16 / 9
+
+        def observe(frame):
+            return manager.on_frame(frame, language="en", aspect=aspect, inspect_video_config=False)
+
+        observe(first)
+        resolver.note_official("summary", HD, aspect, True)
+        self.assertFalse(resolver.resolve_summary(HD, "en", aspect).active)
+        self.assertFalse(manager._may_calibrate("summary", HD, aspect, recognized=True))
+
+        state.set_guided_calibration(True, self.state_path)
+        self.assertFalse(observe(first)["guided_calibration_active"])
+        clock.return_value = 2.0
+        self.assertTrue(observe(first)["guided_calibration_active"])
+        self.assertTrue(resolver.resolve_summary(HD, "en", aspect).active)
+        for page in ("lobby", "summary", "xp", "hud", "pack"):
+            self.assertTrue(manager._may_calibrate(page, HD, aspect, recognized=True), page)
+        changed = observe(second)
+        self.assertTrue(changed["resolution_changed"])
+        self.assertEqual(changed["last_screen_size"], list(QHD))
+        with patch.object(auto_calibrate, "auto_calibrate_summary", side_effect=mock_summary):
+            result = manager.maybe_calibrate_summary(second, screen="summary", in_match=False, language="en")
+        self.assertTrue(result.active)
+        self.assertEqual(saved.read_bytes(), original)
+        self.assertEqual(resolver.health.official_failures("summary", HD, aspect), 0)
+        restarted = LiveCalibrationManager(self.store, RoiResolver(self.store, official_first=True),
+                                           state_path=self.state_path)
+        self.assertTrue(restarted.resolver.guided_calibration_active)
+
+        profile = next(p for p in self.store.list_profiles("summary") if p.resolution == QHD)
+        for _ in range(3):
+            resolver.record_result((profile.profile_id,), False)
+        self.assertFalse(resolver.resolve_summary(QHD, "en", aspect).active)
+        self.assertFalse(manager._may_calibrate("summary", QHD, aspect, recognized=True))
+        state.set_guided_calibration(False, self.state_path)
+        clock.return_value = 4.0
+        self.assertFalse(observe(second)["guided_calibration_active"])
+        self.assertFalse(resolver.resolve_summary(HD, "en", aspect).active)
+        self.assertFalse(manager._may_calibrate("pack", HD, aspect))
+        self.assertEqual(saved.read_bytes(), original)
+
     def test_collect_reclassifies_squad_out_and_records_first_summary(self):
         self.check_collect_first_summary("squad_out", "4:3")
 

@@ -330,6 +330,7 @@ class RoiResolver:
     def __init__(self, store=None, *, official_first=False, check_seconds=0.0, clock=time.monotonic):
         self.store = ProfileStore() if store is None else store
         self.official_first, self.check_seconds, self.clock = official_first, check_seconds, clock
+        self.guided_calibration_active = False
         self.health = CalibrationHealth(self.store.root)
         self._revision = None
         self._checked = None  # 上次看配置文件夹：（时刻, 那时仓库自己写过几次）
@@ -371,14 +372,18 @@ class RoiResolver:
     def official_fails(self, page, size, aspect) -> bool:
         return not self.official_first or official_regions_fail(self.health, page, size, aspect)
 
+    def auto_profiles_enabled(self, page, size, aspect) -> bool:
+        """向导期间允许使用已验证区域，官方区域的健康记录继续独立维护。"""
+        return self.guided_calibration_active or self.official_fails(page, size, aspect)
+
     def note_official(self, page, size, aspect, success):
         """记录程序用官方区域读了一次这个画面：读出来没有。"""
         if self.official_first:
             self.health.note_official(page, size, aspect, success)
 
     def may_calibrate(self, page, size, aspect) -> bool:
-        """要不要自动校准这个画面：官方区域读不出来，而且没有停用的配置（再校准多半还是一样的）。"""
-        if not self.official_fails(page, size, aspect):
+        """向导开启或官方区域读不出来时才校准，已有停用配置时仍等玩家确认。"""
+        if not self.auto_profiles_enabled(page, size, aspect):
             return False
         return not self.suspended_profiles or not any(
             p.profile_id in self.suspended_profiles and p.page_type == page and p.resolution == tuple(size)
@@ -410,7 +415,7 @@ class RoiResolver:
             if not matches_environment(profile, page_type, resolution, language, aspect, bars, fingerprint):
                 continue
             user_saved = is_user_calibration(profile)
-            if not user_saved and not self.official_fails(page_type, resolution, aspect):
+            if not user_saved and not self.auto_profiles_enabled(page_type, resolution, aspect):
                 continue
             contributed = False
             for name, field_cal in profile.fields.items():
