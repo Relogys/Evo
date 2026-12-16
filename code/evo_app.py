@@ -70,6 +70,7 @@ APP_NAME = "Evo"
 _INSTANCE_TAG = hashlib.sha1(str(DATA_DIR).lower().encode("utf-8")).hexdigest()[:12]
 MUTEX_NAME = f"Local\\EvoTracker-{_INSTANCE_TAG}"
 RETRY_AFTER_ERROR = 60  # 记录出错后，至少等这么多秒再重新开始，免得反复出错
+COLLECT_EXIT_WAIT = 100  # 记录子进程存战绩、合成录像。更新和搬家最多等旧 Evo 120 秒
 PANEL_PORTS = range(5000, 5020)
 
 
@@ -122,6 +123,9 @@ _k32.SetEvent.argtypes = _k32.CloseHandle.argtypes = [ctypes.c_void_p]
 _k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
 _user32 = ctypes.WinDLL("user32")
 _user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+_user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_user32.PostThreadMessageW.restype = wintypes.BOOL
+WM_QUIT = 0x0012
 
 
 def ask_running_evo_to_show():
@@ -467,7 +471,10 @@ class Recorder:
         self._quit.set()
         self._wake.set()
         if self._loop_thread is not None:
-            self._loop_thread.join(timeout=60)
+            # 外层不能比 _stop_collect 先结束，否则主进程退出时会提前杀掉正在合成录像的子进程。
+            self._loop_thread.join(timeout=COLLECT_EXIT_WAIT + 5)
+            if self._loop_thread.is_alive():
+                self.log("退出时等待记录线程超时，继续关闭面板")
 
     def _recording(self):
         return self._proc is not None and self._proc.is_alive()
@@ -548,9 +555,9 @@ class Recorder:
             # 这里要真等到 300 秒，安装会被判超时。所以改成 100 秒：比原来的 60 秒多留 40 秒给合成和剪辑，
             # 又不越过 120 秒那条线。要真想等满子程序的 300 秒，得先把 OLD_EXIT_WAIT 一起调大——
             # 那会让"点安装要等好几分钟"，是产品决定，留给维护者定
-            self._proc.join(timeout=100)
+            self._proc.join(timeout=COLLECT_EXIT_WAIT)
             if self._proc.is_alive():
-                self.log("记录子程序 100 秒内没有停下（可能还在转 MP4 或剪高光），强制结束")
+                self.log(f"记录子程序 {COLLECT_EXIT_WAIT} 秒内没有停下（可能还在转 MP4 或剪高光），强制结束")
                 self._proc.terminate()
 
     def _set_state(self, state):
@@ -752,6 +759,69 @@ def check_images(paths, log):
 
 # ---------- 托盘 ----------
 
+class TrayShutdown:
+    """托盘、更新和搬家共用一次退出。Win32 菜单回调只发起退出，不能在消息循环里等子进程。"""
+
+    CLEANUP_WAIT = COLLECT_EXIT_WAIT + 10
+    STOP_WAIT = 3
+    QUIT_WAIT = 3
+
+    def __init__(self, icon, recorder, panel, wake, logger):
+        self.icon, self.recorder, self.panel = icon, recorder, panel
+        self.wake, self.logger = wake, logger
+        self.stopping = threading.Event()
+        self._lock = threading.Lock()
+        self._can_exit = threading.Event()  # 收尾完成，或已等到上限
+        self._loop_done = threading.Event()
+        self._tray_thread = threading.get_native_id()  # main 里创建，和 icon.run 在同一个线程
+
+    def request(self, reason):
+        with self._lock:
+            if self.stopping.is_set():
+                return
+            self.stopping.set()
+        threading.Thread(target=self._watch, name="exit-watch", daemon=True).start()
+        threading.Thread(target=self._close, args=(reason,), name="exit-cleanup", daemon=True).start()
+
+    def _close(self, reason):
+        self.logger.info(reason)
+        self.wake.set()  # 读公告的线程在等它，不用等满半小时
+        try:
+            self.icon.visible = False  # 收尾期间不再弹出右键菜单
+        except Exception:
+            self.logger.exception("退出时隐藏托盘图标失败")
+        for name, close in (("停止记录", self.recorder.quit), ("关闭面板", self.panel.close)):
+            try:
+                close()
+            except Exception:
+                self.logger.exception("退出时%s失败", name)
+        self._can_exit.set()
+        if not self._loop_done.is_set():
+            try:
+                self.icon.stop()
+            except Exception:
+                self.logger.exception("退出时停止托盘消息循环失败")
+
+    def _watch(self):
+        # stop 可能阻塞，也可能已经把 _running 置 False 却没退出。只认 icon.run 实际返回。
+        if not self._can_exit.wait(self.CLEANUP_WAIT):
+            self.logger.error("退出收尾超过 %s 秒，停止等待", self.CLEANUP_WAIT)
+            self._can_exit.set()
+        if self._loop_done.wait(self.STOP_WAIT):
+            return
+        self.logger.warning("托盘消息循环未退出，向托盘线程发送 WM_QUIT")
+        if not _user32.PostThreadMessageW(self._tray_thread, WM_QUIT, 0, 0):
+            self.logger.error("向托盘线程发送 WM_QUIT 失败")
+        if not self._loop_done.wait(self.QUIT_WAIT):
+            self.logger.error("托盘消息循环仍未退出，强制结束 Evo")
+            os._exit(1)
+
+    def loop_finished(self):
+        self._loop_done.set()
+        if self.stopping.is_set():
+            self._can_exit.wait(self.CLEANUP_WAIT)  # 系统提前结束了消息循环时，也要留时间给录像收尾
+
+
 def main():
     multiprocessing.freeze_support()  # 打包成 exe 后，子程序要靠这一行才能正常启动
     parser = argparse.ArgumentParser(description="Evo：托盘图标 + 后台自动记录")
@@ -834,7 +904,7 @@ def main():
 
     def window_closed():
         """第一次关掉窗口时提示一下：Evo 没有退出，还在托盘里。只提示这一次。"""
-        if not app_settings.get("tray_tip_shown"):
+        if not shutdown.stopping.is_set() and not app_settings.get("tray_tip_shown"):
             icon.notify("Evo 还在后台运行，打游戏时会自动记录。右键托盘图标可以退出。", APP_NAME)
             app_settings.set_value("tray_tip_shown", True)
             log("第一次关掉窗口：已提示 Evo 还在后台运行")
@@ -842,6 +912,8 @@ def main():
     panel = PanelServer(log, on_window_closed=window_closed)
 
     def refresh():
+        if shutdown.stopping.is_set():
+            return
         state = recorder.state
         text = tips[state] + (f"（已记 {recorder.saved} 局）" if recorder.saved else "")
         icon.icon = icons[state]
@@ -851,32 +923,29 @@ def main():
     recorder = Recorder(log, game_names=set(args.game), check_seconds=args.check_seconds, on_change=refresh)
 
     def toggle_pause(_icon, _item):
-        recorder.toggle_pause()
+        if not shutdown.stopping.is_set():
+            recorder.toggle_pause()
 
-    stop_update_checker = threading.Event()
     import notice_check
 
+    shutdown = TrayShutdown(icon, recorder, panel, notice_check.wake, logger)
+    stop_update_checker = shutdown.stopping
+
     def show_window():
+        if shutdown.stopping.is_set():
+            return
         notice_check.wake.set()  # 上次读公告过了 5 分钟就再读一次
         panel.open()
 
-    def shut_down(reason):
-        log(reason)
-        stop_update_checker.set()
-        notice_check.wake.set()  # 读公告的线程在等它，不用等满半小时
-        recorder.quit()
-        panel.close()
-        icon.stop()
-
     def quit_app(_icon, _item):  # 托盘菜单的"退出"（pystray 只接受 0–2 个参数的函数）
-        shut_down("正在退出……")
+        shutdown.request("正在退出……")
 
     # 一键更新：Apex 开着时不能安装；安装时新版本跑起来以后，让托盘程序像点了"退出"一样退出
     updater.connect(game_running=lambda: game_running(recorder.game_names),
-                    quit_app=lambda: shut_down("一键更新：新版本已经开始安装，正在退出……"), log=log)
+                    quit_app=lambda: shutdown.request("一键更新：新版本已经开始安装，正在退出……"), log=log)
     # 搬数据文件夹：Apex 开着时不搬；搬的时候按住记录；搬好后打开新的 Evo，自己像点了"退出"一样退出
     data_move.connect(game_running=lambda: game_running(recorder.game_names), hold=recorder.hold,
-                      quit_app=lambda: shut_down("数据文件夹搬好了，正在退出，新位置的 Evo 马上打开……"),
+                      quit_app=lambda: shutdown.request("数据文件夹搬好了，正在退出，新位置的 Evo 马上打开……"),
                       relaunch=data_move.relaunch)
 
     icon.menu = pystray.Menu(
@@ -889,10 +958,14 @@ def main():
     def setup(ic):
         try:
             ic.visible = True
+            if shutdown.stopping.is_set():
+                return
             recorder.start()
             listen_for_show(show_window)  # 再次双击 Evo 时弹出窗口
-            if not args.background:
+            if not args.background and not shutdown.stopping.is_set():
                 panel.open(window=not args.no_window)  # 先弹出窗口，其余低优后台检查随后并行启动
+            if shutdown.stopping.is_set():
+                return
             start_update_checker(log, icon.notify, stop_update_checker,  # 用户同意了才联网检查新版本
                                  UPDATE_FIRST_DELAY_BACKGROUND if args.background else UPDATE_FIRST_DELAY)
             start_notice_checker(log, icon.notify, stop_update_checker,  # 公告：和检查新版本共用一个开关
@@ -929,7 +1002,10 @@ def main():
 
     if not args.background:
         panel.warm()
-    icon.run(setup=setup)
+    try:
+        icon.run(setup=setup)
+    finally:
+        shutdown.loop_finished()
     log("Evo 已退出")
 
 
