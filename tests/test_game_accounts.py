@@ -1050,13 +1050,17 @@ def cloud_merge_same_game_checks(out, folder):
         packs = {a["name"]: pack_storage.pack_summary(conn, account_id=a["id"])["spark_count"] for a in storage.accounts(conn)}
     out["升级时小号的开箱不归给大号 没认出名字的照旧归唯一的号"] = packs == {"Main": 105, "Smurf": 40}
 
-    # 记录程序刚启动、还没读到名字，有两个号：在大厅打开上一局的经验值页，要找得到上一局
+    # 记录程序刚启动、还没读到名字，有两个号：严格模式不盲认，大厅重开经验值页放宽后仍找得到上一局
     with closing(storage.connect(folder / "last_match_two.db")) as conn:
         _match(conn, "Alpha", "2026-12-10 10:00:00")
         _match(conn, "Beta", "2026-12-10 11:00:00")
         storage.accounts(conn)
-        last = post_match.PostMatch(conn, log=lambda *_: None)._last_match(datetime(2026, 12, 10, 11, 5))
-        out["两个号 刚启动还没读到名字 也找得到上一局"] = last is not None and last["player_name"] == "Beta"
+        pm = post_match.PostMatch(conn, log=lambda *_: None)
+        strict = pm._last_match(datetime(2026, 12, 10, 11, 5))
+        last = pm._last_match(datetime(2026, 12, 10, 11, 5), unknown_name_ok=True)
+        out["两个号 刚启动还没读到名字 也找得到上一局"] = (
+            strict is None and last is not None and last["player_name"] == "Beta"
+        )
 
 
 def main():

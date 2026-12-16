@@ -37,6 +37,23 @@ MATE_NAME_DELAY = 2.0
 AFTER_END_SECONDS = 60  # 结算以后这么久之内又看到自己的界面（拿冠军后还能跑几秒），不算新的一局
 
 
+REVERIFY_EVERY = 60  # 认准传奇以后，每这么多次仍整张比一遍：单张比对万一认错就退回整张（2026-12-07）
+_NOT_GIVEN = object()  # update() 没收到采集循环算好的自己的传奇（和"算出来是 None"区分开）
+
+
+def reverify(hud, frame, legend, full_scan, due, own=_NOT_GIVEN):
+    """单张比对的安全垫（2026-12-07）：到点了就整张比一遍。
+
+    返回 (整张比对的结论, 要不要退回整张, 是否真的比了)。
+    没认准传奇（legend 是 None）、已经退回整张了、或者还没到点，都不比，返回 (None, False, False)。
+    """
+    if legend is None or full_scan or not due:
+        return None, False, False
+    full = hud.own_legend(frame)
+    expected = legend if own is _NOT_GIVEN else own
+    return full, full != expected, True
+
+
 class InMatchWatcher:
     VOTES = 2  # 同一个传奇认出这么多次才算数
 
@@ -58,6 +75,7 @@ class InMatchWatcher:
         top = hud.cfg["top_right"]
         self.keep = top["keep"]
         self.checks = 0  # 看了几次左下角（统计用）
+        self.full_scan = False  # 单张比对和整张比对打架过：这一局都退回整张比
         self.name_reads = 0  # 一局结束时读了几次自己的名字（统计用）
         self.top_reads = 0  # 一局结束时读了几块右上角（统计用）
         self.saw_game = False  # 这一张上认出了自己的界面或观战（记录程序看"很久没看到游戏"用，见 live_collect.NoGameWatch）
@@ -71,6 +89,7 @@ class InMatchWatcher:
         self.dead_at = None  # 成盒的时间（被复活后清掉）
         self.spectated = {}  # 成盒以后观战的人用的传奇（编号 → 次数）：是队友 = 队友还活着；不是 = 自己是最后一个
         self.votes, self.legend = {}, None
+        self.full_scan = False
         self.mate_votes = [{}, {}]
         self.mates = [None, None]  # 两名队友的传奇（编号）
         self.mate_names = [[], []]  # 两名队友的名字那一条（最多 3 块）
@@ -94,7 +113,12 @@ class InMatchWatcher:
     def pending(self):
         return self.started is not None and not self.done
 
-    def update(self, screen, frame, now, *, own_legend=None):
+    @property
+    def locked_legend(self):
+        return self.legend if self.pending and not self.full_scan else None
+
+    def update(self, screen, frame, now, *, own_legend=_NOT_GIVEN):
+        """own_legend：采集循环在同一帧上已经认出来的自己的传奇（live_collect 传；不给就自己认）。"""
         self.saw_game = False
         if screen == "match_start":
             # 新的一局：上一局已经交完；或者手上的数据不是这一局的（靶场里的、自己已经成盒、看到自己的界面已经很久）。
@@ -120,7 +144,18 @@ class InMatchWatcher:
         if screen is not None:
             return
         self.checks += 1
-        own = own_legend or self.hud.own_legend(frame)
+        only = self.locked_legend
+        # 采集循环已经在同一帧上认过自己的传奇（live_collect：认准以后只比一张），就直接用它的结论，
+        # 不在这里再比一遍（整张比对 1.8 ms，对局中每 0.3 秒一张）；直接调用 update() 的地方照旧自己认
+        own = self.hud.own_legend(frame, only=only) if own_legend is _NOT_GIVEN else own_legend
+        # 单张比对的安全垫（2026-12-07）：到点了就整张比一遍，和单张的结论不一样就退回整张
+        full, disagree, compared = reverify(self.hud, frame, only, self.full_scan,
+                                            self.checks % REVERIFY_EVERY == 0, own=own)
+        if compared:
+            if disagree:
+                self.full_scan = True
+                self.log(f"[{now:%H:%M:%S}] 对局中：只比一张给的是 {own}、整张比对给的是 {full}，改回整张比对")
+            own = full
         if own is None:
             if self.pending and self.hud.spectating(frame):
                 self.saw_game = True

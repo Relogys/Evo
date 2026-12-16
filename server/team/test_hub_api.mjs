@@ -494,3 +494,93 @@ const FULL_MAINTAINER = { login: "bob-maint", name: "Bob Maintainer", role: "mai
     rWaitUntil.status === 200 && waitUntilPromises.length === 1 && stillPresentOnReturn && deletedAfterWaitUntil,
   );
 }
+
+// ---------- 10. Streaming Body Size Cap ----------
+{
+  const makeOversizedStreamRequest = (extraHeaders = {}) => {
+    let chunksPulled = 0;
+    let bytesPulled = 0;
+    let cancelled = false;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (chunksPulled >= 16) {
+          controller.close();
+          return;
+        }
+        chunksPulled += 1;
+        bytesPulled += 65536;
+        controller.enqueue(new Uint8Array(65536).fill(0x61));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const req = new Request(`${ORIGIN}/api/hub/overview`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Hub-Ts": String(Math.floor(now / 1000)),
+        "X-Hub-Nonce": `cap-stream-nonce-${String(nonceSeq++).padStart(6, "0")}`,
+        "X-Hub-Actor": b64url(JSON.stringify({ login: "probe", role: "viewer", scopes: [] })),
+        "X-Hub-Sig": "0".repeat(64),
+        ...extraHeaders,
+      },
+      body: stream,
+      duplex: "half",
+    });
+    return { req, stats: () => ({ chunksPulled, bytesPulled, cancelled }) };
+  };
+
+  const chunked = makeOversizedStreamRequest();
+  const resChunked = await handle(chunked.req, env, now);
+  const jsonChunked = await resChunked.json();
+  const stChunked = chunked.stats();
+  check(
+    `oversized chunked stream rejected early without full buffering (status=${resChunked.status}, bytesPulled=${stChunked.bytesPulled}, cancelled=${stChunked.cancelled})`,
+    resChunked.status === 400 && jsonChunked?.error === "提交的内容太长了"
+    && stChunked.bytesPulled <= 393216 && stChunked.cancelled === true,
+  );
+
+  const explicitLen = makeOversizedStreamRequest({ "Content-Length": String(1024 * 1024) });
+  const resExplicit = await handle(explicitLen.req, env, now);
+  const jsonExplicit = await resExplicit.json();
+  const stExplicit = explicitLen.stats();
+  check(
+    `oversized explicit Content-Length stream cancelled immediately (status=${resExplicit.status}, bytesPulled=${stExplicit.bytesPulled}, cancelled=${stExplicit.cancelled})`,
+    resExplicit.status === 400 && jsonExplicit?.error === "提交的内容太长了"
+    && stExplicit.bytesPulled <= 65536 && stExplicit.cancelled === true,
+  );
+
+  // Exact 256 KiB boundary succeeds; 256 KiB + 1 byte is rejected
+  const MAX_BODY = 256 * 1024;
+  const noticeActor = { login: "noticer", name: "Notice Admin", role: "writer", scopes: ["notices:write"] };
+  const baseStr = JSON.stringify({ level: "info", text: "Boundary ok", pad: "" });
+  const padLen = MAX_BODY - new TextEncoder().encode(baseStr).byteLength;
+  const exactPayload = JSON.stringify({ level: "info", text: "Boundary ok", pad: "a".repeat(padLen) });
+  check("exact boundary payload is 256 KiB", new TextEncoder().encode(exactPayload).byteLength === MAX_BODY);
+
+  const rExact = await callHub({
+    method: "POST",
+    path: "/api/hub/notices/preview",
+    actor: noticeActor,
+    body: exactPayload,
+    headers: { "Content-Type": "application/json" },
+  });
+  check(
+    `exact 256 KiB signed POST succeeds (status=${rExact.status}, ok=${rExact.json?.ok})`,
+    rExact.status === 200 && rExact.json?.ok === true && rExact.json?.notice?.text === "Boundary ok",
+  );
+
+  const overOnePayload = JSON.stringify({ level: "info", text: "Boundary ok", pad: "a".repeat(padLen + 1) });
+  const rOverOne = await callHub({
+    method: "POST",
+    path: "/api/hub/notices/preview",
+    actor: noticeActor,
+    body: overOnePayload,
+    headers: { "Content-Type": "application/json" },
+  });
+  check(
+    `256 KiB + 1 byte POST rejected (status=${rOverOne.status}, error=${rOverOne.json?.error})`,
+    rOverOne.status === 400 && rOverOne.json?.error === "提交的内容太长了",
+  );
+}

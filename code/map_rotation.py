@@ -25,6 +25,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime
 
 import app_settings
@@ -48,6 +49,7 @@ FILL = RULES["fill"]  # 补战绩里没认出的地图：哪些模式、往前�
 # 能补进战绩的地图名：和开局画面读出来的是同一份（config/match_start.json），轮换里的小地图、查不到译名的不补
 MATCH_MAPS = frozenset(json.loads((CONFIG_DIR / "match_start.json").read_text(encoding="utf-8"))["maps"])
 _lock = threading.Lock()  # 页面打开时的自动下载和倒计时到点时的下载可能同时来，一次只下载一个
+_inflight = None
 
 
 def enabled():
@@ -141,9 +143,22 @@ def cached():
 
 def fetch(now=None):
     """下载一次轮换，存进数据文件夹。关着时不联网。返回 {"ok", "error"}。now：电脑现在的时间（秒，测试用）。"""
+    global _inflight
     if not enabled():
         return {"ok": False, "error": "没有打开"}
     with _lock:
+        flight = _inflight
+        leader = flight is None
+        if leader:
+            # 此处有意为之 锁内仅登记在途槽位并立即放锁
+            flight = {"event": threading.Event(), "result": None}
+            _inflight = flight
+    if not leader:
+        flight["event"].wait()
+        return dict(flight["result"])
+    result = None
+    temp = None
+    try:
         url = f"{telemetry.STATS_URL}/v1/maps"
 
         def primary():
@@ -167,24 +182,44 @@ def fetch(now=None):
             body, _via, age = net_route.get("maps", primary, official=telemetry.STATS_URL == telemetry.DEFAULT_STATS_URL)
             answer = json.loads(body.decode("utf-8"))
         except urllib.error.HTTPError as e:
-            return {"ok": False, "error": f"服务器暂时取不到（{e.code}）"}
+            result = {"ok": False, "error": f"服务器暂时取不到（{e.code}）"}
+            return dict(result)
         except (ValueError, EOFError, gzip.BadGzipFile):
-            return {"ok": False, "error": "服务器的回答格式不对"}
+            result = {"ok": False, "error": "服务器的回答格式不对"}
+            return dict(result)
         except OSError as e:
-            return {"ok": False, "error": f"连不上服务器（{net_route.describe(e)}）"}
+            result = {"ok": False, "error": f"连不上服务器（{net_route.describe(e)}）"}
+            return dict(result)
         modes = _modes(answer.get("modes")) if isinstance(answer, dict) and answer.get("v") == FORMAT else None
         server_now = answer.get("now") if isinstance(answer, dict) else None
         if not modes or not isinstance(server_now, (int, float)):
-            return {"ok": False, "error": "服务器的回答格式不对"}
+            result = {"ok": False, "error": "服务器的回答格式不对"}
+            return dict(result)
         server_now += age  # 备用线路存着的回答里的"现在"是取到那时的
         local_now = time.time() if now is None else now
         data = {"fetched_at": datetime.fromtimestamp(local_now).strftime("%Y-%m-%d %H:%M:%S"),
                 "offset": round(server_now - local_now), "modes": modes, "schedule": _schedule(answer.get("schedule"))}
         CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        temp = CACHE_PATH.with_name(f"{CACHE_PATH.name}.{os.getpid()}.tmp")  # 面板和记录程序可能同时写
+        temp = CACHE_PATH.with_name(f"{CACHE_PATH.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
         temp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(temp, CACHE_PATH)
-        return {"ok": True, "error": None}
+        temp = None
+        result = {"ok": True, "error": None}
+        return dict(result)
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if result is None:
+            # 此处有意为之 异常兜底唤醒全部等待线程 防止死锁
+            result = {"ok": False, "error": "获取数据失败"}
+        flight["result"] = result
+        with _lock:
+            if _inflight is flight:
+                _inflight = None
+        flight["event"].set()
 
 
 # ---------- 页面上显示的 ----------

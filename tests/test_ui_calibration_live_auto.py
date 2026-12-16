@@ -199,7 +199,7 @@ class LiveAutoTests(unittest.TestCase):
                 patch.object(screens.GameScreens, "detect", lambda *args: {
                     "开局": "match_start", "出局": "squad_out", "大厅": "lobby"}.get(FakeCamera.showing)),
                 patch.object(live_collect, "read_match_start", return_value={"mode": "ranked", "map": None, "raw_map": ""}),
-                patch.object(live_collect.Hud, "own_legend", lambda hud, frame: key if hud.field_rois else None),
+                patch.object(live_collect.Hud, "own_legend", lambda hud, frame, only=None: key if hud.field_rois else None),
                 patch.object(live_collect.Hud, "mate_legends", return_value=[key, None]),
                 patch.object(live_collect.Hud, "own_name_snip", return_value="Player"),
                 patch.object(live_collect.Hud, "mate_name_snip", return_value="Teammate"),
@@ -250,7 +250,7 @@ class LiveAutoTests(unittest.TestCase):
         first_summary_box = []
         record_summary = live_collect.read_summary
 
-        def detect(detector, image):
+        def detect(detector, image, skip=None):
             return {"开局": "match_start", "总结候选": initial_screen, "总结": "summary",
                     "大厅": "lobby"}.get(FakeCamera.showing)
 
@@ -416,7 +416,7 @@ class LiveAutoTests(unittest.TestCase):
         _, description = game_aspect.from_video_config(video)
         remembered = {f"自动检测（{description}）|2560×1440": {"aspect": 4 / 3, "seen": "大厅", "at": "2026-12-09"}}
 
-        def check(detector, _frame):
+        def check(detector, _frame, skip=None):
             self.assertEqual(layout.game_aspect(), 16 / 11)
             self.assertNotIn("summary", detector.detectors["en"].roi_overrides)
             return "squad_out"
@@ -499,7 +499,7 @@ class LiveAutoTests(unittest.TestCase):
             return lambda *args, **kwargs: result if FakeCamera.showing == label else SimpleNamespace(
                 mode="assisted", profile=None)
 
-        def detect(detector, image):
+        def detect(detector, image, skip=None):
             if FakeCamera.showing == "开局" and layout.game_aspect() == ratio:
                 return "match_start"
             return None

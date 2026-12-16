@@ -141,7 +141,7 @@ class HudCalibrationTests(unittest.TestCase):
                 np.testing.assert_array_equal(frame, manager._hud_last_frame.restore())
                 self.assertTrue(store.list_profiles("hud")[0].verified)
                 self.assertEqual(field_rois, manager.resolver.resolve_hud(self.size, aspect=16 / 9).field_rois)
-                self.assertIsNotNone(hud.own_legend(frame, field_rois))
+                self.assertIsNotNone(hud.own_legend(frame, field_rois=field_rois))
                 self.assertEqual(hud.read_top(hud.top_snip(frame, field_rois))[0]["squads_left"], 8)
 
             def calibrate(frames, **opts):

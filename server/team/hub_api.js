@@ -1,6 +1,7 @@
 // Signed JSON API for external hub integration (/api/hub/*).
 // Stateless HMAC-SHA256 request authentication with timestamp, nonce replay protection, and scoped actor model.
 
+import { readCappedBytes } from "../relay/body.js";
 import { Refuse } from "./auth.js";
 import {
   addEvent, addPlayer, deleteEvent, deletePlayer, events, forgetRooms, importEventRows, importPlayerRows,
@@ -219,9 +220,9 @@ async function verifyRequest(request, env, url, now, ctx = null) {
   }
 
   const rawBody = request.method === "GET" || request.method === "HEAD"
-    ? new ArrayBuffer(0)
-    : await request.arrayBuffer();
-  if (rawBody.byteLength > MAX_BODY_BYTES) {
+    ? new Uint8Array(0)
+    : await readCappedBytes(request, MAX_BODY_BYTES);
+  if (rawBody === null) {
     throw new Refuse("提交的内容太长了");
   }
 

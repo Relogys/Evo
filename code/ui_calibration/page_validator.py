@@ -101,7 +101,7 @@ def _hud(engine, frame, language, rois, requested):
     if spectate or knocked:
         return values, optional, ["请用存活时的截图核对对局识别框"]
 
-    values["hud_own_legend"] = True if hud.own_legend(frame, rois) is not None else None
+    values["hud_own_legend"] = True if hud.own_legend(frame, field_rois=rois) is not None else None
     if "hud_own_name" in requested:
         name = game_lang.load("player_name.json", language)["places"]["hud"]
         values["hud_own_name"] = hud.read_name(hud.own_name_snip(frame, name["roi"], name.get("anchor"), rois))

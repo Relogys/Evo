@@ -71,9 +71,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     requests = []  # 收到的请求：(路径, 请求头)
     status = 200
     body = json.dumps(answer()).encode("utf-8")
+    entered = None
+    release = None
 
     def do_GET(self):  # noqa: N802
         self.requests.append((self.path, dict(self.headers)))
+        entered, release = self.entered, self.release
+        if entered is not None:
+            entered.set()
+        if release is not None:
+            release.wait(10)
         data = self.body if self.status == 200 else b'{"ok": false, "error": "no key"}'
         self.send_response(self.status)
         self.send_header("Content-Type", "application/json")
@@ -229,6 +236,67 @@ def checks():
 
     schedule_checks(out, client, overview, refresh)
     fill_checks(out, client)
+
+    # ---- 并发刷新不持锁且合并请求 ----
+    entered, release = threading.Event(), threading.Event()
+    Handler.requests.clear()
+    Handler.entered, Handler.release = entered, release
+    lock_free = False
+    results = []
+    threads = []
+    try:
+        leader = threading.Thread(target=lambda: results.append(map_rotation.fetch()))
+        leader.start()
+        threads.append(leader)
+        if entered.wait(5):
+            lock_free = map_rotation._lock.acquire(blocking=False)
+            if lock_free:
+                map_rotation._lock.release()
+            for _ in range(3):
+                t = threading.Thread(target=lambda: results.append(map_rotation.fetch()))
+                t.start()
+                threads.append(t)
+            time.sleep(0.05)
+    finally:
+        release.set()
+        for t in threads:
+            t.join(5)
+        Handler.entered = Handler.release = None
+    tmps = list(map_rotation.CACHE_PATH.parent.glob(f"{map_rotation.CACHE_PATH.name}*.tmp"))
+    out["网络阻塞期间不持锁"] = lock_free
+    out["并发刷新合并为单次请求、返回独立副本且无临时文件残留"] = (
+        len(Handler.requests) == 1 and len(results) == 4
+        and all(r == {"ok": True, "error": None} for r in results)
+        and len({id(r) for r in results}) == 4 and not tmps)
+
+    saved_before = map_rotation.CACHE_PATH.read_text(encoding="utf-8")
+    entered, release = threading.Event(), threading.Event()
+    Handler.requests.clear()
+    Handler.status = 503
+    Handler.entered, Handler.release = entered, release
+    err_results = []
+    err_threads = []
+    try:
+        leader = threading.Thread(target=lambda: err_results.append(map_rotation.fetch()))
+        leader.start()
+        err_threads.append(leader)
+        if entered.wait(5):
+            for _ in range(3):
+                t = threading.Thread(target=lambda: err_results.append(map_rotation.fetch()))
+                t.start()
+                err_threads.append(t)
+            time.sleep(0.05)
+    finally:
+        release.set()
+        for t in err_threads:
+            t.join(5)
+        Handler.entered = Handler.release = None
+        Handler.status = 200
+    recovered = map_rotation.fetch()
+    out["并发异常不死锁、不覆盖有效缓存且后续刷新正常恢复"] = (
+        all(not t.is_alive() for t in err_threads) and len(Handler.requests) == 2
+        and len(err_results) == 4 and all(r["ok"] is False and "503" in r["error"] for r in err_results)
+        and map_rotation.CACHE_PATH.read_text(encoding="utf-8") == saved_before and recovered == {"ok": True, "error": None})
 
     # ---- 不要了、设置页的开关 ----
     settings = client.get("/settings").get_data(as_text=True)

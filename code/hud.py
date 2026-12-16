@@ -162,11 +162,20 @@ class Hud:
 
     # ---------- 只看外观、不用识别引擎 ----------
 
-    def own_legend(self, frame, field_rois=None):
-        """先排除观战，再认左下角自己的传奇（编号）；观战或认不出时返回 None。"""
+    def own_legend(self, frame, field_rois=None, *, only=None):
+        """先排除观战，再认左下角自己的传奇（编号）；观战或认不出时返回 None。
+
+        only：已经认准是哪位传奇时传进来，**只比那一张参照图**（2026-12-07 实测 28 张全比 1.8 ms、
+        只比一张 0.10 ms）。不传就照旧整张比较——第一次认、以及安全垫触发时都走这条。
+        """
         if self.spectating(frame, field_rois):
             return None
-        return self.legends.identify(frame, pixel_roi=self._roi("own_legend", field_rois))
+        templates = getattr(self.legends, "templates", None)
+        roi = self._roi("own_legend", field_rois)
+        # isinstance 检查：测试里 legends 被换成假的（templates 不是 dict）时照旧走整张比对
+        if only is not None and isinstance(templates, dict) and only in templates:
+            return self.legends.identify(frame, templates={only: self.legends.templates[only]}, pixel_roi=roi)
+        return self.legends.identify(frame, pixel_roi=roi)
 
     def knocked(self, frame, field_rois=None):
         """自己倒地了没有（左下角自己那一行的边框和名字变红）。只在认得出自己传奇的截图上问。"""

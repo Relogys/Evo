@@ -21,6 +21,7 @@ import os
 import threading
 import urllib.error
 import urllib.request
+import uuid
 from datetime import date, datetime, timedelta
 
 import game_lang
@@ -51,6 +52,7 @@ WEAPONS = game_lang.load("weapons.json")  # 武器的名字、只算第一次拿
 PEOPLE = (("place", "场均名次", 2, True), ("win", "胜率", 4, False), ("kills", "场均击杀", 2, False),
           ("damage", "场均伤害", 0, False))
 _lock = threading.Lock()  # 页面自动下载和刷新按钮可能同时来，一次只下载一个
+_inflight = None
 
 
 def allowed():
@@ -90,9 +92,22 @@ def stale(cache, now=None):
 
 def fetch(now=None):
     """下载一次汇总，存进数据文件夹。没开匿名统计时不联网。返回 {"ok", "error"}。"""
+    global _inflight
     if not allowed():
         return {"ok": False, "error": "没有开启匿名统计"}
     with _lock:
+        flight = _inflight
+        leader = flight is None
+        if leader:
+            # 此处有意为之 锁内仅登记在途槽位并立即放锁
+            flight = {"event": threading.Event(), "result": None}
+            _inflight = flight
+    if not leader:
+        flight["event"].wait()
+        return dict(flight["result"])
+    result = None
+    temp = None
+    try:
         url = f"{telemetry.STATS_URL}/v1/summary"
 
         def primary():
@@ -119,19 +134,39 @@ def fetch(now=None):
                 raise ValueError("太大")
             summary = json.loads(body.decode("utf-8"))
         except urllib.error.HTTPError as e:
-            return {"ok": False, "error": f"统计服务器出错了（{e.code}）"}
+            result = {"ok": False, "error": f"统计服务器出错了（{e.code}）"}
+            return dict(result)
         except (ValueError, EOFError, gzip.BadGzipFile):
-            return {"ok": False, "error": "统计服务器的回答格式不对"}
+            result = {"ok": False, "error": "统计服务器的回答格式不对"}
+            return dict(result)
         except OSError as e:
-            return {"ok": False, "error": f"连不上统计服务器（{net_route.describe(e)}）"}
+            result = {"ok": False, "error": f"连不上统计服务器（{net_route.describe(e)}）"}
+            return dict(result)
         if not _valid(summary):
-            return {"ok": False, "error": "统计服务器的回答格式不对"}
+            result = {"ok": False, "error": "统计服务器的回答格式不对"}
+            return dict(result)
         data = {"fetched_at": (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S"), "summary": summary}
         CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        temp = CACHE_PATH.with_name(CACHE_PATH.name + ".tmp")
+        temp = CACHE_PATH.with_name(f"{CACHE_PATH.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
         temp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(temp, CACHE_PATH)
-        return {"ok": True, "error": None}
+        temp = None
+        result = {"ok": True, "error": None}
+        return dict(result)
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if result is None:
+            # 此处有意为之 异常兜底唤醒全部等待线程 防止死锁
+            result = {"ok": False, "error": "获取数据失败"}
+        flight["result"] = result
+        with _lock:
+            if _inflight is flight:
+                _inflight = None
+        flight["event"].set()
 
 
 # ---------- 页面上显示的 ----------

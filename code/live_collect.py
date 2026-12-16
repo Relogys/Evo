@@ -71,6 +71,7 @@ import modes
 import game_lang
 import ranks
 import recording_accounts
+import screens
 import screenshots
 import season_import
 import sounds
@@ -1147,6 +1148,42 @@ class Usage:
         return f"CPU 平均 {cpu / wall * 100:.0f}% 个核" if wall > 0 else "CPU -"
 
 
+CHAMPION_EVERY = 2  # 对局中每 2 张查一次"冠军横幅"（2026-12-08：它占 detect 的 3.4 ms，横幅会停留几秒。
+# 原来是每 3 张、省 2/3；维护者担心漏吃鸡，收成每 2 张、省 1/2。见下面 champion_skip 的三条"永不跳过"）
+CHAMPION_AFTER_END = 15.0  # 刚看到 squad_out / eliminated 以后这么多秒内不跳过（冠军横幅是下一张/几张几秒后出现）
+# 看到这两个，说明这一局要结束了（自己死了、或小队打完了）。名字不叫 END_SCREENS：文件上面从 in_match 导入了
+# END_SCREENS（eliminated、champion、summary、xp、squad_out，对局在这几个画面上结束），不能盖住它（2026-12-08：
+# 盖住以后 summary 不再提前结束对局，校准探测在同帧里跑不了，首张总结页还是用官方区域读，测试报 [None, {...}]）
+CHAMPION_END_SCREENS = ("squad_out", "eliminated")
+
+
+def champion_skip(active, last_screen, frames, dead=False, last_end_at=None, now=None):
+    """这次要不要跳过"冠军横幅"的比对（2026-12-08）。返回要跳过的画面名元组。
+
+    只在**对局中**、并且不是每 CHAMPION_EVERY 张时才跳。下面三种情况**永不跳过**，因为它们都紧挨着吃鸡：
+    1. last_screen 已经是冠军横幅、或刚看到淘汰画面（横幅可能紧接着出现，别晚认）
+    2. dead：自己已经成盒（in_match.dead_at is not None）。成盒以后横幅随时会来，每一张都要查
+    3. last_end_at（上一次看到 squad_out / eliminated 的时刻）到现在不到 CHAMPION_AFTER_END 秒
+    """
+    if not active or dead or last_screen in ("champion", "eliminated"):
+        return ()
+    if last_end_at is not None and now is not None and (now - last_end_at).total_seconds() < CHAMPION_AFTER_END:
+        return ()
+    return ("champion",) if frames % CHAMPION_EVERY else ()
+
+
+def classify(feed, have_screen, last_screen, detect, frame, *, skip=(), last_skip=(),
+             context=None, last_context=None):
+    """这次画面属于哪一种 画面没变且识别上下文与跳过范围兼容时复用上次结论
+
+    返回 结论与是否已有结论
+    """
+    if (have_screen and not feed.fresh and context == last_context
+            and not (set(last_skip) - set(skip)) and last_screen not in skip):
+        return last_screen, True
+    return detect(frame), True
+
+
 class CalibrationAspectWatcher(AspectWatcher):
     def _memory_key(self):
         # 历史投票只在官方候选和截图比例中选择，无法判断拉伸后的非官方全屏比例。
@@ -1240,6 +1277,13 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
     # clock 用 lambda 包一层：测试时会把本文件的 time 换成假时钟
     engine = LazyEngine(SMALL_CROP_PARAMS, MODEL_IDLE_SECONDS, clock=lambda: time.monotonic(), log=log)
     detector = GameScreens(engine, log=lambda message: log(f"[{datetime.now():%H:%M:%S}] {message}"))
+    # 认画面的入口单独记一个名字：下面 classify 的 lambda 里直接写 detector 的话，本函数末尾有 del detector，
+    # ruff 会把 lambda 里的 detector 当成未定义（F821）；detect_screen 不在 del 的名单里
+    detect_screen = detector.detect
+    # 认画面走不走半分辨率（默认关，见 screens.py）：只在环境变量 EVO_HALF_RES 打开时才走。
+    # 只影响第 1 步的外观检查（每帧都跑的那一步），读关键字照旧全分辨率，结论要和全分辨率一致（tools/halfres_check.py）
+    if screens.half_resolution():
+        log("认画面：半分辨率（EVO_HALF_RES 开着，默认关）")
     roi_resolver = RoiResolver(official_first=True, check_seconds=ROI_CHECK_SECONDS, clock=lambda: time.monotonic())
 
     def calibration_milestone(milestone, _size):
@@ -1256,6 +1300,7 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
                                       on_milestone=calibration_milestone, clock=lambda: time.monotonic())
     refresh_rois = True
     screen_rois = {}
+    roi_rev = 0
     hud_seen, hud_counted, hud_profiles = False, 0, ()  # 这一局认出过自己的传奇没有、算到第几局；对局界面用的是哪几份校准
 
     def refresh_summary_rois():
@@ -1264,7 +1309,7 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
         live_cal.refresh()
 
     def set_screen_roi(language, resolved, name):
-        nonlocal detector
+        nonlocal detector, roi_rev
         overrides = screen_rois.setdefault(language, {})
         box = resolved.field_rois.get(name)
         if box is None:
@@ -1272,6 +1317,7 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
         else:
             overrides[name] = box
         detector.set_roi_overrides(overrides, language)
+        roi_rev += 1
 
     def xp_regions(frame, environment, *, probe=False, exiting=False):
         nonlocal live_cal, in_match, other
@@ -1498,6 +1544,10 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
     roi_environment = None
     hud_after_results = False
     try:
+        last_screen, have_screen = None, False  # 画面没变时复用上一次的结论（2026-12-07）
+        last_skip, screen_key = (), None
+        last_end_at = None  # 上一次看到 squad_out / eliminated 的时刻（2026-12-08：这 15 秒内不跳过冠军横幅）
+
         while keep_going():
             tick = time.monotonic()
             slow.start()
@@ -1559,10 +1609,34 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
                     for candidate in screen_rois:
                         detector.set_roi_overrides(None, candidate)
                     screen_rois.clear()
+                    roi_rev += 1
                     refresh_rois = True
-                own_legend = hud.own_legend(frame) if in_match.active else None
+                # 自己的传奇：认准以后只比那一张参照图（2026-12-07 实测 28 张全比 1.8 ms、只比一张 0.10 ms）；
+                # 还没认准、对局已结束、或者这一局退回整张比对时照旧整张比
+                checked_own = in_match.active
+                own_legend = hud.own_legend(frame, only=in_match.locked_legend) if checked_own else None
                 hud_seen = hud_seen or own_legend is not None
-                screen = None if own_legend is not None else detector.detect(frame)
+                # 认画面（2026-12-07/08）：画面没变就复用上一次的结论（classify）；
+                # 对局中不是每一张都查冠军横幅（champion_skip）
+                skip = champion_skip(in_match.active, last_screen, frames,
+                                     dead=in_match.dead_at is not None, last_end_at=last_end_at, now=now)
+                context = (detector.lang, detector.locked, detector.choice, environment, roi_rev)
+                if own_legend is not None:
+                    # 此处有意为之 认出自己 HUD 时跳过画面检测 清空缓存上下文防后续静态帧复用假 None
+                    screen, have_screen, last_skip, screen_key = None, False, (), None
+                else:
+                    reused = (have_screen and not feed.fresh and context == screen_key
+                              and not (set(last_skip) - set(skip)) and last_screen not in skip)
+                    screen, have_screen = classify(
+                        feed, have_screen, last_screen,
+                        lambda f: detect_screen(f, skip), frame,
+                        skip=skip, last_skip=last_skip, context=context, last_context=screen_key)
+                    if not reused:
+                        last_skip = skip
+                        screen_key = (detector.lang, detector.locked, detector.choice, environment, roi_rev)
+                last_screen = screen
+                if screen in CHAMPION_END_SCREENS:  # 刚看到"小队已淘汰"/淘汰画面：接下来 15 秒绝不跳过冠军横幅
+                    last_end_at = now
                 if detector.lang != lang:
                     lang = detector.lang
                     use_language(lang)
@@ -1591,6 +1665,7 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
                     if screen is None:
                         if found := probe_unknown_page(frame, game_ratio, bars, tick):
                             screen, language, rois = found
+                            last_screen, have_screen = screen, False
                             match_updated = False
                             if language != lang:
                                 detector.lang = lang = language
@@ -1619,6 +1694,7 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
                         set_screen_roi(lang, calibrated, "screen_summary")
                         if screen in (None, "squad_out"):
                             screen, match_updated = "summary", False
+                            last_screen, have_screen = screen, False
                 else:
                     live_cal.reset_probe_baseline()
                 if not in_match.active and screen in ("lobby", "summary", "xp"):
@@ -1651,7 +1727,10 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
                     finish_hud_calibration()
                     hud_after_results = False
                 if not match_updated:
-                    in_match.update(screen, frame, now, own_legend=own_legend)
+                    if checked_own:
+                        in_match.update(screen, frame, now, own_legend=own_legend)
+                    else:
+                        in_match.update(screen, frame, now)
                     if can_sample_hud and in_match.active:
                         sample_hud(frame, now, tick, game_ratio, bars)
                 slow.lap("对局中的数据")

@@ -20,6 +20,7 @@
 """
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -31,12 +32,48 @@ import game_lang
 from ocr import SMALL_CROP_PARAMS, create_engine, crop, load_config, load_image, read_lines
 
 TEMPLATE_DIR = game_lang.TEMPLATE_DIR
+ENV_HALF_RES = "EVO_HALF_RES"  # 环境变量：不写就是关（见 half_resolution）
 
 
-def gray_crop(img, box, base, anchor=None, pixel_roi=None):
-    """按基准坐标裁一块，缩放成基准分辨率下的大小，转成灰度。anchor：这块界面贴哪条边（见 layout.py）。"""
-    return cv2.cvtColor(crop(img, box, {"base_resolution": base, "upscale": 1}, anchor, pixel_roi=pixel_roi),
+FULL = 1  # 全分辨率（默认）
+HALF = 2  # 半分辨率：截图和参照图都缩到 1/2，比对的像素只有 1/4（见 set_half_resolution）
+
+_half = None  # 半分辨率开关：None = 还没看过环境变量 EVO_HALF_RES（第一次用时才看，不然面板一 import 就定了）
+
+
+def half_resolution():
+    """现在走不走半分辨率。没手动设过就看环境变量 EVO_HALF_RES（1/true/on/yes 算开），默认关。"""
+    global _half
+    if _half is None:
+        _half = os.environ.get(ENV_HALF_RES, "").strip().lower() in ("1", "true", "on", "yes")
+    return _half
+
+
+def set_half_resolution(on):
+    """开、关半分辨率（False/None = 全分辨率）。记录程序启动时按设置设一次；设关以后和以前逐字节一致。"""
+    global _half
+    _half = bool(on)
+
+
+def halve(img):
+    """缩到 1/2（INTER_AREA：先平均再取样，缩小最不吃亏）。宽度、高度的取整和 gray_crop 一致。"""
+    h, w = img.shape[:2]
+    return cv2.resize(img, (max(1, round(w / 2)), max(1, round(h / 2))), interpolation=cv2.INTER_AREA)
+
+
+def gray_crop(img, box, base, anchor=None, pixel_roi=None, *, factor=FULL):
+    """按基准坐标裁一块，缩放成基准分辨率下的大小，转成灰度。anchor：这块界面贴哪条边（见 layout.py）。
+    pixel_roi：覆盖用的像素区（见 ui_calibration），给了就不按基准坐标换算。
+    factor：比对时缩小几分之几（2 = 半分辨率：宽高都只有基准尺寸的一半，像素只有 1/4）。
+    坐标换算和全分辨率完全一样（不改 layout 的语义），裁出来是基准尺寸、转灰度，最后整体缩 1/2（INTER_AREA）；
+    参照图那边同样缩一半再取轮廓（见 ScreenDetector._templates）。"""
+    gray = cv2.cvtColor(crop(img, box, {"base_resolution": base, "upscale": 1}, anchor, pixel_roi=pixel_roi),
                         cv2.COLOR_BGR2GRAY)
+    if factor == FULL:
+        return gray
+    h, w = gray.shape[:2]
+    return cv2.resize(gray, (max(1, round(w / factor)), max(1, round(h / factor))),
+                      interpolation=cv2.INTER_AREA)
 
 
 def outline(gray):
@@ -57,12 +94,25 @@ FLAT = 1e-3  # 窗口里轮廓的方差小于这个（纯色、没有一点纹�
 LOW = 0.3  # 相似度比这个低时用不上（认画面、图标、传奇的门槛都在 0.35 以上），不用查平不平
 
 
-def match(region, template):
+def match(region, template, strict=False):
     """参照图轮廓在 region（也是轮廓）里每个位置的相似度（TM_CCOEFF_NORMED，-1 到 1），用的人只看最大值。
     纯色、没有一点纹理的位置当作不像（-1）：OpenCV 在这种位置上会算出 0.9、1.0 这样的假高分
     （2026-10-24 繁体截图：桌面上录像软件黑色的播放器，淘汰画面的参照图比出 1.0）。
     最像的都不到 LOW（所有门槛都比它高）就不用管；够像时只查最像的那个位置平不平（几乎总是不平），
-    平的话才把所有平的位置去掉。每帧要比一百多次，这样几乎不多花时间。"""
+    平的话才把所有平的位置去掉。每帧要比一百多次，这样几乎不多花时间。
+    strict：不图快，把每一个平的位置都去掉、还先减掉各自的均值（模板、窗口的平均值都是 0，相似度不变）。
+    半分辨率验证时用它：半分辨率下像素少、一点纹理都没有的窗口更容易被算成"不平"，减均值以后两边算得一样。"""
+    region = region.astype(np.float32)
+    template = template.astype(np.float32)
+    if strict:
+        region, template = region - region.mean(), template - template.mean()
+        result = np.nan_to_num(cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED), copy=False, nan=-1.0)
+        h, w = template.shape[:2]
+        s, sq = cv2.integral2(region, sdepth=cv2.CV_64F, sqdepth=cv2.CV_64F)
+        total = s[h:, w:] - s[:-h, w:] - s[h:, :-w] + s[:-h, :-w]
+        squares = sq[h:, w:] - sq[:-h, w:] - sq[h:, :-w] + sq[:-h, :-w]
+        result[squares / (h * w) - (total / (h * w)) ** 2 < FLAT] = -1.0
+        return result
     result = np.nan_to_num(cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED), copy=False, nan=-1.0)
     _, best, _, (x, y) = cv2.minMaxLoc(result)
     h, w = template.shape[:2]
@@ -115,9 +165,23 @@ class ScreenDetector:
         self.looked_alike = 0  # 外观检查通过、跑了识别的次数（统计用）
         self.unchanged = 0  # 外观像、文字轮廓和上次读到关键字时几乎一样，没再读的次数（统计用）
         self.confirmed = {}  # 每种画面最近一次读到关键字时，检查区域的文字轮廓
+        self.small_templates = {}  # 半分辨率用的参照图轮廓：画面 → 轮廓，用到时才算（见 _templates）
+        self.strict = False  # match 用严格的那种（验证时两边都设成 True，见 match）
+        self._half = None  # 这个检测器走不走半分辨率；None = 跟着模块开关（见 half_resolution）
         self.roi_overrides = {}
         if roi_overrides is not None:
             self.set_roi_overrides(roi_overrides)
+
+    @property
+    def factor(self):
+        """现在比对时缩小几分之几（1 = 全分辨率，2 = 半分辨率）。没单独设过就跟着模块开关。"""
+        if self._half is None:
+            return HALF if half_resolution() else FULL
+        return HALF if self._half else FULL
+
+    @factor.setter
+    def factor(self, value):
+        self._half = None if value is None else value == HALF
 
     def set_roi_overrides(self, roi_overrides):
         """设置画面检测的像素区域，区域有变化时重新确认关键字。"""
@@ -135,18 +199,30 @@ class ScreenDetector:
         self.roi_overrides = overrides
 
     def _region(self, frame, name, *, official=False):
-        """检查区域的文字轮廓（缩放成基准尺寸、再按 shrink 缩小）。"""
+        """检查区域的文字轮廓（缩放成基准尺寸、再按 shrink 缩小）。半分辨率时区域本身就是 1/2 大小
+        （见 gray_crop），shrink 照旧用配置里的——缩完正好是全分辨率区域的一半。"""
         spec = self.cfg["screens"][name]
         gray = gray_crop(frame, spec["roi"], self.cfg["base_resolution"], spec.get("anchor"),
-                         pixel_roi=None if official else self.roi_overrides.get(name))
+                         pixel_roi=None if official else self.roi_overrides.get(name), factor=self.factor)
         return outline(shrunk(gray, spec.get("shrink", 1)))
 
+    def _templates(self, name):
+        """这种画面的参照图轮廓：全分辨率的（装配时算好的），或者半分辨率的（用到时算一次就留着）。
+        半分辨率：参照图先缩 1/2 再按 scales、shrink 缩，和 _region 出来的区域对得上。没有参照图是 None。"""
+        if self.factor == FULL:
+            return self.templates[name]
+        if name not in self.small_templates:
+            spec = self.cfg["screens"][name]
+            template = load_template(name, self.lang)
+            self.small_templates[name] = None if template is None else template_outlines(halve(template), spec)
+        return self.small_templates[name]
+
     def _similarity(self, region, name):
-        templates = self.templates[name]
+        templates = self._templates(name)
         if templates is None:
             return None
         # 纯色的区域（如黑屏）算不出相似度，当作不像（见 match）
-        return max(float(match(region, t).max()) for t in templates)
+        return max(float(match(region, t, self.strict).max()) for t in templates)
 
     def _alike(self, region, name):
         score = self._similarity(region, name)
@@ -171,7 +247,8 @@ class ScreenDetector:
 
     def has_keywords(self, frame, name, *, official=False):
         """第 2 步：用识别引擎读检查区域，关键字是不是全都在（不管空格和大小写：英文常读成"SQUADELIMINATED"）。
-        一个关键字里用"|"隔开几种写法（如新旧赛季的"RP总计|排位点数总计"），有一种在就算。"""
+        一个关键字里用"|"隔开几种写法（如新旧赛季的"RP总计|排位点数总计"），有一种在就算。
+        半分辨率只用于第 1 步的外观检查（每帧都跑）；这里照旧用全分辨率读，不大改 OCR 的语义。"""
         spec = self.cfg["screens"][name]
         lines = read_lines(self.engine, frame, spec["roi"], {**self.cfg, **spec},
                            pixel_roi=None if official else self.roi_overrides.get(name))
@@ -199,8 +276,11 @@ class ScreenDetector:
             return True
         return False
 
-    def detect(self, frame):
+    def detect(self, frame, skip=()):
+        """认这是哪个画面。skip：这次不查的画面名（2026-12-08，对局中给 champion 降频用）。"""
         for name in self.cfg["screens"]:
+            if name in skip:
+                continue
             if self.check(frame, name):
                 return screen_of(self.cfg, name)
         return None
@@ -260,12 +340,15 @@ class GameScreens:
         return [name if lang == game_lang.DEFAULT else f"{lang}:{name}"
                 for lang, d in self.detectors.items() for name in d.missing]
 
-    def detect(self, frame):
+    def detect(self, frame, skip=()):
+        """认这是哪个画面。skip：这次不查的画面名（2026-12-08，对局中给 champion 降频用）。"""
         if self.locked:
-            return self.detectors[self.lang].detect(frame)
+            return self.detectors[self.lang].detect(frame, skip)
         order = [self.lang] + [lang for lang in self.detectors if lang != self.lang]
         names = dict.fromkeys(name for lang in order for name in self.detectors[lang].cfg["screens"])  # 有的语言多几项
         for name in names:
+            if name in skip:
+                continue
             matched = [lang for lang in order if name in self.detectors[lang].cfg["screens"]
                        and self.detectors[lang].check(frame, name)]
             if not matched:

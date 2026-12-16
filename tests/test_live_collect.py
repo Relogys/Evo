@@ -197,9 +197,145 @@ def catch_up_checks():
     return out
 
 
+def classify_checks():
+    """画面没变（截屏沿用上一张）时不重新认画面（2026-12-07：2560×1440 上一张 7.7 ms）。"""
+    out = {}
+
+    class Feed:
+        def __init__(self, fresh):
+            self.fresh = fresh
+
+    calls = []
+
+    def detect(frame):
+        calls.append(frame)
+        return "lobby"
+
+    first, have = live_collect.classify(Feed(False), False, None, detect, "第一帧")
+    out[f"还没有结论时：即使不是新画面也认一次（{first}）"] = first == "lobby" and have and len(calls) == 1
+    again, _ = live_collect.classify(Feed(False), True, "lobby", detect, "同一帧")
+    out["画面没变：复用上一次的结论、不重新认"] = again == "lobby" and len(calls) == 1
+    fresh, _ = live_collect.classify(Feed(True), True, "lobby", detect, "新帧")
+    out["有新画面：重新认"] = fresh == "lobby" and len(calls) == 2
+
+    # 静态帧跳过范围收窄或识别上下文变化时 必须重跑不能复用过期缓存
+    skip_calls = []
+
+    def detect_with_skip(frame, skip=()):
+        skip_calls.append((frame, skip))
+        return None if "champion" in skip else "champion"
+
+    s1, h1 = live_collect.classify(
+        Feed(True), False, None, lambda f: detect_with_skip(f, ("champion",)), "横幅帧",
+        skip=("champion",), last_skip=(), context=("zh", 0), last_context=None)
+    s2, h2 = live_collect.classify(
+        Feed(False), h1, s1, lambda f: detect_with_skip(f, ()), "横幅帧",
+        skip=(), last_skip=("champion",), context=("zh", 0), last_context=("zh", 0))
+    s3, _ = live_collect.classify(
+        Feed(False), h2, None, lambda f: detect_with_skip(f, ("champion",)), "空帧",
+        skip=("champion",), last_skip=(), context=("zh", 0), last_context=("zh", 0))
+    s4, _ = live_collect.classify(
+        Feed(False), True, None, lambda f: detect_with_skip(f, ()), "校准后帧",
+        skip=(), last_skip=(), context=("zh", 1), last_context=("zh", 0))
+    out["静态帧缓存失效：跳过收窄不漏吃鸡 跳过变宽可复用 上下文变更重跑"] = (
+        s1 is None and s2 == "champion" and s3 is None and s4 == "champion" and len(skip_calls) == 3)
+    return out
+
+
+def champion_skip_checks():
+    """冠军横幅降频的规则（2026-12-08 收紧）：只在弹（对局中）跳过；刚认出冠军、刚看到淘汰画面、
+    自己成盒、刚看到 squad_out / eliminated 的 15 秒内都不跳。"""
+    from datetime import datetime, timedelta
+
+    out = {}
+    t0 = datetime(2026, 12, 8, 20, 0, 0)
+    skip = live_collect.champion_skip
+    out["对局中、不是每第 2 张：跳过冠军横幅"] = skip(True, None, 1) == ("champion",)
+    out["对局中、正好第 2 张：不跳（整张查一遍）"] = skip(True, None, 2) == ()
+    out[f"每 {live_collect.CHAMPION_EVERY} 张里跳 1 张、查 1 张（没收紧过头）"] = (
+        live_collect.CHAMPION_EVERY == 2
+        and [skip(True, None, n) == () for n in range(1, 9)] == [False, True] * 4)
+    out["不在对局中（大厅、菜单）：永远不跳"] = all(
+        skip(False, last, n) == ()
+        for last in (None, "lobby", "champion") for n in (1, 2, 3))
+    out["上一张刚认出冠军：不跳（别把横幅漏掉）"] = skip(True, "champion", 1) == ()
+    out["刚看到淘汰画面：不跳"] = skip(True, "eliminated", 2) == ()
+    # 路径一：自己成盒（dead_at 不是 None）以后，横幅随时会来，一张都不跳
+    out["自己成盒（dead=True）：一张都不跳"] = all(
+        skip(True, last, n, dead=True) == ()
+        for last in (None, "lobby", "champion") for n in range(1, 7))
+    out["没成盒（dead=False）：照常按每 2 张跳"] = skip(True, None, 1, dead=False) == ("champion",)
+    # 路径二：刚看到 squad_out / eliminated 的 15 秒内不跳
+    out["刚看到 squad_out：15 秒内不跳"] = skip(
+        True, None, 1, last_end_at=t0, now=t0 + timedelta(seconds=1)) == ()
+    out["刚看到 eliminated：15 秒内不跳"] = skip(
+        True, None, 1, last_end_at=t0, now=t0 + timedelta(seconds=14.9)) == ()
+    out[f"过了 {live_collect.CHAMPION_AFTER_END:g} 秒：恢复按每 2 张跳"] = skip(
+        True, None, 1, last_end_at=t0, now=t0 + timedelta(seconds=live_collect.CHAMPION_AFTER_END)) == ("champion",)
+    out["没看到过结束画面（last_end_at=None）：照常跳"] = skip(True, None, 1) == ("champion",)
+    out["有 last_end_at 但没给 now：不误判成刚结束"] = skip(
+        True, None, 1, last_end_at=t0) == ("champion",)
+    return out
+
+
+def detect_skip_checks():
+    """detect(skip=...) 真的跳过那个画面（2026-12-08，对局中给冠军横幅降频用）。"""
+    out = {}
+    import json
+    from pathlib import Path as _Path
+
+    import screens
+
+    cfg = json.loads((_Path(__file__).resolve().parent.parent / "config" / "screens.json")
+                     .read_text(encoding="utf-8"))
+    det = screens.ScreenDetector.__new__(screens.ScreenDetector)
+    det.cfg = cfg
+    called = []
+
+    def check(frame, name):
+        called.append(name)
+        return name == "summary"  # 只有 summary 命中
+
+    det.check = check
+    got = det.detect(None)
+    out[f"不跳过时能认出 summary（{got}）"] = got == screens.screen_of(cfg, "summary")
+    called.clear()
+    got = det.detect(None, ("champion",))
+    out[f"跳过 champion 时照样认出 summary（{got}）"] = got == screens.screen_of(cfg, "summary")
+    out[f"跳过 champion 时没查它（查到：{called[:3]}）"] = "champion" not in called
+    # 什么都不命中时会把所有画面扫一遍：这时才看得出"跳过 champion"有没有真的生效
+    def nothing(frame, name):
+        called.append(name)
+        return False
+
+    det.check = nothing
+    called.clear()
+    det.detect(None)
+    out[f"不跳过时整轮扫一遍、会查 champion（{called[:4]}…）"] = "champion" in called
+    called.clear()
+    det.detect(None, ("champion",))
+    out[f"跳过时整轮扫一遍、没查 champion（{called[:4]}…）"] = "champion" not in called and called
+
+    class Fake:
+        def __init__(self):
+            self.seen = []
+
+        def detect(self, frame, skip=()):
+            self.seen.append(skip)
+            return None
+
+    fake = Fake()
+    games = screens.GameScreens.__new__(screens.GameScreens)
+    games.locked, games.lang, games.detectors, games.log = True, "zh", {"zh": fake}, lambda *a: None
+    games.detect(None, ("champion",))
+    out[f"锁定语言时 skip 也传得下去（{fake.seen}）"] = fake.seen == [("champion",)]
+    return out
+
+
 def main():
     print("记录程序存截图存不下（总结页先入库）；补全过的局读队友用哪一帧")
-    return report({**disk_full_checks(), **catch_up_checks(), **newer_frame_checks()})
+    return report({**disk_full_checks(), **catch_up_checks(), **newer_frame_checks(),
+                   **classify_checks(), **champion_skip_checks(), **detect_skip_checks()})
 
 
 if __name__ == "__main__":
