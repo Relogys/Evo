@@ -249,12 +249,15 @@ class Hud:
         """观战时被观战的人用的传奇（编号），认不出返回 None。只在 spectating() 为真时问。"""
         return self.legends.identify(frame, self.cfg["spectate"]["player_box"])
 
+    def mate_legend(self, frame, slot, field_rois=None):
+        """单个队友槽位（0 或 1）的传奇（编号），认不出（或没有这个队友）为 None。"""
+        m = self.cfg["teammates"]
+        return self.legends.identify(frame, m["slots"][slot]["face"], self.mate_templates, m["min_similarity"],
+                                     m["min_margin"], pixel_roi=self._roi(f"mate{slot + 1}_face", field_rois))
+
     def mate_legends(self, frame, field_rois=None):
         """两名队友的传奇（编号），每个位置一个，认不出（或没有这个队友）为 None。"""
-        m = self.cfg["teammates"]
-        return [self.legends.identify(frame, slot["face"], self.mate_templates, m["min_similarity"], m["min_margin"],
-                                      pixel_roi=self._roi(f"mate{i}_face", field_rois))
-                for i, slot in enumerate(m["slots"], 1)]
+        return [self.mate_legend(frame, slot, field_rois) for slot in range(len(self.cfg["teammates"]["slots"]))]
 
     def top_snip(self, frame, field_rois=None):
         top = self.cfg["top_right"]
