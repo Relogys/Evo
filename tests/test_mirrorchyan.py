@@ -55,11 +55,17 @@ class Mirror(http.server.BaseHTTPRequestHandler):
     expire_once = set()  # 这些下载路径第一次回 403（下载地址过期了）
     asked = []  # 问接口时带的参数
     downloads = []  # 下载过的路径
+    api_gate = None  # 可选事件 阻塞接口响应以验证主源成功不等待镜像线程
+    api_delay = 0.0  # 可选延迟秒数 模拟镜像慢响应
 
     def do_GET(self):  # noqa: N802
         path, _, query = self.path.partition("?")
         if path.startswith("/api/"):
             self.asked.append(dict(urllib.parse.parse_qsl(query, keep_blank_values=True)))
+            if self.api_gate is not None:
+                self.api_gate.wait(10)
+            if self.api_delay > 0:
+                time.sleep(self.api_delay)
             status, body = self.answer
             data = json.dumps(body).encode("utf-8") if isinstance(body, dict) else body
             self.send_response(status)
@@ -274,6 +280,12 @@ def check_checks(base):
     for p in patches:
         p.start()
     try:
+        def wait_asked(count, timeout=2.0):
+            end = time.monotonic() + timeout
+            while len(Mirror.asked) < count and time.monotonic() < end:
+                time.sleep(0.01)
+            return len(Mirror.asked) >= count
+
         Mirror.answer = ok_answer()
         Mirror.asked.clear()
         with mock.patch.object(update_check, "LATEST_URLS", [f"{base}/no-latest.json"]):
@@ -287,16 +299,44 @@ def check_checks(base):
         with mock.patch.object(update_check, "LATEST_URLS", [f"{base}/latest.json"]):
             own = update_check.check(timeout=5)
         out["latest.json 读得到：用它的（Mirror酱 也问了一次，不带 CDK）"] = (
-            own["ok"] and own["latest"]["version"] == "9.9.8" and len(Mirror.asked) == 2 and "cdk" not in Mirror.asked[1])
+            own["ok"] and own["latest"]["version"] == "9.9.8" and wait_asked(2)
+            and len(Mirror.asked) == 2 and "cdk" not in Mirror.asked[1])
         cn()  # 选了国内渠道、填了 CDK：检查更新时照样不带 CDK
         with mock.patch.object(update_check, "LATEST_URLS", [f"{base}/latest.json"]):
             update_check.check(timeout=5)
-        out["选了国内渠道、填了 CDK：检查更新时也不带 CDK"] = "cdk" not in Mirror.asked[-1]
+        out["选了国内渠道、填了 CDK：检查更新时也不带 CDK"] = wait_asked(3) and "cdk" not in Mirror.asked[-1]
         Mirror.answer = (500, b"down")
         with mock.patch.object(update_check, "LATEST_URLS", [f"{base}/no-latest.json"]):
             neither = update_check.check(timeout=5)
         out["两边都读不到：没查到（说的是 latest.json 的原因）"] = not neither["ok"] and "连不上更新服务器" in neither["error"]
+
+        gate = threading.Event()
+        Mirror.answer = ok_answer()
+        Mirror.api_gate = gate
+        try:
+            t0 = time.monotonic()
+            with mock.patch.object(update_check, "LATEST_URLS", [f"{base}/latest.json"]):
+                fast = update_check.check(timeout=5, attempts=1)
+            fast_elapsed = time.monotonic() - t0
+        finally:
+            gate.set()
+            Mirror.api_gate = None
+        out["latest.json 成功时不被慢速 Mirror酱 阻塞"] = (
+            fast["ok"] and fast["latest"]["version"] == "9.9.8" and fast["note"] is None and fast_elapsed < 0.5)
+
+        Mirror.answer = ok_answer()
+        Mirror.api_delay = 0.2
+        try:
+            with mock.patch.object(update_check, "LATEST_URLS", [f"{base}/no-latest.json"]):
+                delayed = update_check.check(timeout=5, attempts=1)
+        finally:
+            Mirror.api_delay = 0.0
+        out["latest.json 失败时仍等待慢速 Mirror酱 完成后回退"] = (
+            delayed["ok"] and delayed["latest"]["version"] == NEW and delayed["latest"]["source"] == "mirrorchyan"
+            and "Mirror酱" in (delayed.get("note") or ""))
     finally:
+        Mirror.api_gate = None
+        Mirror.api_delay = 0.0
         for p in reversed(patches):
             p.stop()
         app_settings.set_value(mirrorchyan.CHANNEL_KEY, None)

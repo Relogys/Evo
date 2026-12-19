@@ -213,11 +213,13 @@ def check(timeout=TIMEOUT, attempts=1):
             break
         except UpdateError as e:
             error = e
-    asking.join(timeout + 5)
     note = None
-    if latest is None and mirror.get("answer"):
-        latest = from_mirror(mirror["answer"])  # latest.json 读不到：用 Mirror酱 查到的
-        note = f"latest.json 没读到（{error}），用的是 Mirror酱 查到的版本"
+    if latest is None:
+        # 此处有意为之 主源成功时不等待后台镜像线程
+        asking.join(timeout + 5)
+        if mirror.get("answer"):
+            latest = from_mirror(mirror["answer"])  # latest.json 读不到：用 Mirror酱 查到的
+            note = f"latest.json 没读到（{error}），用的是 Mirror酱 查到的版本"
     if latest is None:
         result = {"ok": False, "error": str(error), "checked_at": checked_at}
     else:
