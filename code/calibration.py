@@ -376,7 +376,9 @@ def drop_misreads(conn, name=None, *, account_id=None):
                  if _same_owner(m, who, acct, legacy_only=legacy_only,
                                 unique_owners=unique_owners, sole_account=sole_account)]
         for before, mid, after in zip(rows, rows[1:], rows[2:]):
-            if before["score"] != after["score"] or mid["score"] == before["score"] or mid["reading_id"] in dropped \
+            # 已删记录不再充当下一组 before 锚点 防止交替误读级联删掉合法读数
+            if before["score"] != after["score"] or mid["score"] == before["score"] \
+                    or before["reading_id"] in dropped or mid["reading_id"] in dropped \
                     or seasons.of(before["read_at"]) != seasons.of(after["read_at"]) \
                     or bisect_right(games, after["read_at"]) > bisect_right(games, before["read_at"]):
                 continue

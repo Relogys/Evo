@@ -918,6 +918,41 @@ def lobby_misread_checks():
     storage.insert_match(other, {"ended_at": "2026-11-05 20:40:00", "mode": "ranked", "rp_delta": -50, "player_name": "Me"})
     out["B. 中间打过排位的、三次都不一样的：不删"] = (calibration.drop_misreads(other) == []
                                               and len(storage.lobby_readings(other)) == 5)
+    # 交替误读 已删记录不再充当下一组 before 锚点 防止把合法读数级联删掉
+    alt = storage.connect(":memory:")
+    for when, val in (("2026-11-06 20:00:00", 1000), ("2026-11-06 20:01:00", 999),
+                      ("2026-11-06 20:02:00", 1000), ("2026-11-06 20:03:00", 999)):
+        storage.save_lobby(alt, {"read_at": when, "player_name": "Me", "rank_tier": "黄金", "rank_division": "II",
+                                 "rank_progress": val, "score": val})
+    alt_dropped = calibration.drop_misreads(alt)
+    alt_left = [r["score"] for r in storage.lobby_readings(alt)]
+    out[f"B. 交替误读 1000 → 999 → 1000 → 999：只删第 2 条 999，保留合法第 3 条 1000（{alt_left}）"] = (
+        len(alt_dropped) == 1 and alt_left == [1000, 1000, 999])
+    # 常规单次夹心与连续交替误读全部清理 相邻两条不同误读维持不删
+    single = storage.connect(":memory:")
+    for when, val in (("2026-11-07 19:00:00", 1000), ("2026-11-07 19:01:00", 999), ("2026-11-07 19:02:00", 1000)):
+        storage.save_lobby(single, {"read_at": when, "player_name": "Me", "rank_tier": "黄金", "rank_division": "II",
+                                    "rank_progress": val, "score": val})
+    single_dropped = calibration.drop_misreads(single)
+    single_left = [r["score"] for r in storage.lobby_readings(single)]
+    wave = storage.connect(":memory:")
+    for when, val in (("2026-11-07 20:00:00", 1000), ("2026-11-07 20:01:00", 999),
+                      ("2026-11-07 20:02:00", 1000), ("2026-11-07 20:03:00", 999),
+                      ("2026-11-07 20:04:00", 1000)):
+        storage.save_lobby(wave, {"read_at": when, "player_name": "Me", "rank_tier": "黄金", "rank_division": "II",
+                                  "rank_progress": val, "score": val})
+    wave_dropped = calibration.drop_misreads(wave)
+    wave_left = [r["score"] for r in storage.lobby_readings(wave)]
+    pair = storage.connect(":memory:")
+    for when, val in (("2026-11-08 20:00:00", 1000), ("2026-11-08 20:01:00", 999),
+                      ("2026-11-08 20:02:00", 998), ("2026-11-08 20:03:00", 1000)):
+        storage.save_lobby(pair, {"read_at": when, "player_name": "Me", "rank_tier": "黄金", "rank_division": "II",
+                                  "rank_progress": val, "score": val})
+    out[f"B. 常规夹心与连续交替误读全部删掉，相邻不同误读不删（{single_left} / {wave_left}）"] = (
+        len(single_dropped) == 1 and single_left == [1000, 1000]
+        and len(wave_dropped) == 2 and wave_left == [1000, 1000, 1000]
+        and calibration.drop_misreads(pair) == []
+        and [r["score"] for r in storage.lobby_readings(pair)] == [1000, 999, 998, 1000])
     return out
 
 
