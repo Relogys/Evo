@@ -4,7 +4,7 @@
 // 平台开关（照线上原样带着）、首页和改动记录。和 Python 规则逐项比的在 tests/test_team_publish.py。
 
 import { hash, newToken, update } from "./auth.js";
-import { parseTable } from "./esports.js";
+import { NO_STREAM, checkPlayers, parseTable } from "./esports.js";
 import { EVENTS, LOG, PLAYERS, PUBLISHED } from "./data.js";
 import { FakeBucket, check, makeBrowser } from "./testkit.mjs";
 
@@ -253,3 +253,27 @@ check("首页：几位选手、几场赛事、正式文件谁发的、最近改�
   && r.text.includes("正式文件：黄指导") && r.text.includes("删除赛事「很早的杯赛」"));
 r = await viewer.get("/log");
 check("改动记录页", r.status === 200 && r.text.includes("从表格导入选手：新加 1 位，更新 1 位") && r.text.includes("战队改名 北辰 → 北辰战队"));
+
+// ---------- checkPlayers 行为等价校验 ----------
+const okChecked = checkPlayers([
+  { name: "单人队选手", team: "一队", platform: "douyu", room: "1001" },
+  { name: "双人甲", team: "二队", platform: NO_STREAM, room: "" },
+  { name: "双人乙", team: "二队", platform: NO_STREAM, room: "" },
+  { name: "四人甲", team: "四队", platform: "huya", room: "2001" },
+  { name: "四人乙", team: "四队", platform: "bilibili", room: "2002" },
+  { name: "四人丙", team: "四队", platform: "douyin", room: "dy2003" },
+  { name: "四人丁", team: "四队", platform: "", room: "" },
+]);
+check("checkPlayers：不同人数战队与多个不直播/待填选手均不报错且战队按首次出现去重",
+  okChecked.errors.length === 0 && okChecked.teams.join() === "一队,二队,四队");
+const badChecked = checkPlayers([
+  { name: "甲", team: "乙队", platform: "douyu", room: "3001" },
+  { name: "甲", team: "甲队", platform: "douyu", room: "3002" },
+  { name: "乙", team: "乙队", platform: "douyu", room: "3001" },
+  { name: "丙", team: "丙队", platform: NO_STREAM, room: "" },
+]);
+check("checkPlayers：重名选手与重复直播间均报错且保留战队首次出现顺序",
+  badChecked.errors.length === 2
+  && badChecked.errors[0].includes("选手「甲」写了两次")
+  && badChecked.errors[1].includes("斗鱼 房间 3001 写了两次（「甲」和「乙」）")
+  && badChecked.teams.join() === "乙队,甲队,丙队");

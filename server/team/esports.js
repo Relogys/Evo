@@ -306,7 +306,7 @@ export function checkPlayers(players) {
   const errors = [];
   const names = new Map();
   const rooms = new Map();
-  const teams = new Map();
+  const teams = new Set();
   for (const p of players) {
     if (names.has(p.name)) errors.push(`选手「${p.name}」写了两次（一个选手只能在一支队）`);
     names.set(p.name, p);
@@ -315,12 +315,9 @@ export function checkPlayers(players) {
       if (rooms.has(key)) errors.push(`${platformName(p.platform)} 房间 ${p.room} 写了两次（「${rooms.get(key).name}」和「${p.name}」）`);
       rooms.set(key, p);
     }
-    if (!teams.has(p.team)) teams.set(p.team, []);
-    teams.get(p.team).push(p);
+    teams.add(p.team);
   }
-  for (const [team, members] of teams) {
-  }
-  return { errors, teams: [...teams.keys()] };
+  return { errors, teams: [...teams] };
 }
 
 // 一场赛事在提示里的叫法：「名称 · 阶段」（A 组、B 组同名时分得清）

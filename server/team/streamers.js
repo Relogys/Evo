@@ -103,9 +103,3 @@ export async function deleteStreamer(bucket, by, id, now) {
   await writeLog(bucket, by, now, `删除主播 ${streamerText(gone)}`);
   return gone;
 }
-
-// 写进 esports.json 的样子（照名单的顺序）
-export function streamerEntries(items) {
-  return items.map((s) => ({ id: `${s.platform}-${normalRoom(s.platform, s.room)}`, name: s.name, platform: s.platform,
-                             room: normalRoom(s.platform, s.room) }));
-}

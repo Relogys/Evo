@@ -13,7 +13,7 @@
 // rev：每改一次加 1。表单里带着打开时的 rev，保存时对不上（别人刚改过）就不保存，提示看一眼再改。
 
 import { Refuse, randomHex, readDoc, updateDoc } from "./store.js";
-import { NO_STREAM, PLATFORMS, cleanEventFields, cleanPlayerFields, eventLabel, normalRoom, platformName, squash } from "./esports.js";
+import { NO_STREAM, cleanEventFields, cleanPlayerFields, eventLabel, normalRoom, platformName, squash } from "./esports.js";
 import { pageFromInput } from "./liquipedia.js";
 
 export const PLAYERS = "manual/players.json";

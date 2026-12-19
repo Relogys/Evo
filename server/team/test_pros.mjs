@@ -4,7 +4,7 @@
 // 和 Liquipedia 对账（一样了自动撤掉、改成别的进待确认、两种处理）、定时任务里真的会对账。
 
 import { hash, newToken, update } from "./auth.js";
-import { LOG, PLAYERS } from "./data.js";
+import { LOG } from "./data.js";
 import { INDEX, SQUADS, STATE, resultsKey, tick } from "./lpsync.js";
 import { OVERRIDES, reconcile } from "./overrides.js";
 import { FakeBucket, check, makeBrowser } from "./testkit.mjs";

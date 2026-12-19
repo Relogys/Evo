@@ -58,7 +58,7 @@ import { recommendOk, recommendPage, streamersPage } from "./pages_streamers.js"
 import { createPoolKey, poolApi, poolKeys, revokePoolKey } from "./poolkeys.js";
 import { hubApi } from "./hub_api.js";
 import { poolPage } from "./pages_pool.js";
-import { MAX_NOTICES, fromForm as noticeForm, live as liveNotices, publishNotice, withdrawNotice } from "./notices.js";
+import { fromForm as noticeForm, live as liveNotices, publishNotice, withdrawNotice } from "./notices.js";
 import { noticesPage } from "./pages_notices.js";
 import { daily, isoDay, rollup } from "./statsroll.js";
 import { createPro, deletePro, manualPros, onLiquipedia, savePro, visible } from "./manualpros.js";

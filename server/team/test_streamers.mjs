@@ -10,8 +10,10 @@ import { DatabaseSync } from "node:sqlite";
 import { hash, newToken, update } from "./auth.js";
 import { PLAYERS } from "./data.js";
 import { clean } from "./esports.js";
-import { STREAMERS } from "./streamers.js";
+import * as streamersApi from "./streamers.js";
 import { DAY, FakeBucket, check, makeBrowser } from "./testkit.mjs";
+
+const { STREAMERS } = streamersApi;
 
 class FakeD1 {
   constructor() {
@@ -203,3 +205,4 @@ r = await editor.post("/recommend/99/reject", { back: "pending" });
 check("没有这一条", r.status === 400 && r.text.includes("没有第 99 条推荐"));
 r = await editor.post("/recommend/1/delete", { back: "pending" });
 check("不认识的动作不认", r.status === 404);
+check("streamers.js 不再导出零调用的死符号 streamerEntries", !("streamerEntries" in streamersApi));
