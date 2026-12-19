@@ -29,6 +29,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -346,13 +347,17 @@ def _columns(conn, schema, table):
     return [r[1] for r in conn.execute(f"PRAGMA {schema}.table_info({table})")]
 
 
-def _copy_row(conn, table, row, columns, overrides=None):
-    values = {c: row[c] for c in columns}
-    values.update(overrides or {})
-    names = list(values)
-    cursor = conn.execute(f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})",
-                          [values[n] for n in names])
-    return cursor.lastrowid
+def _common_columns(conn, table, exclude=()):
+    src_cols = _columns(conn, "src", table)
+    if not src_cols:
+        return []
+    main_cols = set(_columns(conn, "main", table))
+    excluded = set(exclude)
+    return [c for c in src_cols if c in main_cols and c not in excluded]
+
+
+def _insert_sql(table, cols):
+    return f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})"
 
 
 def _merge_names(conn):
@@ -374,54 +379,76 @@ def _merge_tables(conn, mapping=None):
         return homes.get(storage.name_key(row["player_name"] or ""), mapping.get(aid))
 
     counts = {"matches": 0, "lobby": 0, "seasons": 0, "packs": 0}
-    match_cols = [c for c in _columns(conn, "src", "matches") if c in _columns(conn, "main", "matches") and c != "match_id"]
+    match_cols = _common_columns(conn, "matches", exclude=("match_id",))
+    has_match_account = "account_id" in match_cols
+    match_sql = _insert_sql("main.matches", match_cols) if match_cols else None
     have = {_match_key(r) for r in conn.execute("SELECT started_at, ended_at, player_name FROM main.matches")}
-    children = {t: [c for c in _columns(conn, "src", t) if c in _columns(conn, "main", t)] for t in CHILD_TABLES
-                if _columns(conn, "src", t)}
-    for row in conn.execute("SELECT * FROM src.matches ORDER BY COALESCE(ended_at, started_at), match_id").fetchall():
-        if _match_key(row) in have:
-            continue  # 这台电脑已经有这一局：以这台电脑为准，不动
-        have.add(_match_key(row))
-        overrides = {"account_id": _mapped_account(row)} if "account_id" in match_cols else None
-        new_id = _copy_row(conn, "main.matches", row, match_cols, overrides)
-        counts["matches"] += 1
-        for table, cols in children.items():
-            for child in conn.execute(f"SELECT * FROM src.{table} WHERE match_id = ?", (row["match_id"],)).fetchall():
-                _copy_row(conn, f"main.{table}", child, [c for c in cols if c != "match_id"], {"match_id": new_id})
-    lobby_cols = [c for c in _columns(conn, "src", "lobby_readings")
-                  if c in _columns(conn, "main", "lobby_readings") and c != "reading_id"]
-    seen = {(r["read_at"], r["player_name"] or "") for r in conn.execute("SELECT read_at, player_name FROM main.lobby_readings")}
-    for row in conn.execute("SELECT * FROM src.lobby_readings ORDER BY read_at").fetchall():
-        key = (row["read_at"], row["player_name"] or "")
-        if key not in seen:
-            seen.add(key)
-            overrides = {"account_id": _mapped_account(row)} if "account_id" in lobby_cols else None
-            _copy_row(conn, "main.lobby_readings", row, lobby_cols, overrides)
-            counts["lobby"] += 1
-    if _columns(conn, "src", "season_stats"):
-        season_cols = [c for c in _columns(conn, "src", "season_stats")
-                       if c in _columns(conn, "main", "season_stats") and c != "stat_id"]
+    id_map = {}
+    if match_sql:
+        for row in conn.execute("SELECT * FROM src.matches ORDER BY COALESCE(ended_at, started_at), match_id").fetchall():
+            key = _match_key(row)
+            if key in have:
+                continue  # 这台电脑已经有这一局：以这台电脑为准，不动
+            have.add(key)
+            acct = _mapped_account(row) if has_match_account else None
+            vals = [acct if c == "account_id" else row[c] for c in match_cols]
+            id_map[row["match_id"]] = conn.execute(match_sql, vals).lastrowid
+            counts["matches"] += 1
+    if id_map:
+        for table in CHILD_TABLES:
+            common = _common_columns(conn, table)
+            if "match_id" not in common:
+                continue
+            cols = [c for c in common if c != "match_id"]
+            child_sql = _insert_sql(f"main.{table}", [*cols, "match_id"])
+            batch = []
+            for child in conn.execute(f"SELECT * FROM src.{table}"):
+                new_id = id_map.get(child["match_id"])
+                if new_id is not None:
+                    batch.append([*(child[c] for c in cols), new_id])
+            if batch:
+                conn.executemany(child_sql, batch)
+    lobby_cols = _common_columns(conn, "lobby_readings", exclude=("reading_id",))
+    if lobby_cols:
+        has_lobby_account = "account_id" in lobby_cols
+        seen = {(r["read_at"], r["player_name"] or "") for r in conn.execute("SELECT read_at, player_name FROM main.lobby_readings")}
+        lobby_batch = []
+        for row in conn.execute("SELECT * FROM src.lobby_readings ORDER BY read_at"):
+            key = (row["read_at"], row["player_name"] or "")
+            if key not in seen:
+                seen.add(key)
+                acct = _mapped_account(row) if has_lobby_account else None
+                lobby_batch.append([acct if c == "account_id" else row[c] for c in lobby_cols])
+        if lobby_batch:
+            conn.executemany(_insert_sql("main.lobby_readings", lobby_cols), lobby_batch)
+            counts["lobby"] = len(lobby_batch)
+    season_cols = _common_columns(conn, "season_stats", exclude=("stat_id",))
+    if season_cols:
 
         def _season_key(r, acct_id):
             owner = acct_id if acct_id is not None else (r["player_name"] or "")
             return (owner, r["season"], r["kind"], r["status"])
 
-        seen = {_season_key(r, _row_account(r))
-                for r in conn.execute("SELECT player_name, account_id, season, kind, status FROM main.season_stats")}
-        seen_plain = {(r["player_name"], r["season"], r["kind"], r["status"])
-                      for r in conn.execute("SELECT player_name, season, kind, status FROM main.season_stats")}
+        seen = set()
+        seen_plain = set()
+        for r in conn.execute("SELECT player_name, account_id, season, kind, status FROM main.season_stats"):
+            seen.add(_season_key(r, _row_account(r)))
+            seen_plain.add((r["player_name"], r["season"], r["kind"], r["status"]))
         src_seasons = conn.execute("SELECT * FROM src.season_stats ORDER BY read_at").fetchall()
         plains = [(r["player_name"], r["season"], r["kind"], r["status"]) for r in src_seasons]
+        plain_counts = Counter(plains)
+        season_batch = []
         for row, plain in zip(src_seasons, plains):
             acct = _mapped_account(row)
             key = _season_key(row, acct)
             # 名字、赛季、种类都一样就是同一项，不看归哪个号；云端那份里同名两个号各有一行时才按号分
-            if key not in seen and not (plain in seen_plain and (acct is None or plains.count(plain) == 1)):
+            if key not in seen and not (plain in seen_plain and (acct is None or plain_counts[plain] == 1)):
                 seen.add(key)
                 seen_plain.add(plain)
-                overrides = {"account_id": acct} if "account_id" in season_cols else None
-                _copy_row(conn, "main.season_stats", row, season_cols, overrides)
-                counts["seasons"] += 1
+                season_batch.append([acct if c == "account_id" else row[c] for c in season_cols])
+        if season_batch:
+            conn.executemany(_insert_sql("main.season_stats", season_cols), season_batch)
+            counts["seasons"] = len(season_batch)
     counts["packs"] = pack_storage.merge_pack_batches(conn, account_of=_mapped_account)
     return counts
 
