@@ -72,6 +72,25 @@ def table_checks():
     out["删除一行"] = [r["stat_id"] for r in storage.season_rows(conn)] == [newer, career]
     storage.insert_match(conn, {"player_name": "Imperial Hzd", "ended_at": "2026-11-01 16:00:00"})
     out["Evo 认识的名字：对局里出现过的（去掉空格）"] = storage.known_names(conn) == {"ImperialHzd"}
+    full_fields = {
+        "games": 100, "wins": 0, "top5": 20, "damage": 50000, "damage_max": 2500, "damage_avg": 500.0,
+        "kills": 120, "deaths": 100, "kd": 1.2, "kills_max": 10, "knockdowns": 140, "assists": 60,
+        "win_streak": 0, "revives": 15, "respawns": 5,
+    }
+    full_id = storage.save_season_pending(conn, row(31, "ranked", **full_fields))
+    partial_id = storage.save_season_pending(conn, row(31, "ranked", 10, kills=5))
+    note_id = storage.save_season_pending(
+        conn, row(31, "ranked", **{**full_fields, "games": 101, "review_note": "伤害 ÷ 比赛 ≠ 平均伤害"}))
+    kept = [r for r in storage.season_rows(conn, "pending") if (r["season"], r["kind"]) == (31, "ranked")]
+    same_id = storage.save_season_pending(conn, row(31, "ranked", **{**full_fields, "games": 102}))
+    replaced = [r for r in storage.season_rows(conn, "pending") if (r["season"], r["kind"]) == (31, "ranked")]
+    out["待核对完整度守卫：残缺或校验更差读数不覆盖已有完整行，同等完整度正常替换"] = (
+        partial_id is None and note_id is None
+        and len(kept) == 1 and kept[0]["stat_id"] == full_id
+        and all(kept[0][k] == full_fields[k] for k in storage.SEASON_FIELDS)
+        and same_id is not None and same_id != full_id
+        and len(replaced) == 1 and replaced[0]["stat_id"] == same_id and replaced[0]["games"] == 102
+    )
     conn.close()
     tags = {"[ABCD]小明同学": "小明同学", "[ABCD] 小明同学": "小明同学", "【DOGE】Dogga": "Dogga",
             "(AB)Cd": "Cd", "小明同学": "小明同学", "[ABCD]": "[ABCD]", "Ab[CD]": "Ab[CD]"}
@@ -166,8 +185,23 @@ def capture_checks():
             return None
         return fake_game.BLACK
 
+    full_reading = {
+        "games": 100, "wins": 10, "top5": 25, "damage": 50000, "damage_max": 2500, "damage_avg": 500.0,
+        "kills": 150, "deaths": 100, "kd": 1.5, "kills_max": 12, "knockdowns": 180, "assists": 60,
+        "win_streak": 3, "revives": 18, "respawns": 6,
+    }
+    partial_reading = {"games": 10, "kills": 5}
+
     def read(page, frame, panel, memo):
-        values = {} if fake_game.FakeCamera.showing == "没有数字" else {"games": 54}
+        showing = fake_game.FakeCamera.showing
+        if showing == "没有数字":
+            values = {}
+        elif showing == "完整":
+            values = dict(full_reading)
+        elif showing == "残缺":
+            values = dict(partial_reading)
+        else:
+            values = {"games": 54}
         return {"values": values, "approx": {}, "obscured": False}
 
     def label(page, frame, memo):
@@ -189,6 +223,9 @@ def capture_checks():
         gap_rows, gap_sounds, _ = replay(["繁体", "丢帧", "繁体"], "zh-TW")
         retry_rows, retry_sounds, _ = replay(["没有数字", "丢帧", "繁体", "繁体"], "zh-TW")
         expired_rows, expired_sounds, expired_log = replay(["繁体", "到期丢帧", "繁体", "繁体"], "zh-TW")
+        _, degrade_sounds, _ = replay(["完整", "完整", "残缺", "残缺"], "zh-TW")
+        with closing(storage.connect(fake_game.last_db)) as conn:
+            degrade_ranked = [r for r in storage.season_rows(conn) if (r["season"], r["kind"]) == (31, "ranked")]
 
     want = [(31, "ranked", 54), (None, "career", 54)]
     return {
@@ -205,6 +242,10 @@ def capture_checks():
         "倒计时结束时即使丢帧也停止，之后恢复画面也不录入":
             not expired_rows and not expired_sounds
             and any("[16:10:00] 录入历史赛季数据：结束" in line for line in expired_log),
+        f"完整读数后遇到残缺帧：保留完整读数且不重复响提示音（{degrade_sounds}）":
+            len(degrade_ranked) == 1
+            and all(degrade_ranked[0][k] == full_reading[k] for k in storage.SEASON_FIELDS)
+            and degrade_sounds == ["summary"],
     }
 
 

@@ -1133,11 +1133,13 @@ class SeasonWatcher:
             self.stored[key] = reading["values"]
             self._say(("empty", key), now, f"数据页：{what} 0 局，不记")
             return
-        storage.save_season_pending(self.conn, {
+        stat_id = storage.save_season_pending(self.conn, {
             "player_name": self.owner[0], "account_id": self.post.account_id,
             "season": key[0], "kind": key[1], "season_name": season_name,
             **values, "approx": sorted(approx), "read_at": f"{now:%Y-%m-%d %H:%M:%S}",
             "review_note": "\n".join(problems) or None})
+        if stat_id is None:
+            return
         self.stored[key] = reading["values"]
         self.saved += 1
         self.log(f"[{now:%H:%M:%S}] 数据页：{what} 存成待核对（{show(values, approx)}）")

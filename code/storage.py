@@ -705,12 +705,31 @@ def _same_season_row(a, b):
     return False
 
 
+def _season_row_quality(row):
+    """待核对赛季记录质量 优先保留非空字段更多且校验问题更少的读数"""
+    if isinstance(row, sqlite3.Row):
+        keys = set(row.keys())
+        non_null = sum(1 for k in SEASON_FIELDS if k in keys and row[k] is not None)
+        note = row["review_note"] if "review_note" in keys else None
+    else:
+        non_null = sum(1 for k in SEASON_FIELDS if row.get(k) is not None)
+        note = row.get("review_note")
+    problems = sum(1 for line in (note or "").splitlines() if line.strip())
+    return (non_null, -problems)
+
+
 def save_season_pending(conn, row):
-    """记录程序读到历史赛季一项 存成待核对 已有同类待核对则替换"""
+    """记录程序读到历史赛季一项 存成待核对 已有同类待核对时拒绝降级覆盖"""
     inherited_acct = row.get("account_id") or _unique_season_acct(conn, row.get("player_name"))
     row = {**row, "account_id": inherited_acct}
-    for old in conn.execute("SELECT stat_id, account_id, player_name, season, kind FROM season_stats WHERE status = 'pending'"):
-        if _same_season_row(old, row):
+    cols = ", ".join(("stat_id", "account_id", "player_name", "season", "kind", "review_note", *SEASON_FIELDS))
+    matches = [old for old in conn.execute(f"SELECT {cols} FROM season_stats WHERE status = 'pending'")
+               if _same_season_row(old, row)]
+    if matches:
+        best_old = max(matches, key=_season_row_quality)
+        if _season_row_quality(row) < _season_row_quality(best_old):
+            return None
+        for old in matches:
             if inherited_acct is None and old["account_id"] is not None:
                 inherited_acct = old["account_id"]
             conn.execute("DELETE FROM season_stats WHERE stat_id = ?", (old["stat_id"],))
