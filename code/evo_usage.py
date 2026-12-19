@@ -22,6 +22,7 @@ from pathlib import Path
 
 import paths
 import process_info
+import single_flight
 import storage
 
 KEEP = 10  # 最近几局（用户定的）
@@ -258,18 +259,7 @@ def recent(path=None):
 
 def _save(path, rows):
     """先写到临时文件再换过去：页面正好在读时不会读到写了一半的文件。换不过去（别的进程正开着）就重试几次。"""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps({"matches": rows[-KEEP:]}, ensure_ascii=False, indent=1), encoding="utf-8")
-    for attempt in range(5):
-        try:
-            os.replace(temp, path)
-            return
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.1)
+    single_flight.save_json(Path(path), {"matches": rows[-KEEP:]})
 
 
 def average(rows):

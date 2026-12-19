@@ -146,6 +146,62 @@ def checks():
             done and len(results) == 4
             and all(r == {"ok": False, "error": "存不下数据文件（另一个程序正在使用此文件）"} for r in results)
             and not leftovers and path.read_text(encoding="utf-8") == '{"v":2}')
+
+        bin_path = Path(tmp) / "bin" / "asset.png"
+        payload1 = b"\x89PNG\r\n\x1a\n\x00\x01"
+        payload2 = b"\x89PNG\r\n\x1a\n\x00\x02"
+        single_flight.save_bytes(str(bin_path), payload1)
+        retry_hits = []
+
+        def busy_bytes(src, dst):
+            retry_hits.append(Path(src).name)
+            if len(retry_hits) <= 2:
+                raise PermissionError(13, "另一个程序正在使用此文件")
+            real_replace(src, dst)
+
+        with mock.patch.object(single_flight.os, "replace", busy_bytes), \
+                mock.patch.object(single_flight, "REPLACE_WAIT", 0):
+            single_flight.save_bytes(str(bin_path), payload2)
+        failed_persist = False
+        with mock.patch.object(single_flight.os, "replace", always_busy), \
+                mock.patch.object(single_flight, "REPLACE_WAIT", 0):
+            try:
+                single_flight.save_bytes(bin_path, b"broken")
+            except PermissionError:
+                failed_persist = True
+        out["save_bytes 支持字符串路径写二进制 短暂 PermissionError 重试成功 持续失败清理临时文件且不动原文件"] = (
+            len(retry_hits) == 3 and failed_persist
+            and bin_path.read_bytes() == payload2 and not list(bin_path.parent.glob("*.tmp")))
+
+        race_path = Path(tmp) / "race" / "shared.bin"
+        workers = 6
+        barrier = threading.Barrier(workers, timeout=5)
+        seen_names, errors = [], []
+        seen_lock = threading.Lock()
+
+        def tracking_replace(src, dst):
+            with seen_lock:
+                seen_names.append(Path(src).name)
+            barrier.wait()
+            real_replace(src, dst)
+
+        def worker(idx):
+            try:
+                single_flight.save_bytes(race_path, f"worker-{idx}".encode("utf-8"))
+            except BaseException as e:  # noqa: BLE001
+                with seen_lock:
+                    errors.append(e)
+
+        with mock.patch.object(single_flight.os, "replace", tracking_replace):
+            threads = [threading.Thread(target=worker, args=(i,)) for i in range(workers)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+        valid_payloads = {f"worker-{i}".encode("utf-8") for i in range(workers)}
+        out["多线程并发写入同一目标路径 临时文件名互不冲突且无残留"] = (
+            not errors and len(seen_names) == workers and len(set(seen_names)) == workers
+            and race_path.read_bytes() in valid_payloads and not list(race_path.parent.glob("*.tmp")))
     return out
 
 

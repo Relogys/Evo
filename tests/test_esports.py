@@ -30,12 +30,14 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import abogus
 import esports_data
 import live_status
+import single_flight
 import storage
 
 os.environ["no_proxy"] = "127.0.0.1,localhost"  # 电脑上设了代理时，本机的测试服务器也直接连
@@ -207,6 +209,32 @@ def download_checks(out, server):
         local.write_text(json.dumps(file(events=[event("local")])), encoding="utf-8")
         out["地址可以换成本机的一个文件（在本机看效果用）"] = (
             esports_data.fetch(str(local))["events"][0]["id"] == "local")
+
+    real_replace = os.replace
+    tries = []
+
+    def busy_twice(src, dst):
+        tries.append(Path(src).name)
+        if len(tries) <= 2:
+            raise PermissionError(13, "另一个程序正在使用此文件")
+        real_replace(src, dst)
+
+    Handler.reply = (200, json.dumps(file(events=[event("e_retry")])).encode("utf-8"))
+    with mock.patch.object(os, "replace", busy_twice), mock.patch.object(single_flight, "REPLACE_WAIT", 0):
+        esports_data.get(force=True)
+    saved_after_retry = json.loads(esports_data.CACHE_PATH.read_text(encoding="utf-8"))
+
+    def always_busy(src, dst):
+        raise PermissionError(13, "另一个程序正在使用此文件")
+
+    Handler.reply = (200, json.dumps(file(events=[event("e_fail")])).encode("utf-8"))
+    with mock.patch.object(os, "replace", always_busy), mock.patch.object(single_flight, "REPLACE_WAIT", 0):
+        esports_data.get(force=True)
+    saved_after_fail = json.loads(esports_data.CACHE_PATH.read_text(encoding="utf-8"))
+    leftovers = list(esports_data.CACHE_PATH.parent.glob("*.tmp"))
+    out["写缓存遇短暂 PermissionError 重试成功 持续失败清理临时文件且不动旧缓存"] = (
+        len(tries) == 3 and saved_after_retry["data"]["events"][0]["id"] == "e_retry"
+        and saved_after_fail["data"]["events"][0]["id"] == "e_retry" and not leftovers)
 
 
 # 平台的回包：只留用到的字段，样子照 2026-11-17 实际问到的

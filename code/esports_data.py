@@ -61,6 +61,7 @@ from pathlib import Path
 
 import live_status
 import net_route
+import single_flight
 from paths import DB_PATH
 from storage import APP_VERSION
 
@@ -296,14 +297,11 @@ def cached():
 
 def _write_cache(now, data, via):
     global _MEM_CACHE
-    try:  # 先写临时文件再换过去，写到一半断电也不会留下半个文件
-        CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        temp = CACHE_PATH.with_suffix(".tmp")
-        temp.write_text(json.dumps({"fetched_at": now, "data": data, "via": via}, ensure_ascii=False), encoding="utf-8")
-        temp.replace(CACHE_PATH)
+    payload = {"fetched_at": now, "data": data, "via": via}
+    try:
+        single_flight.save_json(CACHE_PATH, payload)
         st = CACHE_PATH.stat()
-        _MEM_CACHE = ((str(CACHE_PATH), st.st_mtime_ns, st.st_size),
-                      {"fetched_at": now, "data": data, "via": via})
+        _MEM_CACHE = ((str(CACHE_PATH), st.st_mtime_ns, st.st_size), payload)
     except OSError:
         pass
 

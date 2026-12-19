@@ -40,12 +40,12 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime
-from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import app_settings
 import net_route
 import notice_check
+import single_flight
 import storage
 from paths import DB_PATH
 
@@ -188,12 +188,6 @@ def _get(url, limit):
     return body
 
 
-def _save(path, body):
-    temp = path.with_name(path.name + ".tmp")
-    temp.write_bytes(body)
-    os.replace(temp, path)
-
-
 def _fetch_images(items):
     """把还没存的图片下载下来，核对 SHA-256 才存。返回没下成的条数。"""
     failed = 0
@@ -209,7 +203,7 @@ def _fetch_images(items):
         if hashlib.sha256(body).hexdigest() != item["sha256"]:
             failed += 1
             continue
-        _save(target, body)
+        single_flight.save_bytes(target, body)
     return failed
 
 
@@ -251,7 +245,7 @@ def refresh(force=False, now=None):
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         failed = _fetch_images(items)
         _prune(items)
-        _save(LIST_PATH, json.dumps({"fetched": now, "data": raw}, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        single_flight.save_json(LIST_PATH, {"fetched": now, "data": raw})
         return {**result, "ok": True, "items": len(items), "failed": failed}
     finally:
         _lock.release()

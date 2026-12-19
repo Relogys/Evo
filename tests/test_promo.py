@@ -24,12 +24,14 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import app_settings
 import panel_app
 import promo_data as promo
+import single_flight
 import storage
 import telemetry
 
@@ -140,6 +142,37 @@ def refresh_checks():
     out["清单撤下了（404）：存着的清单和图片全删，什么都不显示"] = (
         got["missing"] and not promo.LIST_PATH.exists() and not list(promo.CACHE_DIR.glob("*.png"))
         and promo.candidates("side") == [])
+
+    real_replace = os.replace
+    tries = []
+
+    def busy_once(src, dst):
+        tries.append(Path(src).name)
+        if len(tries) == 1:
+            raise PermissionError(13, "另一个程序正在使用此文件")
+        real_replace(src, dst)
+
+    serve([item()], images={"acc.png": IMAGE})
+    with mock.patch.object(os, "replace", busy_once), mock.patch.object(single_flight, "REPLACE_WAIT", 0):
+        got = promo.refresh(force=True, now=2000)
+    retry_ok = (
+        got["ok"] and len(tries) == 3 and (promo.CACHE_DIR / f"{SHA}.png").read_bytes() == IMAGE
+        and json.loads(promo.LIST_PATH.read_text(encoding="utf-8"))["fetched"] == 2000
+        and not list(promo.CACHE_DIR.glob("*.tmp")))
+
+    def always_busy(src, dst):
+        raise PermissionError(13, "另一个程序正在使用此文件")
+
+    persist_failed = False
+    with mock.patch.object(os, "replace", always_busy), mock.patch.object(single_flight, "REPLACE_WAIT", 0):
+        try:
+            promo.refresh(force=True, now=3000)
+        except OSError:
+            persist_failed = True
+    out["赞助图片与清单写盘遇短暂 PermissionError 重试成功 持续失败清理临时文件且不动原清单"] = (
+        retry_ok and persist_failed
+        and json.loads(promo.LIST_PATH.read_text(encoding="utf-8"))["fetched"] == 2000
+        and not list(promo.CACHE_DIR.glob("*.tmp")))
     return out
 
 

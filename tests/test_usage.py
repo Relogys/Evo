@@ -22,12 +22,14 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import evo_usage
 import panel_app
 import process_info
+import single_flight
 import storage
 from process_info import Proc
 
@@ -318,6 +320,18 @@ def meter_checks(folder):
     clean_rows = evo_usage.recent(clean_path)
     out[f"对局统计剔除外部浏览器与独立 OBS 且保留内置 OBS（rows={clean_rows}）"] = (
         len(clean_rows) == 1 and clean_rows[0]["memory"] == 340 and clean_rows[0]["memory_peak"] == 340)
+
+    def always_busy(src, dst):
+        raise PermissionError(13, "另一个程序正在使用此文件")
+
+    save_failed = False
+    with mock.patch.object(os, "replace", always_busy), mock.patch.object(single_flight, "REPLACE_WAIT", 0):
+        try:
+            evo_usage._save(str(clean_path), clean_rows + [dict(clean_rows[0], memory=999)])
+        except PermissionError:
+            save_failed = True
+    out["占用落盘持续 PermissionError 时清理临时文件且保留旧数据"] = (
+        save_failed and evo_usage.recent(clean_path) == clean_rows and not list(folder.glob("*.tmp")))
     return out
 
 
