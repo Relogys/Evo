@@ -42,7 +42,7 @@ REUSE_SECONDS = 20         # 刚取过的地址这么久以内直接用（页面
 DEVICE_ID = secrets.token_hex(16)  # 这次运行的设备号
 _lock = threading.Lock()
 _encryption = {}           # 上次要到的签名材料（是给哪个设备号的记在 _did 里：换了设备号要重新要）
-_recent = {}               # (房间号, 清晰度) → (取到的时间, 结果)
+_recent = watch_proxy.RecentCache(ttl=REUSE_SECONDS, limit=8)
 _who = threading.local()   # 这个线程正在用的身份（play_data 里设）：{"did", "cookie"}，没设是游客
 
 
@@ -212,12 +212,10 @@ def resolve(room, rate=None, cdn="", get=None, now=None, reuse=False):
     reuse：REUSE_SECONDS 秒以内取过同一个（房间, 清晰度）就直接用（只用一次）。"""
     wanted = _number(rate)
     wanted = 0 if wanted is None else wanted
-    key, moment = (str(room), wanted), time.time() if now is None else now
     if reuse and not cdn:
-        with _lock:
-            saved = _recent.pop(key, None)
-        if saved and 0 <= moment - saved[0] < REUSE_SECONDS:
-            return saved[1]
+        saved = _recent.pop((str(room), wanted), now=now)
+        if saved is not None:
+            return saved
     data, logged = _play_as_user(room, wanted, cdn, get, now)
     url = stream_url(data)
     applied = _number(data.get("rate"))
@@ -226,10 +224,8 @@ def resolve(room, rate=None, cdn="", get=None, now=None, reuse=False):
 
 
 def remember(room, rate, found, now=None):
-    """页面刚问过清晰度：把取到的地址留着，紧接着开播时直接用。"""
-    with _lock:
-        _recent.clear()  # 一次只播一路，只留最近的一个
-        _recent[(str(room), _number(rate) or 0)] = (time.time() if now is None else now, found)
+    """页面刚问过清晰度：把取到的地址留着，紧接着开播时直接用（保留多屏同看时其他房间刚取的缓存）。"""
+    _recent.remember((str(room), _number(rate) or 0), found, now=now)
 
 
 def open_stream(url, room):

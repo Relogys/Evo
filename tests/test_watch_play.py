@@ -328,6 +328,40 @@ def douyu_checks(out):
     out["页面刚问过清晰度，紧接着开播：直接用刚取的地址（只用一次），不再问一遍"] = (
         kept is found and again == 0 and len(calls) - count >= 1)
 
+    watch_douyu._recent.clear()
+    room_a, room_b = {**found, "tag": "a"}, {**found, "tag": "b"}
+    watch_douyu.remember("520013", "4", room_a, now=1000.0)
+    watch_douyu.remember("520014", "4", room_b, now=1001.0)
+    before_multi = len(calls)
+    got_a = watch_douyu.resolve("520013", "4", get=get, now=1005.0, reuse=True)
+    got_b = watch_douyu.resolve("520014", "4", get=get, now=1005.0, reuse=True)
+    multi_calls = len(calls) - before_multi
+    watch_douyu.resolve("520013", "4", get=get, now=1006.0, reuse=True)
+    consumed_once = len(calls) - before_multi >= 1
+    watch_douyu._recent.clear()
+    saved_items = [{**found, "idx": i} for i in range(9)]
+    for i, item in enumerate(saved_items):
+        watch_douyu.remember(f"70000{i}", "4", item, now=2000.0 + i)
+    before_evict = len(calls)
+    evicted = watch_douyu.resolve("700000", "4", get=get, now=2010.0, reuse=True)
+    evict_calls = len(calls) - before_evict
+    before_kept = len(calls)
+    kept_eight = [watch_douyu.resolve(f"70000{i}", "4", get=get, now=2010.0, reuse=True) is saved_items[i] for i in range(1, 9)]
+    kept_calls = len(calls) - before_kept
+    watch_douyu.remember("700099", "4", room_a, now=3000.0)
+    before_stale = len(calls)
+    stale = watch_douyu.resolve("700099", "4", get=get, now=3000.0 + watch_douyu.REUSE_SECONDS, reuse=True)
+    stale_calls = len(calls) - before_stale
+    watch_douyu.remember("700098", "4", room_b, now=3000.0)
+    before_back = len(calls)
+    rolled = watch_douyu.resolve("700098", "4", get=get, now=2999.0, reuse=True)
+    back_calls = len(calls) - before_back
+    watch_douyu._recent.clear()
+    out["斗鱼多屏缓存：不同房间不互相清空且仅消费一次；超过 8 条淘汰最旧；超过 20 秒或时钟回拨重新取流"] = (
+        got_a is room_a and got_b is room_b and multi_calls == 0 and consumed_once
+        and evicted is not saved_items[0] and evict_calls >= 1 and all(kept_eight) and kept_calls == 0
+        and stale is not room_a and stale_calls >= 1 and rolled is not room_b and back_calls >= 1)
+
     real_resolve, real_open = watch_douyu.resolve, watch_douyu.open_stream
     tried = []
 
@@ -560,6 +594,40 @@ def twitch_checks(out):
     watch_twitch.resolve("imperialhal__", "720p60", ask=ask, now=1794900000, reuse=True)
     out["Twitch：页面刚问过清晰度，紧接着开播：直接用刚取的地址（只用一次），不再问一遍"] = (
         kept is fresh and quiet == 0 and len(calls) - count >= 2)
+
+    watch_twitch._recent.clear()
+    tw_a, tw_b = {**fresh, "tag": "a"}, {**fresh, "tag": "b"}
+    watch_twitch.remember("ImperialHal__", "720p60", tw_a, now=1000.0)
+    watch_twitch.remember("SweetDreams", "720p60", tw_b, now=1001.0)
+    before_multi = len(calls)
+    got_a = watch_twitch.resolve("imperialhal__", "720p60", ask=ask, now=1005.0, reuse=True)
+    got_b = watch_twitch.resolve("sweetdreams", "720p60", ask=ask, now=1005.0, reuse=True)
+    multi_calls = len(calls) - before_multi
+    watch_twitch.resolve("imperialhal__", "720p60", ask=ask, now=1006.0, reuse=True)
+    consumed_once = len(calls) - before_multi >= 2
+    watch_twitch._recent.clear()
+    saved_items = [{**fresh, "idx": i} for i in range(9)]
+    for i, item in enumerate(saved_items):
+        watch_twitch.remember(f"Room{i}", "720p60", item, now=2000.0 + i)
+    before_evict = len(calls)
+    evicted = watch_twitch.resolve("room0", "720p60", ask=ask, now=2010.0, reuse=True)
+    evict_calls = len(calls) - before_evict
+    before_kept = len(calls)
+    kept_eight = [watch_twitch.resolve(f"room{i}", "720p60", ask=ask, now=2010.0, reuse=True) is saved_items[i] for i in range(1, 9)]
+    kept_calls = len(calls) - before_kept
+    watch_twitch.remember("Room99", "720p60", tw_a, now=3000.0)
+    before_stale = len(calls)
+    stale = watch_twitch.resolve("room99", "720p60", ask=ask, now=3000.0 + watch_twitch.REUSE_SECONDS, reuse=True)
+    stale_calls = len(calls) - before_stale
+    watch_twitch.remember("Room98", "720p60", tw_b, now=3000.0)
+    before_back = len(calls)
+    rolled = watch_twitch.resolve("room98", "720p60", ask=ask, now=2999.0, reuse=True)
+    back_calls = len(calls) - before_back
+    watch_twitch._recent.clear()
+    out["Twitch 多屏缓存：不同房间不互相清空且仅消费一次；超过 8 条淘汰最旧；超过 20 秒或时钟回拨重新取流"] = (
+        got_a is tw_a and got_b is tw_b and multi_calls == 0 and consumed_once
+        and evicted is not saved_items[0] and evict_calls >= 2 and all(kept_eight) and kept_calls == 0
+        and stale is not tw_a and stale_calls >= 2 and rolled is not tw_b and back_calls >= 2)
 
     real_fetch = live_status.fetch
     live_status.fetch = ask

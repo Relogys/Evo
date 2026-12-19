@@ -24,8 +24,6 @@
 """
 
 import sys
-import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -43,8 +41,7 @@ REUSE_SECONDS = 20  # 刚取过的地址这么久以内直接用（页面先问�
 RECENT_LIMIT = 8    # 多屏同看时最多缓存这么多个（房间, 清晰度）刚取过的地址
 MAX_SEGMENT = 64 * 1024 * 1024  # HLS 的一段最多读这么多（原画 3 秒一段约 3 MB）
 FLV_WAIT = 5        # 连 FLV 的一个服务器最多等这么久（后面还有别的服务器和 HLS 可以试）
-_recent = {}
-_lock = threading.Lock()
+_recent = watch_proxy.RecentCache(ttl=REUSE_SECONDS, limit=RECENT_LIMIT)
 
 
 class BiliPlayError(Exception):
@@ -103,12 +100,10 @@ def resolve(room, rate=None, ask=None, cookie=None, reuse=False, now=None):
     reuse：REUSE_SECONDS 秒以内 remember() 过同一个（房间, 清晰度）就直接用（只用一次）。"""
     wanted = _number(rate)
     wanted = wanted if wanted and wanted > 0 else BEST
-    moment = time.time() if now is None else now
     if reuse:
-        with _lock:
-            saved = _recent.pop((str(room), wanted), None)
-        if saved and 0 <= moment - saved[0] < REUSE_SECONDS:
-            return saved[1]
+        saved = _recent.pop((str(room), wanted), now=now)
+        if saved is not None:
+            return saved
     url = CONFIG["play_api"] + f"&room_id={urllib.parse.quote(str(room))}&qn={wanted}"
     used_cookie = bili_login.cookie() if cookie is None else cookie
     try:
@@ -122,16 +117,7 @@ def resolve(room, rate=None, ask=None, cookie=None, reuse=False, now=None):
 
 def remember(room, rate, found, now=None):
     """页面刚问过清晰度：把取到的地址留着，紧接着开播时直接用（保留多屏同看时其他房间刚取的缓存）。"""
-    moment = time.time() if now is None else now
-    key = (str(room), _number(rate) or BEST)
-    with _lock:
-        for old_key, (ts, _) in list(_recent.items()):
-            if not (0 <= moment - ts < REUSE_SECONDS):
-                _recent.pop(old_key, None)
-        _recent[key] = (moment, found)
-        while len(_recent) > RECENT_LIMIT:
-            oldest = min(_recent, key=lambda k: _recent[k][0])
-            _recent.pop(oldest, None)
+    _recent.remember((str(room), _number(rate) or BEST), found, now=now)
 
 
 def _request(url):

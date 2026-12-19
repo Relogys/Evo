@@ -27,8 +27,6 @@ import json
 import re
 import secrets
 import sys
-import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -44,8 +42,7 @@ REUSE_SECONDS = 20           # 刚取过的地址这么久以内直接用（页�
 MAX_PLAYLIST = 1_000_000     # 多档目录最多读这么多（它只有几十 KB）
 MAX_SEGMENT = 64 * 1024 * 1024  # 一段 TS 最多读这么多（2 秒一段，原画约 2 MB）
 ATTRIBUTE = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
-_recent = {}
-_lock = threading.Lock()
+_recent = watch_proxy.RecentCache(ttl=REUSE_SECONDS, limit=8)
 
 
 class TwitchPlayError(Exception):
@@ -246,12 +243,10 @@ def resolve(room, rate=None, ask=None, now=None, reuse=False):
     reuse：REUSE_SECONDS 秒以内 remember() 过同一个（房间, 清晰度）就直接用（只用一次）。"""
     login = str(room).lower()
     wanted = str(rate) if rate else SOURCE
-    moment = time.time() if now is None else now
     if reuse:
-        with _lock:
-            saved = _recent.pop((login, wanted), None)
-        if saved and 0 <= moment - saved[0] < REUSE_SECONDS:
-            return saved[1]
+        saved = _recent.pop((login, wanted), now=now)
+        if saved is not None:
+            return saved
     token = access_token(login, ask)
     qualities = master(login, token, ask)
     chosen = pick(qualities, rate)
@@ -260,10 +255,8 @@ def resolve(room, rate=None, ask=None, now=None, reuse=False):
 
 
 def remember(room, rate, found, now=None):
-    """页面刚问过清晰度：把取到的地址留着，紧接着开播时直接用（一次只播一路，只留最近的一个）。"""
-    with _lock:
-        _recent.clear()
-        _recent[(str(room).lower(), str(rate) if rate else SOURCE)] = (time.time() if now is None else now, found)
+    """页面刚问过清晰度：把取到的地址留着，紧接着开播时直接用（保留多屏同看时其他房间刚取的缓存）。"""
+    _recent.remember((str(room).lower(), str(rate) if rate else SOURCE), found, now=now)
 
 
 def fetch(url):

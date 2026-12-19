@@ -45,6 +45,39 @@ class ProxyConfigError(ProxyError):
     """开启了直播独立代理，但代理地址为空或格式不正确。"""
 
 
+class RecentCache:
+    """多屏同看复用的有界一次性短期缓存：线程安全、按 TTL 过期、超上限淘汰最旧条目。"""
+
+    def __init__(self, ttl=20.0, limit=8):
+        self.ttl = ttl
+        self.limit = limit
+        self._items = {}
+        self._lock = threading.Lock()
+
+    def remember(self, key, value, now=None):
+        moment = time.time() if now is None else now
+        with self._lock:
+            for old_key, (ts, _) in list(self._items.items()):
+                if not (0 <= moment - ts < self.ttl):
+                    self._items.pop(old_key, None)
+            self._items[key] = (moment, value)
+            while len(self._items) > self.limit:
+                oldest = min(self._items, key=lambda k: self._items[k][0])
+                self._items.pop(oldest, None)
+
+    def pop(self, key, now=None):
+        moment = time.time() if now is None else now
+        with self._lock:
+            saved = self._items.pop(key, None)
+        if saved is not None and 0 <= moment - saved[0] < self.ttl:
+            return saved[1]
+        return None
+
+    def clear(self):
+        with self._lock:
+            self._items.clear()
+
+
 def is_proxied_platform(platform):
     """该平台在 config/watch.json 里是否标记为需要走境外直播代理。"""
     return bool(platform and PLATFORMS.get(platform, {}).get("proxy") is True)
