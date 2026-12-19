@@ -155,7 +155,12 @@ class PackWatcher:
                                          mark_heirloom=lambda batch_id: self._mark_heirloom(batch_id, frame, now))
             if batch is not None:
                 if account_id is None and callable(resolve_account):
-                    account_id = resolve_account()
+                    try:
+                        account_id = resolve_account()
+                    except (OSError, sqlite3.Error) as err:
+                        # 解析账号失败留空 不阻断当前批次元数据写入
+                        account_id = None
+                        self._pack_log(now, f"解析开箱账号失败：{err}", level="WARN")
                 # 奖励稳定后再写 沿用确认这次开箱时认到的账号
                 self.receipt_info = now, player_name, account_id
             self._trace(now, detected, was_chooser, had_transition)
@@ -170,7 +175,11 @@ class PackWatcher:
             self._pack_log(now, f"保存开箱记录失败：{err}", level="ERROR")
 
     def _save(self, batch, reward_frame, quantity_frame):
-        recorded_at, player_name, account_id = self.receipt_info
+        if self.receipt_info is not None:
+            recorded_at, player_name, account_id = self.receipt_info
+        else:
+            # 异常空值兜底 不换算单调时钟 tick 避免错乱壁钟时间
+            recorded_at, player_name, account_id = datetime.now(), None, None
         with pack_storage.pack_transaction(self.conn):
             qty_shot = save_receipt_webp(quantity_frame, self.folder)
             reward_shot = save_receipt_webp(reward_frame, self.folder)
@@ -179,6 +188,8 @@ class PackWatcher:
                 qty_shot=qty_shot, reward_shot=reward_shot, recorded_at=recorded_at, player_name=player_name,
                 account_id=account_id, heirloom=batch.heirloom, app_version=APP_VERSION,
             )
+        # 事务提交后再清空 保证锁冲突重试时沿用原批次元数据
+        self.receipt_info = None
         self.saved += 1
         kind = "多包" if batch.kind == "batch" else "单包"
         shots = "+".join(name for name, ok in (("数量图", bool(qty_shot)), ("奖励图", bool(reward_shot))) if ok) or "无截图"

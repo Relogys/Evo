@@ -3,6 +3,7 @@
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
+import sqlite3
 from unittest.mock import Mock, patch
 
 import fake_game  # 先设临时数据目录
@@ -470,6 +471,73 @@ def pack_log_rotation_checks(out, folder):
         and not log_path.with_name(f"{log_path.name}.rotating").exists())
 
 
+def account_resolve_error_checks(out, folder):
+    now = datetime(2026, 12, 2, 20, 0)
+    frame = BLACK[::16, ::16].copy()
+    pages = (Screen("chooser", 1, "稀有"), Screen("other"), Screen("single"), Screen("single"))
+
+    def fail_resolve():
+        raise sqlite3.OperationalError("database is locked")
+
+    # 首批账号解析失败不崩溃 正常落盘且留空 account_id
+    first_log = folder / "resolve-first-packs.log"
+    with closing(storage.connect(folder / "resolve-first.db")) as conn:
+        watcher = PackWatcher(None, conn, Mock(), folder=folder / "resolve-first-shots", log_path=first_log)
+        first_err = None
+        try:
+            with patch.object(watcher.detector, "read", side_effect=(*pages, Screen("single"))):
+                for i in range(4):
+                    watcher.update(frame + i * 16, now + timedelta(seconds=i * 0.2), player_name="FirstPlayer",
+                                   resolve_account=fail_resolve, tick=i * 0.2)
+                # 奖励稳定后的下一帧触发 flush
+                watcher.update(frame + 64, now + timedelta(seconds=1.5), player_name="FirstPlayer",
+                               resolve_account=fail_resolve, tick=1.5)
+            watcher.finish(now + timedelta(seconds=2.0))
+        except TypeError as err:
+            first_err = err
+        rows = conn.execute(
+            "SELECT recorded_at, player_name, account_id, quantity, status FROM pack_batches ORDER BY batch_id"
+        ).fetchall()
+        log_text = first_log.read_text(encoding="utf-8") if first_log.is_file() else ""
+        expected_at = (now + timedelta(seconds=0.6)).strftime("%Y-%m-%d %H:%M:%S")
+        out["首批账号解析失败不抛出 TypeError，按当次时间与玩家名落盘并记录告警"] = (
+            first_err is None
+            and len(rows) == 1
+            and tuple(rows[0]) == (expected_at, "FirstPlayer", None, 1, "confirmed")
+            and watcher.receipt_info is None
+            and "[WARN] 解析开箱账号失败：database is locked" in log_text)
+
+    # 次批账号解析失败不串号 不沿用上一批的 account_id 玩家名或时间戳
+    second_log = folder / "resolve-second-packs.log"
+    with closing(storage.connect(folder / "resolve-second.db")) as conn:
+        watcher = PackWatcher(None, conn, Mock(), folder=folder / "resolve-second-shots", log_path=second_log)
+        with patch.object(watcher.detector, "read", side_effect=pages):
+            for i in range(4):
+                watcher.update(frame + i * 16, now + timedelta(seconds=i * 0.2), player_name="AccountA",
+                               resolve_account=lambda: 101, tick=i * 0.2)
+        watcher.finish(now + timedelta(seconds=2.0))
+        cleared_after_first = watcher.receipt_info is None
+
+        second_start = now + timedelta(seconds=10)
+        with patch.object(watcher.detector, "read", side_effect=pages):
+            for i in range(4):
+                watcher.update(frame + i * 16, second_start + timedelta(seconds=i * 0.2), player_name="AccountB",
+                               resolve_account=fail_resolve, tick=10.0 + i * 0.2)
+        watcher.finish(second_start + timedelta(seconds=2.0))
+        rows = conn.execute(
+            "SELECT recorded_at, player_name, account_id, quantity, status FROM pack_batches ORDER BY batch_id"
+        ).fetchall()
+        first_at = (now + timedelta(seconds=0.6)).strftime("%Y-%m-%d %H:%M:%S")
+        second_at = (second_start + timedelta(seconds=0.6)).strftime("%Y-%m-%d %H:%M:%S")
+        out["次批账号解析失败不沿用上一批账号信息，保留当前玩家与时间且 account_id 留空"] = (
+            cleared_after_first
+            and len(rows) == 2
+            and tuple(rows[0]) == (first_at, "AccountA", 101, 1, "confirmed")
+            and tuple(rows[1]) == (second_at, "AccountB", None, 1, "confirmed")
+            and rows[1]["recorded_at"] != rows[0]["recorded_at"]
+            and watcher.receipt_info is None)
+
+
 def main():
     print("开箱状态机、采集桥接和日志")
     out = {}
@@ -481,6 +549,7 @@ def main():
     cold_reward_checks(out, folder)
     late_heirloom_checks(out, folder)
     pack_log_rotation_checks(out, folder)
+    account_resolve_error_checks(out, folder)
     return report(out)
 
 
