@@ -451,7 +451,7 @@
           <div class="setting-name">删除已识别完的截图</div>
           {{ clean_desc(None, shots_locked) }}
         </div>
-        <form method="post" action="{{ url_for('data.clean_shots') }}" id="clean-form"
+        <form method="post" action="{{ url_for('data.clean_shots') }}" id="clean-form" data-busy="正在清理…"
               onsubmit="return confirm(document.getElementById('clean-btn').dataset.confirm)">
           <input type="hidden" name="token" value="{{ token }}">
           {{ clean_button(None, shots_locked) }}
@@ -479,7 +479,7 @@
           <div class="setting-name">清空所有战绩</div>
           <div class="setting-desc">清空前会自动备份一份数据库；截图不会删除</div>
         </div>
-        <form method="post" action="{{ url_for('data.clear_data') }}"
+        <form method="post" action="{{ url_for('data.clear_data') }}" data-busy="正在清空…"
               onsubmit="return confirm('确定清空全部 {{ total }} 局战绩吗？\n清空前会自动备份一份数据库。')">
           <input type="hidden" name="token" value="{{ token }}">
           <button type="submit" class="btn btn-danger" {{ 'disabled' if not total }}>清空数据</button>

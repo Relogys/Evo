@@ -599,15 +599,32 @@
     } catch (e) {}
   })();
 
-  // 要等一会儿的按钮（检查更新、立即更新、安装并重新启动）：点下去先变灰、写"正在…"，免得以为没反应或点两次
-  document.querySelectorAll("form[data-busy]").forEach(function (form) {
-    form.addEventListener("submit", function (e) {
-      if (e.defaultPrevented) return;
-      var btn = form.querySelector("button[type=submit]");
-      btn.disabled = true;
-      btn.setAttribute("aria-busy", "true");
-      btn.textContent = form.dataset.busy;
-    });
+  // 要等一会儿的按钮（检查更新、删除、云同步等）冒泡阶段统一处理 避免抢在页面确认框前锁定
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form || !form.matches || !form.matches("form[data-busy]")) return;
+    if (e.defaultPrevented) return;
+    var btn = e.submitter || form.querySelector("button[type=submit]");
+    if (!btn && form.id) {
+      var fid = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(form.id) : form.id.replace(/["\\]/g, "\\$&");
+      btn = document.querySelector('button[type=submit][form="' + fid + '"]');
+    }
+    if (!btn) return;
+    if (btn.name) {
+      var hidden = form.querySelector("input[type=hidden][data-busy-submitter]");
+      if (!hidden) {
+        hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.setAttribute("data-busy-submitter", "1");
+        form.appendChild(hidden);
+      }
+      hidden.name = btn.name;
+      hidden.value = btn.value || "";
+    }
+    if (!btn.hasAttribute("data-busy-orig")) btn.setAttribute("data-busy-orig", btn.textContent);
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    if (form.dataset.busy) btn.textContent = form.dataset.busy;
   });
 
   // 刷新按钮（_page_refresh.html）：重新打开这一页（网址不变，筛选留着；滚动位置由上面的同页滚动记忆还回去）。
@@ -621,6 +638,13 @@
   });
   window.addEventListener("pageshow", function () {  // 从后退缓存里回来的页面不该还在转
     document.querySelectorAll("[data-page-refresh][aria-busy]").forEach(function (btn) { btn.removeAttribute("aria-busy"); });
+    document.querySelectorAll("[data-busy-orig]").forEach(function (btn) {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.textContent = btn.getAttribute("data-busy-orig");
+      btn.removeAttribute("data-busy-orig");
+    });
+    document.querySelectorAll("input[type=hidden][data-busy-submitter]").forEach(function (el) { el.remove(); });
   });
 
   // 数据页可以点整张卡片或地图行，键盘和读屏软件用里面的链接

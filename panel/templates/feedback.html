@@ -182,6 +182,7 @@
   var qInput = document.getElementById("fb-q"), filterSel = document.getElementById("fb-filter");
   var data = null;  // {posts, voted, mine, reported}
   var voted = {}, mine = {}, reported = {};
+  var voting = {};
   var view = { sort: "hot", kind: "", status: "", q: "" };
 
   // ---------- 网址里的排法、筛选 ----------
@@ -266,6 +267,8 @@
     vote.setAttribute("aria-pressed", String(!!voted[p.n]));
     vote.setAttribute("aria-label", (voted[p.n] ? "取消顶" : "顶") + "第 " + p.n + " 条（现在 " + p.votes + " 人顶了）");
     vote.title = voted[p.n] ? "已经顶了，再点一次取消" : "顶一下";
+    if (voting[p.n]) vote.setAttribute("aria-busy", "true");
+    else vote.removeAttribute("aria-busy");
     li.querySelector(".fb-vote-n").textContent = p.votes;
     var kind = li.querySelector(".fb-kind");
     kind.textContent = KINDS[p.kind];
@@ -335,6 +338,24 @@
       view.kind = ""; view.status = ""; view.q = ""; syncControls(); saveView(); render();
     });
   }
+  function showLoading() {
+    list.setAttribute("aria-busy", "true");
+    list.textContent = "";
+    for (var i = 0; i < 3; i++) {
+      var sk = document.createElement("li");
+      sk.className = "card fb-item fb-skeleton";
+      sk.setAttribute("aria-hidden", "true");
+      var skVote = document.createElement("span");
+      skVote.className = "fb-sk-vote";
+      var skLines = document.createElement("span");
+      skLines.className = "fb-sk-lines";
+      for (var j = 0; j < 3; j++) skLines.appendChild(document.createElement("span"));
+      sk.appendChild(skVote);
+      sk.appendChild(skLines);
+      list.appendChild(sk);
+    }
+    document.getElementById("fb-loading").textContent = "正在读取反馈…";
+  }
   function load(force, then) {
     return fetch(URLS.list + (force ? "?force=1&t=" + encodeURIComponent(TOKEN) : "")).then(function (r) { return r.json(); }).then(function (res) {
       if (!res.ok) throw res;
@@ -351,6 +372,7 @@
       showState(err && err.offline ? "连不上反馈版的服务器" : "反馈没有读到",
                 reason + "。" + (err && err.offline ? "有的网络连不上它，" : "") + "可以过一会儿再试，或者加 QQ 群 " + QQ + " 反馈。", "再试一次", function () {
         state.hidden = true;
+        showLoading();
         load(true);
       });
     });
@@ -385,17 +407,25 @@
       return;
     }
     if (e.target.closest(".fb-vote")) {
+      if (voting[n]) return;
+      voting[n] = true;
       var on = !voted[n], before = p.votes;
       voted[n] = on; p.votes = Math.max(0, before + (on ? 1 : -1));  // 先变，没成功再改回来
       fillItem(li, p);
       post(URLS.act + "vote", { post: n, on: on ? "1" : "0" }).then(function (res) {
         if (!res.ok) throw res;
         p.votes = res.votes;
-        fillItem(li, p);
       }).catch(function (err) {
         voted[n] = !on; p.votes = before;
-        fillItem(li, p);
         say((on ? "没顶上：" : "没取消成：") + (err && err.error ? err.error : "Evo 的后台没有回答"));
+      }).finally(function () {
+        delete voting[n];
+        var cur = document.getElementById("fb-" + n);
+        if (cur) fillItem(cur, p);
+        else {
+          var v = li.querySelector(".fb-vote");
+          if (v) v.removeAttribute("aria-busy");
+        }
       });
       return;
     }
@@ -424,22 +454,46 @@
 
   // ---------- 举报、删除前问一句 ----------
   var confirmBox = document.getElementById("fb-confirm"), confirmAction = null, confirmFrom = null;
-  function ask(title, text, yes, action) {
+  var confirmNo = confirmBox.querySelector("[data-fb-confirm-no]");
+  var confirmYes = confirmBox.querySelector("[data-fb-confirm-yes]");
+  var confirmBusy = false, confirmYesText = "", confirmBusyText = "";
+  function setConfirmBusy(on) {
+    confirmBusy = on;
+    confirmNo.disabled = on;
+    confirmYes.disabled = on;
+    if (on) {
+      confirmYes.setAttribute("aria-busy", "true");
+      confirmYes.textContent = confirmBusyText;
+    } else {
+      confirmYes.removeAttribute("aria-busy");
+      confirmYes.textContent = confirmYesText;
+    }
+  }
+  function ask(title, text, yes, action, busyText) {
     confirmFrom = document.activeElement;
     confirmAction = action;
+    confirmYesText = yes;
+    confirmBusyText = busyText || ("正在" + yes + "…");
     document.getElementById("h-fb-confirm").textContent = title;
     document.getElementById("fb-confirm-text").textContent = text;
-    confirmBox.querySelector("[data-fb-confirm-yes]").textContent = yes;
+    setConfirmBusy(false);
     confirmBox.showModal();
-    confirmBox.querySelector("[data-fb-confirm-no]").focus();
+    confirmNo.focus();
   }
-  confirmBox.querySelector("[data-fb-confirm-no]").addEventListener("click", function () { confirmBox.close(); });
-  confirmBox.querySelector("[data-fb-confirm-yes]").addEventListener("click", function () {
+  confirmNo.addEventListener("click", function () { if (!confirmBusy) confirmBox.close(); });
+  confirmYes.addEventListener("click", function () {
+    if (confirmBusy || !confirmAction) return;
     var action = confirmAction;
-    confirmBox.close();
-    action().catch(function (err) { say("没成功：" + (err && err.error ? err.error : "Evo 的后台没有回答")); });
+    setConfirmBusy(true);
+    Promise.resolve().then(action).catch(function (err) {
+      say("没成功：" + (err && err.error ? err.error : "Evo 的后台没有回答"));
+    }).finally(function () {
+      setConfirmBusy(false);
+      if (confirmBox.open) confirmBox.close();
+    });
   });
-  confirmBox.addEventListener("click", function (e) { if (e.target === confirmBox) confirmBox.close(); });
+  confirmBox.addEventListener("click", function (e) { if (e.target === confirmBox && !confirmBusy) confirmBox.close(); });
+  confirmBox.addEventListener("cancel", function (e) { if (confirmBusy) e.preventDefault(); });
   confirmBox.addEventListener("close", function () { if (confirmFrom && document.contains(confirmFrom)) confirmFrom.focus(); });
 
   // ---------- 排序、筛选、搜索 ----------

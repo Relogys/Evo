@@ -25,7 +25,7 @@
       {% if cloud.last_text %}<div class="setting-desc{{ ' update-error' if cloud.last_failed }}">{{ cloud.last_text }}</div>{% endif %}
     </div>
     <div class="setting-actions">
-      <form method="post" action="{{ url_for('cloud.sync_now') }}">
+      <form method="post" action="{{ url_for('cloud.sync_now') }}" data-busy="正在同步…">
         <input type="hidden" name="token" value="{{ token }}">
         <button type="submit" class="btn">立即同步</button>
       </form>
@@ -40,12 +40,12 @@
       <div class="setting-desc">回答之前只传绑定以后的对局</div>
     </div>
     <div class="setting-actions">
-      <form method="post" action="{{ url_for('cloud.old') }}">
+      <form method="post" action="{{ url_for('cloud.old') }}" data-busy="正在保存…">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="upload" value="0">
         <button type="submit" class="btn">只传以后的</button>
       </form>
-      <form method="post" action="{{ url_for('cloud.old') }}">
+      <form method="post" action="{{ url_for('cloud.old') }}" data-busy="正在上传…">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="upload" value="1">
         <button type="submit" class="btn">也传上去</button>
@@ -103,7 +103,7 @@
 
 {% if cloud.bound %}
 <dialog class="dialog" id="cloud-unbind-dialog" aria-labelledby="h-cloud-unbind" aria-describedby="cloud-unbind-desc">
-  <form method="post" action="{{ url_for('cloud.unbind') }}">
+  <form method="post" action="{{ url_for('cloud.unbind') }}" data-busy="正在解绑…">
     <input type="hidden" name="token" value="{{ token }}">
     <h2 id="h-cloud-unbind" tabindex="-1" autofocus>解绑微信？</h2>
     <p id="cloud-unbind-desc" class="dialog-desc">解绑后 Evo 不再上传战绩，这台电脑已经传到云端的战绩会一起删掉，不能恢复。电脑上的战绩不受影响，重新绑定时可以再传上去。</p>

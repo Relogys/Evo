@@ -260,7 +260,7 @@
               </label>
             </form>
             <div class="actions">
-              <form method="post" action="{{ url_for('delete', match_id=r.id) }}"
+              <form method="post" action="{{ url_for('delete', match_id=r.id) }}" data-busy="正在删除…"
                     onsubmit="return confirm('确定删除第 {{ r.id }} 号对局吗？{{ '它的截图也会一起删除，' if r.evidence_recorded and not keep_shots }}删除后无法恢复。')">
                 <input type="hidden" name="token" value="{{ token }}">
                 <input type="hidden" name="next" value="{{ request.full_path }}">

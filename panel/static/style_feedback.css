@@ -36,6 +36,7 @@
   transition: border-color .15s, color .15s, background-color .15s; }
 .fb-vote:hover { color: var(--text); border-color: var(--muted); }
 .fb-vote[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fb-vote[aria-busy="true"] { opacity: 0.7; cursor: progress; }
 .fb-vote:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 .fb-vote svg { transition: transform .15s; }
 .fb-vote:active svg { transform: translateY(-2px); }

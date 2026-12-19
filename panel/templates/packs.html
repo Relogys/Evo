@@ -64,7 +64,7 @@
   {% else %}
   <a class="btn" href="{{ list_url(kind=none, filter='all') }}">返回当前账号</a>
   {% endif %}
-  <form method="post" action="{{ url_for('packs.claim_unowned') }}" class="inline-claim"
+  <form method="post" action="{{ url_for('packs.claim_unowned') }}" class="inline-claim" data-busy="正在认领…"
         onsubmit="return confirm('确定把全部 {{ unowned_count }} 次未归属开箱记录认领到所选游戏账号吗？')">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="next" value="{{ list_url(p=page) }}">
@@ -211,7 +211,7 @@
               </form>
               <div class="actions">
                 {% if batch.account_id is none and account_view.accounts %}
-                <form method="post" action="{{ url_for('packs.claim_unowned') }}" class="inline-claim">
+                <form method="post" action="{{ url_for('packs.claim_unowned') }}" class="inline-claim" data-busy="正在认领…">
                   <input type="hidden" name="token" value="{{ token }}">
                   <input type="hidden" name="next" value="{{ list_url(p=page) }}">
                   <input type="hidden" name="batch_id" value="{{ batch.batch_id }}">
@@ -223,7 +223,7 @@
                   <button type="submit" class="btn">认领这次</button>
                 </form>
                 {% endif %}
-                <form method="post" action="{{ url_for('packs.delete', batch_id=batch.batch_id) }}"
+                <form method="post" action="{{ url_for('packs.delete', batch_id=batch.batch_id) }}" data-busy="正在删除…"
                       onsubmit="return confirm('确定删除这次开箱记录吗？删除后无法恢复。')">
                   <input type="hidden" name="token" value="{{ token }}">
                   <input type="hidden" name="next" value="{{ list_url(p=page) }}">
@@ -254,7 +254,7 @@
 </section>
 
 <dialog id="pack-manual-dialog" class="dialog card" aria-labelledby="pack-manual-title">
-  <form method="post" action="{{ url_for('packs.manual') }}">
+  <form method="post" action="{{ url_for('packs.manual') }}" data-busy="正在保存…">
     <h2 id="pack-manual-title">手动补记</h2>
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="next" value="{{ list_url(p=page, opened=detail_id) }}">

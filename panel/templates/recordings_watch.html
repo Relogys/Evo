@@ -140,7 +140,7 @@
     </form>
     {% if item.clip %}{# 删一段高光（或一个剪辑）：回到整局，整局删了回到这一局别的片段 #}
     {% set others = clips | rejectattr('id', 'equalto', item.id) | list %}
-    <form method="post" action="{{ url_for('recordings.delete') }}" id="rec-delete"
+    <form method="post" action="{{ url_for('recordings.delete') }}" id="rec-delete" data-busy="正在删除…"
           data-confirm="{{ ('确定删除这个剪辑吗？' if item.clip.edit else '确定删除这一段高光吗？') ~ item.path.name ~ '（' ~ item.size_text ~ '）会从电脑上删掉，不能恢复。' }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="v" value="{{ item.id }}">
@@ -149,7 +149,7 @@
       <button type="submit" class="btn btn-danger">{{ '删除这个剪辑' if item.clip.edit else '删除这一段' }}</button>
     </form>
     {% else %}
-    <form method="post" action="{{ url_for('recordings.delete') }}" id="rec-delete"
+    <form method="post" action="{{ url_for('recordings.delete') }}" id="rec-delete" data-busy="正在删除…"
           data-confirm="{{ '确定删除这个录像吗？' ~ item.path.name ~ '（' ~ item.size_text ~ '）会从电脑上删掉，不能恢复。' ~ ('高光片段不删，还留着。' if clips else '') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="v" value="{{ item.id }}">

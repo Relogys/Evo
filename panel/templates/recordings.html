@@ -73,7 +73,7 @@
     {% else %}
     <a class="btn" href="{{ owned_href }}">返回当前账号</a>
     {% endif %}
-    <form method="post" action="{{ url_for('recordings.claim_unowned') }}" class="inline-claim"
+    <form method="post" action="{{ url_for('recordings.claim_unowned') }}" class="inline-claim" data-busy="正在认领…"
           onsubmit="return confirm('确定把全部 {{ unowned_count }} 局未归属录像认领到所选游戏账号吗？')">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="next" value="{{ list_url }}">

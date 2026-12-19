@@ -24,7 +24,7 @@
 {% endmacro %}
 
 {% macro delete_form(c, next) %}
-<form method="post" action="{{ url_for('seasons.delete', stat_id=c.id) }}"
+<form method="post" action="{{ url_for('seasons.delete', stat_id=c.id) }}" data-busy="正在删除…"
       onsubmit='return confirm({{ ("确定删除“" ~ c.title ~ "”吗？删除后无法恢复（可以再录一次）。") | tojson }})'>
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="next" value="{{ next }}">
@@ -50,7 +50,7 @@
 <section class="season-section" id="pending" aria-labelledby="h-pending">
   <div class="card-head">
     <h2 id="h-pending">待核对 <span class="num muted">{{ pending | length }}</span></h2>
-    <form method="post" action="{{ url_for('seasons.save_clean') }}">
+    <form method="post" action="{{ url_for('seasons.save_clean') }}" data-busy="正在保存…">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="next" value="{{ here }}">
       <button type="submit" class="btn btn-primary" {{ 'disabled' if not clean }}>保存全部没问题的（{{ clean }} 项）</button>
