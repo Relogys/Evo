@@ -41,6 +41,24 @@ FORMAT_NAMES = {"mkv": "MKV", "mp4": "MP4", "hybrid_mp4": "混合 MP4", "fragmen
                 "hybrid_mov": "混合 MOV", "fragmented_mov": "MOV（碎片）", "flv": "FLV", "ts": "TS", "m3u8": "M3U8"}
 
 
+def unlink_with_retry(path, attempts=5, delays=(0.2, 0.4, 0.8, 1.0)):
+    """有界退避重试删除原文件，仅捕获 OSError，不在锁内执行磁盘 IO。返回 (removed, last_error)。"""
+    target = path if isinstance(path, Path) else Path(path)
+    total = max(1, int(attempts))
+    last_error = None
+    for i in range(total):
+        try:
+            target.unlink(missing_ok=True)
+            return True, None
+        except OSError as e:
+            last_error = e
+            if i + 1 < total and delays:
+                delay = delays[min(i, len(delays) - 1)]
+                if delay > 0:
+                    time.sleep(delay)
+    return False, last_error
+
+
 def strategy(settings):
     """设置里选的录制策略（没选过、乱写的算 Evo）。"""
     value = (settings or {}).get(STRATEGY_KEY)
@@ -782,7 +800,10 @@ class ObsRecording:
         if source != raw:
             self.log(f"录像：原位置找不到文件，已从相邻位置找回 {source}")
         if source.stat().st_size == 0:  # 刚开始录 OBS 就没了（它每隔几秒才往文件里写一次）：什么都没录到，空文件删掉
-            source.unlink(missing_ok=True)
+            try:
+                source.unlink(missing_ok=True)
+            except OSError as e:
+                self.log(f"录像：OBS 那边的空文件删不掉（{e.strerror or e}），还在 {source}")
             self.log("录像：OBS 什么都没录到（刚开始录就停了）")
             return None
         info = info or {}
@@ -829,15 +850,19 @@ class ObsRecording:
             meta["black"] = True
         recorder.make_thumbnail(self.ffmpeg, out, recorder.thumbnail_time(meta["events"], meta["duration"]))
         recorder.write_sidecar(out, meta)
-        try:
-            source.unlink()
-        except OSError as e:
-            self.log(f"录像：OBS 那边的原文件删不掉（{e.strerror or e}），还在 {source}")
+        removed, err = unlink_with_retry(source)
+        if not removed:
+            self.log(f"录像：OBS 那边的原文件删不掉（{err.strerror or err}），还在 {source}")
+            self._on_source_unlink_failed(source, err)
         early = f"，OBS 中途被停了，只有前 {meta['duration']:.0f} 秒" if self.lost else ""
         self.log(f"录像：存好了 {out}（{self.LABEL} 录的，原样转成 MP4，{size_mb:.0f} MB，{len(meta['events'])} 个事件{early}）")
         if meta.get("black"):
             self.log(f"录像：这一局录出来整段是黑的（抽了 {black['frames']} 帧都是黑的，声音不受影响）。{self.black_hint()}")
         return out
+
+    def _on_source_unlink_failed(self, source, err):
+        """原文件重试删除仍失败时的钩子；基类默认空实现，避免向外置 OBS 的用户目录写入额外文件。"""
+        return None
 
     def black_hint(self):
         """录出来全黑时日志里接着说的（玩家自己的 OBS：多半是 OBS 里的源没画面）。"""
@@ -848,7 +873,7 @@ class ObsRecording:
         """不要这一段了（靶场，见 match_recording）：让 OBS 停下，删掉它录的文件（含插件移走重命名的唯一候选）。"""
         source = self._resolve_output(self._stop())
         if source is not None:
-            try:
-                source.unlink(missing_ok=True)
-            except OSError as e:
-                self.log(f"录像：OBS 那边的文件删不掉（{e.strerror or e}），还在 {source}")
+            removed, err = unlink_with_retry(source)
+            if not removed:
+                self.log(f"录像：OBS 那边的文件删不掉（{err.strerror or err}），还在 {source}")
+                self._on_source_unlink_failed(source, err)

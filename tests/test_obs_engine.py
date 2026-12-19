@@ -32,6 +32,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -2422,6 +2423,184 @@ def hdr_sdr_white_checks(tmp):
     return out
 
 
+def unlink_tombstone_checks(tmp):
+    """契约测试：原文件瞬态占用重试删除，以及持久占用写 .done 墓碑防 recover_leftovers 复活与自动回收。"""
+    out = {}
+    rules = recorder.load_rules()
+    real_run_ffmpeg = recorder.run_ffmpeg
+    real_mp4_duration = recorder.mp4_duration
+    real_black_video = recorder.black_video
+    real_make_thumbnail = recorder.make_thumbnail
+    real_unlink = Path.unlink
+
+    def fake_run_ffmpeg(_ffmpeg, args, **_kwargs):
+        src = Path(args[args.index("-i") + 1])
+        dst = Path(args[-1])
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        return 0, ""
+
+    def fake_make_thumbnail(_ffmpeg, video, _t):
+        Path(video).with_suffix(".jpg").write_bytes(b"jpg")
+
+    def make_rec(out_dir, logs, source_path):
+        rec = obs_engine.EmbeddedRecording(
+            "ffmpeg.exe",
+            recorder.Options(source="window", codec="h264", audio=False),
+            out_dir,
+            log=logs.append,
+            rules=rules,
+            obs_dir=tmp / "fake_obs",
+        )
+        rec.proc = SimpleNamespace(poll=lambda: 0, wait=lambda *a, **k: 0, kill=lambda: None)
+        rec.lost = True
+        rec.lost_path = source_path
+        rec.started = datetime(2026, 12, 18, 20, 0, 0)
+        rec.version = "33.0.1"
+        rec.size = (1920, 1080)
+        rec.plan = {"audio_tracks": []}
+        return rec
+
+    try:
+        recorder.run_ffmpeg = fake_run_ffmpeg
+        recorder.mp4_duration = lambda _p: 12.5
+        recorder.black_video = lambda _ff, _p, _d: {"black": False, "frames": 3}
+        recorder.make_thumbnail = fake_make_thumbnail
+
+        # 契约测试 1：瞬态占用重试删除（EmbeddedRecording.finish 与 abort 前两次抛 PermissionError 第三次成功）
+        fail_counts = {}
+        call_counts = {}
+
+        def flaky_unlink(self, *args, **kwargs):
+            key = str(self)
+            if key in fail_counts:
+                call_counts[key] = call_counts.get(key, 0) + 1
+                if call_counts[key] <= fail_counts[key]:
+                    raise PermissionError(13, "文件正被另一个进程使用", key)
+            return real_unlink(self, *args, **kwargs)
+
+        Path.unlink = flaky_unlink
+
+        finish_dir = tmp / "retry_finish"
+        finish_temp = finish_dir / obs_engine.TEMP_DIR_NAME
+        finish_temp.mkdir(parents=True)
+        finish_src = finish_temp / "2026-12-18 20-00-00.mp4"
+        finish_src.write_bytes(b"video-bytes-finish")
+        fail_counts[str(finish_src)] = 2
+        finish_logs = []
+        rec_finish = make_rec(finish_dir, finish_logs, finish_src)
+        mp4 = rec_finish.finish({"mode": "测试"})
+
+        abort_dir = tmp / "retry_abort"
+        abort_temp = abort_dir / obs_engine.TEMP_DIR_NAME
+        abort_temp.mkdir(parents=True)
+        abort_src = abort_temp / "2026-12-18 20-05-00.mp4"
+        abort_src.write_bytes(b"video-bytes-abort")
+        fail_counts[str(abort_src)] = 2
+        abort_logs = []
+        rec_abort = make_rec(abort_dir, abort_logs, abort_src)
+        rec_abort.abort()
+
+        retry_ok = (
+            mp4 is not None
+            and mp4.is_file()
+            and not finish_src.exists()
+            and not list(finish_temp.glob("*"))
+            and call_counts.get(str(finish_src)) == 3
+            and not abort_src.exists()
+            and not list(abort_temp.glob("*"))
+            and call_counts.get(str(abort_src)) == 3
+        )
+        out[
+            f"瞬态占用重试删除：finish/abort 前两次 PermissionError 第三次删净且不留 .done"
+            f"（finish={call_counts.get(str(finish_src))}, abort={call_counts.get(str(abort_src))}）"
+        ] = retry_ok
+
+        # 契约测试 2：持久墓碑防复活、延迟清理、孤立 .done 清理与真实崩溃残留恢复
+        tomb_dir = tmp / "tombstone_recover"
+        tomb_temp = tomb_dir / obs_engine.TEMP_DIR_NAME
+        tomb_temp.mkdir(parents=True)
+        locked_src = tomb_temp / "2026-12-18 21-00-00.mp4"
+        locked_src.write_bytes(b"video-bytes-locked")
+        old_ts = time.time() - 3600
+        os.utime(locked_src, (old_ts, old_ts))
+
+        # 模拟原文件在 finish 期间持续被占用
+        fail_counts[str(locked_src)] = 999
+        tomb_logs = []
+        rec_tomb = make_rec(tomb_dir, tomb_logs, locked_src)
+        saved_mp4 = rec_tomb.finish({"mode": "测试"})
+        marker = tomb_temp / f"{locked_src.name}.done"
+
+        # _newest_file 不应误选 .done 或已带 .done 墓碑的历史源文件
+        newest_skipped = rec_tomb._newest_file() is None
+
+        # 模拟保留规则或用户手动删除已保存的 MP4 与 sidecar
+        if saved_mp4 is not None:
+            saved_mp4.unlink(missing_ok=True)
+            saved_mp4.with_suffix(".json").unlink(missing_ok=True)
+            saved_mp4.with_suffix(".jpg").unlink(missing_ok=True)
+
+        # 2a. 仍被占用时 recover_leftovers 跳过转封装且保留 .done 墓碑
+        cutoff = time.time()
+        still_locked_logs = []
+        still_locked_done = obs_engine.recover_leftovers("ffmpeg.exe", tomb_dir, log=still_locked_logs.append, before=cutoff)
+        still_locked_ok = (
+            still_locked_done == []
+            and not list(tomb_dir.rglob(f"*{obs_engine.LEFTOVER_SUFFIX}.mp4"))
+            and locked_src.exists()
+            and marker.exists()
+        )
+
+        # 2b. 解除占用后 recover_leftovers 不复活并清理原文件与 .done，同时清理孤立 .done
+        orphan_marker = tomb_temp / "2026-12-18 19-00-00.mp4.done"
+        orphan_marker.write_text("orphan", encoding="utf-8")
+        fail_counts.pop(str(locked_src), None)
+        release_logs = []
+        release_done = obs_engine.recover_leftovers("ffmpeg.exe", tomb_dir, log=release_logs.append, before=cutoff)
+        release_ok = (
+            release_done == []
+            and not list(tomb_dir.rglob(f"*{obs_engine.LEFTOVER_SUFFIX}.mp4"))
+            and not locked_src.exists()
+            and not marker.exists()
+            and not orphan_marker.exists()
+        )
+
+        # 2c. 无墓碑的真实崩溃残留照常恢复；若恢复后删除原文件失败也写入 .done 墓碑
+        crash_src = tomb_temp / "2026-12-18 22-00-00.mp4"
+        crash_src.write_bytes(b"video-bytes-crash")
+        os.utime(crash_src, (old_ts, old_ts))
+        fail_counts[str(crash_src)] = 999
+        crash_logs = []
+        crash_done = obs_engine.recover_leftovers("ffmpeg.exe", tomb_dir, log=crash_logs.append, before=cutoff)
+        crash_expected = tomb_dir / "2026-12" / f"2026-12-18_220000{obs_engine.LEFTOVER_SUFFIX}.mp4"
+        crash_marker = tomb_temp / f"{crash_src.name}.done"
+        crash_ok = (
+            crash_done == [crash_expected]
+            and crash_expected.is_file()
+            and crash_src.exists()
+            and crash_marker.exists()
+        )
+
+        out[
+            f"持久墓碑防复活与自动回收：写墓碑({marker.name})、_newest_file 过滤({newest_skipped})、"
+            f"占用期保留({still_locked_ok})、解锁清理含孤立标记({release_ok})、无墓碑崩溃照常恢复({crash_ok})"
+        ] = (
+            saved_mp4 is not None
+            and newest_skipped
+            and still_locked_ok
+            and release_ok
+            and crash_ok
+        )
+    finally:
+        Path.unlink = real_unlink
+        recorder.run_ffmpeg = real_run_ffmpeg
+        recorder.mp4_duration = real_mp4_duration
+        recorder.black_video = real_black_video
+        recorder.make_thumbnail = real_make_thumbnail
+    return out
+
+
 def main():
     print("内置 OBS 录像（录制策略 Evo 的新录法）")
     with tempfile.TemporaryDirectory() as folder:
@@ -2437,6 +2616,7 @@ def main():
         checks.update(async_match_recorder_checks(tmp))
         checks.update(fail_closed_lock_and_probe_checks(tmp))
         checks.update(cancellable_start_checks(tmp))
+        checks.update(unlink_tombstone_checks(tmp))
         checks.update(calm_checks())
         checks.update(hook_free_checks())
         checks.update(packaging_checks(tmp))
