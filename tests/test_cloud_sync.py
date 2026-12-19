@@ -522,6 +522,199 @@ def batch_query_checks(conn):
     return out
 
 
+def idle_fingerprint_guard_checks(conn):
+    """契约测试：无变更空闲轮询跳过建连与扫描，写库、改历史开关与删已传记录即时失效快路径"""
+    out = {}
+    Cloud.reset()
+    for key in KEYS:
+        app_settings.set_value(key, None)
+    cloud_sync.SENT_PATH.unlink(missing_ok=True)
+    real_connect = storage.connect
+    real_pending = cloud_sync.pending
+    counts = {"connect": 0, "pending": 0}
+
+    def counted_connect(*args, **kwargs):
+        counts["connect"] += 1
+        return real_connect(*args, **kwargs)
+
+    def counted_pending(*args, **kwargs):
+        counts["pending"] += 1
+        return real_pending(*args, **kwargs)
+
+    def cleanup():
+        storage.connect = real_connect
+        cloud_sync.pending = real_pending
+        conn.execute("DELETE FROM weapon_holds")
+        conn.execute("DELETE FROM teammates")
+        conn.execute("DELETE FROM matches")
+        conn.execute("DELETE FROM lobby_readings")
+        conn.commit()
+        for key in KEYS:
+            app_settings.set_value(key, None)
+        cloud_sync.SENT_PATH.unlink(missing_ok=True)
+
+    try:
+        cleanup()
+        old_id = add_match(conn, "2026-10-26 10:00:00")
+        Cloud.bound = True
+        cloud_sync.check_bind()
+        first_id = add_match(conn, "2026-10-26 11:00:00")
+        Cloud.calls.clear()
+        first_res = cloud_sync.sync()
+
+        storage.connect = counted_connect
+        cloud_sync.pending = counted_pending
+
+        Cloud.calls.clear()
+        counts["connect"] = counts["pending"] = 0
+        idle_res = cloud_sync.sync()
+        idle_ok = (
+            first_res["ok"] and first_res["matches"] == 1
+            and idle_res["ok"] and idle_res["matches"] == 0
+            and counts["connect"] == 0 and counts["pending"] == 0 and not Cloud.calls
+        )
+
+        # 真实修改对局字段 快路径立即失效并完成增量上传
+        storage.update_match(conn, first_id, {"damage": 2345})
+        Cloud.calls.clear()
+        counts["connect"] = counts["pending"] = 0
+        upd_res = cloud_sync.sync()
+        upd_ok = (
+            upd_res["ok"] and upd_res["matches"] == 1
+            and counts["connect"] >= 1 and counts["pending"] == 1
+            and Cloud.matches[first_id]["damage"] == 2345
+        )
+
+        # 真实新增对局 快路径立即失效并上传新对局
+        new_id = add_match(conn, "2026-10-26 12:00:00")
+        Cloud.calls.clear()
+        counts["connect"] = counts["pending"] = 0
+        ins_res = cloud_sync.sync()
+        ins_ok = (
+            ins_res["ok"] and ins_res["matches"] == 1
+            and counts["connect"] >= 1 and counts["pending"] == 1
+            and new_id in Cloud.matches
+        )
+
+        # 修改历史上传开关 快路径立即失效并补传绑定前历史局
+        cloud_sync.choose_old(True)
+        Cloud.calls.clear()
+        counts["connect"] = counts["pending"] = 0
+        old_res = cloud_sync.sync()
+        old_ok = (
+            old_res["ok"] and old_res["matches"] == 1
+            and counts["connect"] >= 1 and counts["pending"] == 1
+            and old_id in Cloud.matches
+        )
+
+        # 删除 cloud_sent.json 快路径 fail-closed 失效并重建已传记录
+        cloud_sync.SENT_PATH.unlink(missing_ok=True)
+        Cloud.calls.clear()
+        counts["connect"] = counts["pending"] = 0
+        sent_res = cloud_sync.sync()
+        sent_ok = (
+            sent_res["ok"] and sent_res["matches"] == 3
+            and counts["connect"] >= 1 and counts["pending"] == 1
+            and cloud_sync.SENT_PATH.exists()
+        )
+
+        # 变更全部同步完后再次无变更轮询恢复零建连
+        Cloud.calls.clear()
+        counts["connect"] = counts["pending"] = 0
+        idle_again = cloud_sync.sync()
+        idle_again_ok = (
+            idle_again["ok"] and counts["connect"] == 0 and counts["pending"] == 0 and not Cloud.calls
+        )
+
+        out["空闲指纹守卫：无变更跳过建连与扫描，改局/新局/切历史开关/删记录即时失效"] = (
+            idle_ok and upd_ok and ins_ok and old_ok and sent_ok and idle_again_ok
+        )
+    finally:
+        cleanup()
+    return out
+
+
+def idle_heartbeat_and_wal_fallback_checks(conn):
+    """契约测试：空闲快路径保留 30 分钟解绑心跳，且检测到 -wal 时 fail-closed 回退全量扫描"""
+    out = {}
+    Cloud.reset()
+    for key in KEYS:
+        app_settings.set_value(key, None)
+    cloud_sync.SENT_PATH.unlink(missing_ok=True)
+    real_connect = storage.connect
+    real_pending = cloud_sync.pending
+    wal_path = storage.DB_PATH.parent / (storage.DB_PATH.name + "-wal")
+    counts = {"connect": 0, "pending": 0}
+
+    def counted_connect(*args, **kwargs):
+        counts["connect"] += 1
+        return real_connect(*args, **kwargs)
+
+    def counted_pending(*args, **kwargs):
+        counts["pending"] += 1
+        return real_pending(*args, **kwargs)
+
+    def cleanup():
+        storage.connect = real_connect
+        cloud_sync.pending = real_pending
+        wal_path.unlink(missing_ok=True)
+        conn.execute("DELETE FROM weapon_holds")
+        conn.execute("DELETE FROM teammates")
+        conn.execute("DELETE FROM matches")
+        conn.execute("DELETE FROM lobby_readings")
+        conn.commit()
+        for key in KEYS:
+            app_settings.set_value(key, None)
+        cloud_sync.SENT_PATH.unlink(missing_ok=True)
+
+    try:
+        cleanup()
+        Cloud.bound = True
+        cloud_sync.check_bind()
+        add_match(conn, "2026-10-27 10:00:00")
+        cloud_sync.sync()
+
+        storage.connect = counted_connect
+        cloud_sync.pending = counted_pending
+
+        # 命中空闲快路径且超过 HELLO_EVERY 零建连仍触发 hello 心跳并完成本地解绑
+        Cloud.calls.clear()
+        Cloud.bound = False
+        cloud_sync._hello["at"] = 0
+        counts["connect"] = counts["pending"] = 0
+        hb_res = cloud_sync.sync()
+        heartbeat_ok = (
+            not hb_res["ok"] and "解绑" in hb_res["error"] and not cloud_sync.bound()
+            and counts["connect"] == 0 and counts["pending"] == 0
+            and [a for a, _ in Cloud.calls] == ["hello"]
+        )
+
+        # 重新绑定并同步完成后出现 -wal 文件 fail-closed 回退建连与 pending
+        storage.connect = real_connect
+        cloud_sync.pending = real_pending
+        Cloud.bound = True
+        cloud_sync.check_bind()
+        cloud_sync.choose_old(True)
+        cloud_sync.sync()
+
+        storage.connect = counted_connect
+        cloud_sync.pending = counted_pending
+        wal_path.write_bytes(b"")
+        Cloud.calls.clear()
+        counts["connect"] = counts["pending"] = 0
+        wal_res = cloud_sync.sync()
+        wal_ok = (
+            wal_res["ok"] and counts["connect"] >= 1 and counts["pending"] == 1 and not Cloud.calls
+        )
+
+        out["空闲快路径边界：零建连保留 30 分钟解绑心跳且存在 -wal 时 fail-closed 回退扫描"] = (
+            heartbeat_ok and wal_ok
+        )
+    finally:
+        cleanup()
+    return out
+
+
 def main():
     print("云同步（二维码、绑定、上传、重传、删除、连不上、手机上解绑、令牌失效、账户页）")
     server, base = start_server()
@@ -531,7 +724,14 @@ def main():
     panel_app.app.config["DB"] = storage.DB_PATH
     conn = storage.connect()
     try:
-        checks = {**qr_checks(), **sync_checks(conn), **panel_checks(conn), **batch_query_checks(conn)}
+        checks = {
+            **qr_checks(),
+            **sync_checks(conn),
+            **panel_checks(conn),
+            **batch_query_checks(conn),
+            **idle_fingerprint_guard_checks(conn),
+            **idle_heartbeat_and_wal_fallback_checks(conn),
+        }
     finally:
         conn.close()
         cloud_sync.CLOUD_URL = url

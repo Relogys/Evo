@@ -41,6 +41,7 @@ from pathlib import Path
 
 import account_store
 import app_settings
+import game_accounts
 import net_route
 import ranks
 import storage
@@ -74,8 +75,10 @@ MATCH_FIELDS = ("match_id", "started_at", "ended_at", "player_name", "mode", "ma
                 "respawns", "rp_delta", "rp_source", "rank_tier", "rank_division", "rank_progress", "app_version")
 _lock = threading.Lock()  # 托盘的定时上传和账户页的按钮可能同时来，一次只让一个传
 _token_lock = threading.Lock()  # 保护匿名令牌缓存防并发串用
+_stamp_lock = threading.Lock()  # 保护空闲指纹缓存 仅做纯内存字典读写
 _token = {"value": None, "expires": 0.0, "device": None}  # 匿名登录拿到的令牌（2 小时有效），本进程里记着
 _hello = {"at": 0.0, "device": None}  # 上次问云端绑没绑定的时间和设备编号 本进程里记着
+_idle_stamps = {}  # 规范化库路径到上次确认无待传数据时的指纹
 
 
 class CloudError(Exception):
@@ -168,10 +171,50 @@ def _save_sent(sent, db_path):
     os.replace(tmp, path)
 
 
+def _stamp_key(db_path):
+    """规范化库路径作为空闲指纹缓存键 支持多账号独立库隔离"""
+    try:
+        resolved = str(Path(db_path).resolve())
+    except OSError:
+        resolved = str(db_path)
+    return os.path.normcase(resolved)
+
+
+def _clear_idle_stamp(db_path):
+    """失效指定库的空闲同步指纹 锁内仅做纯内存字典移除"""
+    key = _stamp_key(db_path)
+    with _stamp_lock:
+        _idle_stamps.pop(key, None)
+
+
+def _sent_file_stamp(db_path):
+    """零解析读取已发送记录文件元数据 文件缺失或异常返回 None 触发回退扫描"""
+    try:
+        st = os.stat(_sent_path(db_path))
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def _idle_fingerprint(db_path, device, db_stamp=None):
+    """不打开 SQLite 连接组合库文件与已传记录和同步配置指纹 任一缺失返回 None fail-closed"""
+    if db_stamp is None:
+        db_stamp = game_accounts.path_change_stamp(db_path)
+    sent_stamp = _sent_file_stamp(db_path)
+    if db_stamp is None or sent_stamp is None:
+        return None
+    raw_from = app_settings.get(_key(FROM_KEY, db_path))
+    start = raw_from if isinstance(raw_from, dict) else {}
+    from_tuple = (start.get("match") or 0, start.get("reading") or 0)
+    old = app_settings.get(_key(OLD_KEY, db_path)) is True
+    return db_stamp, sent_stamp, device, from_tuple, old
+
+
 def _set_unbound(db_path):
     app_settings.set_value(_key(BOUND_KEY, db_path), False)
     app_settings.set_value(_key(OLD_KEY, db_path), None)
     _sent_path(db_path).unlink(missing_ok=True)
+    _clear_idle_stamp(db_path)
 
 
 # ---------- 要传的内容 ----------
@@ -376,6 +419,7 @@ def check_bind(db_path=None):
         finally:
             conn.close()
         _sent_path(db_path).unlink(missing_ok=True)  # 重新绑定：云端的数据可能已经删了，都重新传
+        _clear_idle_stamp(db_path)
         app_settings.set_value(_key(FROM_KEY, db_path), {"match": last_match, "reading": last_reading})
         app_settings.set_value(_key(OLD_KEY, db_path), None if last_match else True)  # 绑定前一局都没有：不用问
         app_settings.set_value(_key(LAST_KEY, db_path), None)
@@ -403,7 +447,9 @@ def refresh(db_path=None):
 
 def choose_old(upload, db_path=None):
     """绑定前记录的局要不要也传（绑好后问一次）。"""
-    app_settings.set_value(_key(OLD_KEY, _resolve_db(db_path)), bool(upload))
+    db_path = _resolve_db(db_path)
+    app_settings.set_value(_key(OLD_KEY, db_path), bool(upload))
+    _clear_idle_stamp(db_path)
 
 
 def unbind(db_path=None):
@@ -420,6 +466,17 @@ def unbind(db_path=None):
 
 # ---------- 上传 ----------
 
+def _idle_result(db_path, device):
+    """构造无待传结果并保留 30 分钟解绑心跳"""
+    result = {"ok": True, "matches": 0, "lobby": 0, "deleted": 0, "error": None,
+              "at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+    last_hello = _hello["at"] if _hello.get("device") == device else 0.0
+    if time.time() - last_hello >= HELLO_EVERY and refresh(db_path) is False:
+        _clear_idle_stamp(db_path)
+        result.update(ok=False, error="已在手机上解绑，不再上传")
+    return result
+
+
 def sync(db_path=None):
     """传一次：没传过、或传过以后又变了的局和大厅读数，电脑上删掉的局，变了的账号。没绑定时什么都不做，返回 None。
     没有要传的也不联网。返回 {"ok", "matches", "lobby", "deleted", "error", "at"}，联网了就记进设置。"""
@@ -430,19 +487,31 @@ def sync(db_path=None):
         return None
     try:
         device = device_id(db_path)
+        stamp_key = _stamp_key(db_path)
+        pre_db_stamp = game_accounts.path_change_stamp(db_path)
+        stamp = _idle_fingerprint(db_path, device, db_stamp=pre_db_stamp) if pre_db_stamp is not None else None
+        if stamp is not None:
+            with _stamp_lock:
+                if _idle_stamps.get(stamp_key) == stamp:
+                    hit = True
+                else:
+                    hit = False
+            if hit:
+                return _idle_result(db_path, device)
         sent = _load_sent(db_path)
         conn = storage.connect(db_path)
         try:
             matches, lobby, deleted, acc = pending(conn, sent, db_path)
         finally:
             conn.close()
+        if not (matches or lobby or deleted or acc):
+            result = _idle_result(db_path, device)
+            if result["ok"] and stamp is not None:
+                with _stamp_lock:
+                    _idle_stamps[stamp_key] = stamp
+            return result
         result = {"ok": True, "matches": 0, "lobby": 0, "deleted": 0, "error": None,
                   "at": datetime.now().strftime("%Y-%m-%d %H:%M")}
-        if not (matches or lobby or deleted or acc):
-            last_hello = _hello["at"] if _hello.get("device") == device else 0.0
-            if time.time() - last_hello >= HELLO_EVERY and refresh(db_path) is False:
-                result.update(ok=False, error="已在手机上解绑，不再上传")
-            return result
         rounds = max(1, -(-len(matches) // BATCH_MATCHES), -(-len(lobby) // BATCH_LOBBY), -(-len(deleted) // BATCH_DELETED))
         try:
             for i in range(rounds):
@@ -467,11 +536,20 @@ def sync(db_path=None):
                 result["lobby"] += len(part_l)
                 result["deleted"] += len(part_d)
         except CloudError as e:
+            _clear_idle_stamp(db_path)
             if e.code == "not_bound":  # 在手机上解绑了
                 _set_unbound(db_path)
                 result.update(ok=False, error="已在手机上解绑，不再上传")
                 return result
             result.update(ok=False, error=str(e))
+        if result["ok"]:
+            post_stamp = _idle_fingerprint(db_path, device)
+            # 仅当上传期间库文件指纹未变化才写回缓存 防止跳过并发新写对局
+            if pre_db_stamp is not None and post_stamp is not None and post_stamp[0] == pre_db_stamp:
+                with _stamp_lock:
+                    _idle_stamps[stamp_key] = post_stamp
+            else:
+                _clear_idle_stamp(db_path)
         app_settings.set_value(_key(LAST_KEY, db_path), result)
         return result
     finally:
