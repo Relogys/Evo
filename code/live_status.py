@@ -21,7 +21,6 @@ config/watch.json 里的 room_pattern）：esports.json 被人改了也只能让
       python code/live_status.py Twitch imperialhal__   → 查 Twitch（在中国大陆要能访问国外网站）
 """
 
-import gzip
 import http.cookiejar
 import json
 import re
@@ -32,6 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -405,6 +405,30 @@ def _douyin_by_page(room, get):
     return found
 
 
+def _gunzip_capped(data, limit):
+    """有界流式解压 gzip（兼容拼接多段成员）；超限或流不完整抛 ValueError。"""
+    chunks, total, remaining = [], 0, data
+    while remaining:
+        decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        room = limit - total + 1
+        chunk = decompressor.decompress(remaining, room)
+        if len(chunk) > limit - total or decompressor.unconsumed_tail:
+            raise ValueError("gzip 解压后太大")
+        if chunk:
+            total += len(chunk)
+            chunks.append(chunk)
+        tail = decompressor.flush()
+        if len(tail) > limit - total:
+            raise ValueError("gzip 解压后太大")
+        if tail:
+            total += len(tail)
+            chunks.append(tail)
+        if not decompressor.eof:
+            raise ValueError("gzip 不完整")
+        remaining = decompressor.unused_data
+    return chunks[0] if len(chunks) == 1 else b"".join(chunks)
+
+
 def douyin_enter(room, get=None):
     """问抖音的 room/web/enter（这个房间现在在不在播），返回回包（解开 gzip 以后的）。要先有游客 Cookie（ttwid）：
     没有就开一下首页，读到响应头就停。连不上、空回包（被拦）抛 StatusError。"""
@@ -418,8 +442,8 @@ def douyin_enter(room, get=None):
         body = get(f"{cfg['enter_url']}?{query}", {**_headers("douyin"), "Accept-Encoding": "gzip"}, cookies=True)
     if body[:2] == b"\x1f\x8b":
         try:
-            body = gzip.decompress(body)
-        except (OSError, EOFError) as e:
+            body = _gunzip_capped(body, MAX_BYTES)
+        except (ValueError, OSError, EOFError, zlib.error) as e:
             raise StatusError("抖音回的东西解不开") from e
     if not body:
         raise StatusError("抖音没回东西（可能被拦住了）")

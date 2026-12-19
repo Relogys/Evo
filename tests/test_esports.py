@@ -28,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -419,6 +420,56 @@ def query_checks(out):
     odd = live_status.query([{"id": "1", "platform": "douyin", "room": "a.b"}, {"id": "2", "platform": "huya", "room": "lck"}],
                             get=lambda *args, **more: (_ for _ in ()).throw(AssertionError("不该联网")))
     out["房间号写得不对的不去问平台"] = all(found["state"] == live_status.ERROR for found in odd.values())
+    bomb = gzip.compress(b"\x00" * (20 * 1024 * 1024), compresslevel=9)
+    bomb_err = None
+    tracemalloc.start()
+    try:
+        live_status.douyin_enter("800", get=lambda url, *a, **kw: bomb if "web/enter" in url else b"")
+    except live_status.StatusError as e:
+        bomb_err = str(e)
+    finally:
+        _, bomb_peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+    trunc_err = None
+    try:
+        trunc = gzip.compress(raw(DOUYIN_ENTER))[:-4]
+        live_status.douyin_enter("800", get=lambda url, *a, **kw: trunc if "web/enter" in url else b"")
+    except live_status.StatusError as e:
+        trunc_err = str(e)
+    joined_over_err = None
+    try:
+        joined_over = gzip.compress(b"a" * 600_000) + gzip.compress(b"b" * 500_000)
+        live_status.douyin_enter("800", get=lambda url, *a, **kw: joined_over if "web/enter" in url else b"")
+    except live_status.StatusError as e:
+        joined_over_err = str(e)
+    out["抖音的 enter 回包解压超过上限（或 gzip 截断）：立刻拒收并抛 StatusError，不分配全量内存"] = (
+        len(bomb) < live_status.MAX_BYTES
+        and bomb_err is not None and "解不开" in bomb_err
+        and bomb_peak < 4 * live_status.MAX_BYTES
+        and trunc_err is not None and "解不开" in trunc_err
+        and joined_over_err is not None and "解不开" in joined_over_err)
+    payload = raw(DOUYIN_ENTER)
+    mid = len(payload) // 2
+    multi_ok = gzip.compress(payload[:mid]) + gzip.compress(payload[mid:])
+    unpacked = live_status.douyin_enter("800", get=lambda url, *a, **kw: multi_ok if "web/enter" in url else b"")
+    live_status._douyin_inner.clear()
+    live_status._douyin_since.clear()
+    live_status._douyin_enter_skip[0] = 0.0
+
+    def bomb_then_page(url, headers, limit=None, until=None, cookies=False):
+        if "web/enter" in url:
+            return bomb
+        if "live.douyin.com" in url:
+            return DOUYIN_PAGE
+        return raw(DOUYIN_ROOM)
+
+    fallback_bomb = live_status.check_douyin(["800"], bomb_then_page)
+    skipped_after_bomb = live_status._douyin_enter_skip[0] > time.time() + 60
+    live_status._douyin_inner.clear()
+    live_status._douyin_since.clear()
+    live_status._douyin_enter_skip[0] = 0.0
+    out["抖音的 enter 合法拼接多段 gzip 正常解开；超限抛错后自动冷却并回退网页路径"] = (
+        unpacked == payload and fallback_bomb["800"]["state"] == "live" and skipped_after_bomb)
 
 
 def twitch_checks(out):
