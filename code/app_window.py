@@ -107,8 +107,7 @@ _user32.FlashWindowEx.argtypes = [ctypes.POINTER(_FlashInfo)]
 
 
 class WindowApi:
-    """网页里的标题栏按钮、拖动、改大小，通过 window.pywebview.api.xxx() 调用这里。
-    （下划线开头的属性和方法不会暴露给网页。）"""
+    """窗口桥接实现与内部状态。pywebview 会反射暴露下划线前缀成员，因此必须由 run() 通过显式白名单闭包门面导出公开桥接方法。"""
 
     def __init__(self, url=""):
         self._window = None
@@ -473,6 +472,70 @@ class WindowApi:
         self._on_ui(go)
 
 
+_PUBLIC_JS_API_METHODS = (
+    "begin_drag",
+    "begin_resize",
+    "toggle_maximize",
+    "is_maximized",
+    "platform_login",
+    "page_shown",
+    "remember_theme",
+    "minimize",
+    "close",
+    "pick_folder",
+    "save_image",
+    "allow_foreground",
+)
+
+
+def _build_js_api_facade(api):
+    """构造无实例字典的闭包门面，仅向 pywebview 暴露显式白名单公开方法。"""
+    for name in _PUBLIC_JS_API_METHODS:
+        if not callable(getattr(api, name, None)):
+            raise AttributeError(f"WindowApi 缺少公开桥接方法：{name}")
+
+    class _WindowJsApiFacade:
+        __slots__ = ()
+
+        def begin_drag(self):
+            return api.begin_drag()
+
+        def begin_resize(self, edge):
+            return api.begin_resize(edge)
+
+        def toggle_maximize(self):
+            return api.toggle_maximize()
+
+        def is_maximized(self):
+            return api.is_maximized()
+
+        def platform_login(self, platform, token):
+            return api.platform_login(platform, token)
+
+        def page_shown(self, theme=None):
+            return api.page_shown(theme)
+
+        def remember_theme(self, theme):
+            return api.remember_theme(theme)
+
+        def minimize(self):
+            return api.minimize()
+
+        def close(self):
+            return api.close()
+
+        def pick_folder(self, start=""):
+            return api.pick_folder(start)
+
+        def save_image(self, filename, data_url):
+            return api.save_image(filename, data_url)
+
+        def allow_foreground(self):
+            return api.allow_foreground()
+
+    return _WindowJsApiFacade()
+
+
 PNG_PREFIX = "data:image/png;base64,"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -559,7 +622,7 @@ def run(url, focus=None, runtime_path=None):
     api = WindowApi(url)
     theme = splash.resolve_theme(app_settings.get("window_theme"))
     window = webview.create_window(
-        "Evo", url, js_api=api, width=1280, height=860, min_size=(960, 640),
+        "Evo", url, js_api=_build_js_api_facade(api), width=1280, height=860, min_size=(960, 640),
         frameless=True, easy_drag=False, background_color=splash.THEMES[theme]["bg"],
     )
     api._window = window

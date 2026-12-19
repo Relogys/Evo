@@ -12,6 +12,7 @@
 """
 
 import ctypes
+import inspect
 import re
 import threading
 from ctypes import wintypes
@@ -491,12 +492,101 @@ def navigation_recovery_checks():
     }
 
 
+def js_api_facade_checks():
+    from webview.event import Event
+    from webview.platforms import winforms
+
+    expected_methods = {
+        "begin_drag",
+        "begin_resize",
+        "toggle_maximize",
+        "is_maximized",
+        "platform_login",
+        "page_shown",
+        "remember_theme",
+        "minimize",
+        "close",
+        "pick_folder",
+        "save_image",
+        "allow_foreground",
+    }
+    forbidden_attrs = (
+        "_fail_init",
+        "_on_init_timeout",
+        "_start_watchdog",
+        "_cancel_watchdog",
+        "_mark_ready",
+        "_sync_memory_target",
+        "_on_resize",
+        "_window",
+        "_init_lock",
+    )
+
+    window = mock.Mock(native=None)
+    window.events.before_show = Event(window, True)
+    window.events.shown = Event(window, True)
+    window.events.loaded = Event(window, True)
+    window.create_file_dialog.return_value = ("D:/EvoData",)
+    captured = {}
+
+    def fake_create_window(*args, **kwargs):
+        captured["js_api"] = kwargs.get("js_api")
+        return window
+
+    writes = []
+    stored = {"window_theme": "dark"}
+    forwarded = {}
+
+    def fake_start(*args, **kwargs):
+        js_api = captured["js_api"]
+        js_api.remember_theme("light")
+        js_api.page_shown("system")
+        js_api.minimize()
+        js_api.close()
+        forwarded["folder"] = js_api.pick_folder("C:/")
+        forwarded["minimize"] = window.minimize.call_count
+        forwarded["close"] = window.destroy.call_count
+
+    with mock.patch.object(winforms, "renderer", "edgechromium"), \
+         mock.patch.object(app_window.process_info, "set_low_priority"), \
+         mock.patch.object(app_window.app_settings, "get", lambda k, d=None: stored.get(k, d)), \
+         mock.patch.object(app_window.app_settings, "set_value",
+                           lambda k, v: (writes.append((k, v)), stored.__setitem__(k, v))), \
+         mock.patch.object(app_window.webview, "create_window", side_effect=fake_create_window), \
+         mock.patch.object(app_window.webview, "start", side_effect=fake_start):
+        app_window.run("http://127.0.0.1:5000/")
+
+    js_api = captured["js_api"]
+    exposed = {name for name in dir(js_api) if not (name.startswith("__") and name.endswith("__"))}
+    ref_api = app_window.WindowApi()
+    no_private_or_dict = (
+        exposed == expected_methods
+        and not any(hasattr(js_api, name) for name in forbidden_attrs)
+        and not hasattr(js_api, "__dict__")
+        and not isinstance(js_api, app_window.WindowApi)
+    )
+    forwarding_ok = (
+        writes == [("window_theme", "light"), ("window_theme", "system")]
+        and forwarded == {"folder": "D:/EvoData", "minimize": 1, "close": 1}
+        and all(
+            inspect.signature(getattr(js_api, name)) == inspect.signature(getattr(ref_api, name))
+            for name in expected_methods
+        )
+    )
+    return {
+        "js_api 门面仅暴露 12 个公开桥接方法，不暴露下划线内部方法、状态属性、__dict__ 或 WindowApi 实例":
+        no_private_or_dict,
+        "js_api 门面正常转发公开方法至底层 WindowApi 并保留签名与返回值": forwarding_ok,
+    }
+
+
 def main():
     print("Evo 窗口的启动画面：网页出来之前不是一块黑")
     checks = {}
     for part in (style_checks, theme_checks, layout_checks, font_checks, draw_checks, api_checks, focus_checks):
         checks.update(part())
-    for part in (restore_checks, maximized_client_checks, navigation_recovery_checks, memory_target_checks):
+    for part in (restore_checks, maximized_client_checks, navigation_recovery_checks, memory_target_checks,
+                 js_api_facade_checks):
         checks.update(part())
     return report(checks)
 
