@@ -6,18 +6,13 @@
 把收到的聊天消息通过 /esports/danmaku-feed/<选手>（SSE）转给看直播页。匿名只读（justinfan），不登录。
 """
 
-import base64
-import os
 import random
 import re
-import socket
-import ssl
 import time
-import urllib.parse
 
-import douyin_chat
 import live_status
 import watch_proxy
+import ws_client
 
 HEARTBEAT = 120    # 秒：隔这么久发一次 IRC PING 保活
 SILENCE = 300      # 秒：这么久什么都没收到算断了
@@ -73,102 +68,55 @@ def parse_irc_line(line):
     return "msg", content, color
 
 
-class Socket:
+class Socket(ws_client.WebSocketClient):
     """经 HTTP 代理 CONNECT 隧道 + TLS 连 Twitch IRC WebSocket；poll() 返回收齐的文本帧列表。"""
 
     def __init__(self, url, headers=None, proxy_url=None, timeout=10, connect=None):
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "wss" or not parts.hostname:
-            raise ChatError("Twitch 弹幕服务器地址不对")
-        port = parts.port or 443
-        headers = headers or {}
         try:
-            if connect is not None:
-                self.sock = connect(parts.hostname, port)
-            else:
-                raw = watch_proxy.connect_tunnel(parts.hostname, port, proxy_url=proxy_url, timeout=timeout)
-                try:
-                    self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=parts.hostname)
-                except OSError:
-                    raw.close()
-                    raise
-            self.sock.settimeout(timeout)
-            key = base64.b64encode(os.urandom(16)).decode("ascii")
-            path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-            host_header = parts.hostname if port == 443 else f"{parts.hostname}:{port}"
-            lines = [f"GET {path} HTTP/1.1", f"Host: {host_header}", "Upgrade: websocket", "Connection: Upgrade",
-                     f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13",
-                     *[f"{name}: {value}" for name, value in headers.items()], "", ""]
-            self.sock.sendall("\r\n".join(lines).encode("utf-8"))
-            head = b""
-            while b"\r\n\r\n" not in head:
-                chunk = self.sock.recv(4096)
-                if not chunk or len(head) > 65536:
-                    break
-                head += chunk
+            super().__init__(
+                url,
+                headers,
+                timeout=timeout,
+                connect=connect,
+                raw_connect=lambda host, port, to: watch_proxy.connect_tunnel(host, port, proxy_url=proxy_url, timeout=to),
+                include_port_in_host=True,
+                expected_opcode=1,
+                max_frame=MAX_FRAME,
+            )
+        except ws_client.WebSocketError as e:
+            if e.kind == "url":
+                raise ChatError("Twitch 弹幕服务器地址不对") from e
+            if e.kind == "handshake":
+                raise ChatError(f"Twitch 弹幕服务器没让连（{e.status[:60] or '没有回话'}）") from e
+            raise ChatError(str(e)) from e
         except watch_proxy.ProxyError as e:
             raise ChatError(str(e)) from e
         except OSError as e:
             raise ChatError(watch_proxy.describe_error(e, "twitch")) from e
-        status = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
-        if " 101 " not in status + " ":
-            self.close()
-            raise ChatError(f"Twitch 弹幕服务器没让连（{status[:60] or '没有回话'}）")
-        self.buffer = head.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in head else b""
-        self._pieces, self._opcode = b"", None
 
     def send_text(self, text):
         try:
-            self.sock.sendall(douyin_chat.encode_frame(str(text).encode("utf-8"), opcode=1))
+            super().send(str(text).encode("utf-8"), opcode=1)
         except OSError as e:
             raise ChatError(f"和 Twitch 弹幕服务器断开了（{e}）") from e
 
     def send_pong(self, payload):
         try:
-            self.sock.sendall(douyin_chat.encode_frame(payload, opcode=10))
+            super().send(payload, opcode=10)
         except OSError as e:
             raise ChatError(f"和 Twitch 弹幕服务器断开了（{e}）") from e
 
     def poll(self, wait=1.0):
         """最多等 wait 秒，返回收齐的文本消息 [str, ...]。对面关了、断了抛 ChatError。"""
         try:
-            self.sock.settimeout(wait)
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                raise ChatError("Twitch 弹幕服务器把连接关了")
-            self.buffer += chunk
-        except (socket.timeout, ssl.SSLWantReadError):
-            pass
+            frames = super().poll(wait)
+        except ws_client.WebSocketError as e:
+            if e.kind == "closed":
+                raise ChatError("Twitch 弹幕服务器把连接关了") from e
+            raise ChatError(str(e)) from e
         except OSError as e:
             raise ChatError(f"和 Twitch 弹幕服务器断开了（{e}）") from e
-        out = []
-        while True:
-            try:
-                found = douyin_chat.take_frame(self.buffer)
-            except douyin_chat.ChatError as e:
-                raise ChatError(str(e)) from e
-            if found is None:
-                return out
-            final, opcode, data, self.buffer = found
-            if opcode == 9:  # WebSocket ping → pong
-                self.send_pong(data)
-            elif opcode == 8:
-                raise ChatError("Twitch 弹幕服务器把连接关了")
-            elif opcode in (0, 1, 2):
-                self._opcode = opcode or self._opcode
-                self._pieces += data
-                if len(self._pieces) > MAX_FRAME:
-                    raise ChatError("弹幕服务器发来的一条消息太大")
-                if final:
-                    if self._opcode == 1:
-                        out.append(self._pieces.decode("utf-8", "replace"))
-                    self._pieces, self._opcode = b"", None
-
-    def close(self):
-        try:
-            self.sock.close()
-        except Exception:  # noqa: BLE001, S110
-            pass
+        return [frame.decode("utf-8", "replace") for frame in frames]
 
 
 class Feed:

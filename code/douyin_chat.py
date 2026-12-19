@@ -15,19 +15,16 @@
 用法：python code/douyin_chat.py 抖音房间号   → 连 20 秒，打印收到几条（不打印内容）
 """
 
-import base64
 import hashlib
-import os
 import random
-import socket
-import ssl
-import struct
+import socket  # noqa: F401  此处有意为之 测试通过 douyin_chat.socket.timeout 构造超时
 import sys
 import time
 import urllib.parse
 import zlib
 
 import live_status
+import ws_client
 
 ALPHABET = "Dkdpgh4ZKsQB80/Mfvw36XI1R25+WUAlEi7NLboqYTOPuzmFjJnryx9HVGcaStCe"  # X-Bogus 自己的 base64 字母表
 HEARTBEAT = 10      # 秒：多久发一个心跳
@@ -219,120 +216,56 @@ def read_push(body):
 
 # ---------- 只够用的 WebSocket 客户端 ----------
 
-def encode_frame(payload, opcode=2, mask=None):
-    """客户端发的一帧（必须带掩码）。"""
-    mask = os.urandom(4) if mask is None else mask
-    size = len(payload)
-    if size < 126:
-        head = bytes([0x80 | opcode, 0x80 | size])
-    elif size < 65536:
-        head = bytes([0x80 | opcode, 0x80 | 126]) + struct.pack(">H", size)
-    else:
-        head = bytes([0x80 | opcode, 0x80 | 127]) + struct.pack(">Q", size)
-    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+encode_frame = ws_client.encode_frame
 
 
-def take_frame(buffer):
+def take_frame(buffer, max_frame=MAX_FRAME):
     """缓冲区开头够一帧就取出来：返回 (是不是最后一片, 操作码, 内容, 剩下的)；不够返回 None。太大抛 ChatError。"""
-    if len(buffer) < 2:
-        return None
-    size, at = buffer[1] & 0x7F, 2
-    if size == 126:
-        if len(buffer) < 4:
-            return None
-        size, at = struct.unpack(">H", buffer[2:4])[0], 4
-    elif size == 127:
-        if len(buffer) < 10:
-            return None
-        size, at = struct.unpack(">Q", buffer[2:10])[0], 10
-    if size > MAX_FRAME:
-        raise ChatError("弹幕服务器发来的一帧太大")
-    masked = bool(buffer[1] & 0x80)
-    end = at + (4 if masked else 0) + size
-    if len(buffer) < end:
-        return None
-    data = buffer[at + (4 if masked else 0):end]
-    if masked:
-        mask = buffer[at:at + 4]
-        data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-    return bool(buffer[0] & 0x80), buffer[0] & 0x0F, bytes(data), buffer[end:]
+    try:
+        return ws_client.take_frame(buffer, max_frame=max_frame)
+    except ws_client.WebSocketError as e:
+        raise ChatError(str(e)) from e
 
 
-class Socket:
+class Socket(ws_client.WebSocketClient):
     """连上、握手；poll() 等一小会儿，返回这段时间里收齐的二进制消息。"""
 
     def __init__(self, url, headers, timeout=10, connect=None):
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "wss" or not parts.hostname:
-            raise ChatError("弹幕服务器的地址不对")
         try:
-            if connect is not None:
-                self.sock = connect(parts.hostname, parts.port or 443)
-            else:
-                raw = socket.create_connection((parts.hostname, parts.port or 443), timeout=timeout)
-                self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=parts.hostname)
-            key = base64.b64encode(os.urandom(16)).decode("ascii")
-            lines = [f"GET {parts.path}?{parts.query} HTTP/1.1", f"Host: {parts.hostname}", "Upgrade: websocket", "Connection: Upgrade",
-                     f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13", *[f"{name}: {value}" for name, value in headers.items()], "", ""]
-            self.sock.sendall("\r\n".join(lines).encode("utf-8"))
-            head = b""
-            while b"\r\n\r\n" not in head:
-                chunk = self.sock.recv(4096)
-                if not chunk or len(head) > 65536:
-                    break
-                head += chunk
+            super().__init__(
+                url,
+                headers,
+                timeout=timeout,
+                connect=connect,
+                include_port_in_host=False,  # 此处有意为之 保持抖音握手 Host 不附带端口
+                expected_opcode=2,
+                max_frame=MAX_FRAME,
+            )
+        except ws_client.WebSocketError as e:
+            if e.kind == "url":
+                raise ChatError("弹幕服务器的地址不对") from e
+            if e.kind == "handshake":
+                raise ChatError(f"抖音的弹幕服务器没让连（{e.status[:60] or '没有回话'}）") from e
+            raise ChatError(str(e)) from e
         except OSError as e:
             raise ChatError(f"连不上抖音的弹幕服务器（{e}）") from e
-        status = head.split(b"\r\n", 1)[0].decode("latin-1")
-        if " 101 " not in status + " ":
-            self.close()
-            raise ChatError(f"抖音的弹幕服务器没让连（{status[:60] or '没有回话'}）")
-        self.buffer = head.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in head else b""
-        self._pieces, self._opcode = b"", None
 
     def send(self, payload, opcode=2):
         try:
-            self.sock.sendall(encode_frame(payload, opcode))
+            super().send(payload, opcode)
         except OSError as e:
             raise ChatError(f"和抖音的弹幕服务器断开了（{e}）") from e
 
     def poll(self, wait=1.0):
         """最多等 wait 秒，返回收齐的消息 [字节, ...]。对面关了、断了抛 ChatError。"""
         try:
-            self.sock.settimeout(wait)
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                raise ChatError("抖音的弹幕服务器把连接关了")
-            self.buffer += chunk
-        except (socket.timeout, ssl.SSLWantReadError):
-            pass
+            return super().poll(wait)
+        except ws_client.WebSocketError as e:
+            if e.kind == "closed":
+                raise ChatError("抖音的弹幕服务器把连接关了") from e
+            raise ChatError(str(e)) from e
         except OSError as e:
             raise ChatError(f"和抖音的弹幕服务器断开了（{e}）") from e
-        out = []
-        while True:
-            found = take_frame(self.buffer)
-            if found is None:
-                return out
-            final, opcode, data, self.buffer = found
-            if opcode == 9:  # ping → 回 pong
-                self.send(data, 10)
-            elif opcode == 8:
-                raise ChatError("抖音的弹幕服务器把连接关了")
-            elif opcode in (0, 1, 2):
-                self._opcode = opcode or self._opcode
-                self._pieces += data
-                if len(self._pieces) > MAX_FRAME:
-                    raise ChatError("弹幕服务器发来的一条消息太大")
-                if final:
-                    if self._opcode == 2:
-                        out.append(self._pieces)
-                    self._pieces, self._opcode = b"", None
-
-    def close(self):
-        try:
-            self.sock.close()
-        except Exception:  # noqa: BLE001, S110
-            pass
 
 
 # ---------- 一路弹幕 ----------
