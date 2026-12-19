@@ -54,6 +54,7 @@
 
 import sqlite3
 import threading
+import unicodedata
 from datetime import datetime, timedelta
 
 import modes
@@ -101,9 +102,14 @@ SAME_MATCH_SECONDS = 120  # 总结页、经验值页之后这么久之内看到�
 HUD_STALE_SECONDS = 300  # 淘汰与结算过渡后判定 HUD 过期与滞留交接的统一窗口 秒
 MODE_LABELS = modes.LABELS  # 模式的值 → 显示的名字（modes.py：排位、匹配、外卡、其他）
 MATE_SIMILAR = 0.6  # 对局中和总结页的队友名字这么像就算同一个人（名字里有游戏显示不了的字，两边可能读得不一样）
-# 自己的名字：一个是另一个的开头、短的至少这么多个字（不管空格），才当作被截短了（游戏只截短长名字；
-# 太短的可能真是两个账号，如 "Bob" 和 "Bobby"）
+# 自己的名字按半角视觉列宽判定截短门槛 全角算 2 列 不管空格 过短名字仍按换号处理
 TRUNCATED_NAME_MIN = 8
+
+
+def _name_display_width(text):
+    """按东亚半角视觉列宽计长度：组合附加符算 0 列，全角字符算 2 列，其余半角字符算 1 列。"""
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in ("W", "F") else 1
+               for c in text)
 
 
 def xp_score(reading, problems):
@@ -646,7 +652,7 @@ class PostMatch:
         if old is not None and storage.same_name(name, old):
             return
         full = storage.truncated_of(name, old) if old is not None else None
-        if full is not None and len(storage.name_key(old if full == name else name)) >= TRUNCATED_NAME_MIN:
+        if full is not None and _name_display_width(storage.name_key(old if full == name else name)) >= TRUNCATED_NAME_MIN:
             if full == old:
                 self.log(f"[{when:%H:%M:%S}] {where}读到玩家名 {name}，是 {old} 被截短了，仍记在 {old} 下")
                 return

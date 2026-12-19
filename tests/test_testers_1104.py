@@ -97,6 +97,82 @@ def own_name_checks():
     }
 
 
+def own_name_cjk_checks():
+    """不用截图：按东亚视觉列宽判定截短门槛（全角 2 列、半角 1 列、门槛 8 列），覆盖中文与中英混合截短。"""
+    when = datetime(2026, 11, 4, 22, 40, 0)
+    # 5 至 7 字中文及中英混合截短名后续读到完整名应自动升级并回改旧局
+    upgrade_cases = [
+        ("星辰大海长夜", "星辰大海长夜未央", "总结页"),   # 6 字全角 12 列
+        ("霜月孤影流光剑", "霜月孤影流光剑客", "对局中"),  # 7 字全角 14 列
+        ("夜猫子K9", "夜猫子K98", "总结页"),             # 5 字中英混合 8 列
+        ("风铃草AB12", "风铃草AB123", "对局中"),         # 7 字中英混合 10 列
+    ]
+    upgrade_got = {}
+    for short, full, where in upgrade_cases:
+        p = PostMatch(storage.connect(":memory:"), log=lambda line: None)
+        p.on_player_name(short, when, where)
+        mid = storage.insert_match(p.conn, {"placement": 8, "ended_at": "2026-11-04 22:40:00", "player_name": p.player_name})
+        p._wait_for_name(mid)
+        p.on_player_name(full, when, "大厅")
+        upgrade_got[short] = (p.player_name, storage.get_match(p.conn, mid)["player_name"])
+
+    # 6 字对 10 字低相似度未锁平台账号应升级并保持单账号不分裂
+    p_split = PostMatch(storage.connect(":memory:"), log=lambda line: None)
+    p_split.on_player_name("星辰大海长夜", when, "总结页")
+    split_mid = storage.insert_match(p_split.conn, {"placement": 6, "ended_at": "2026-11-04 22:42:00", "player_name": p_split.player_name})
+    p_split._wait_for_name(split_mid)
+    p_split.on_player_name("星辰大海长夜漫漫无尽", when, "大厅")
+    storage.insert_match(p_split.conn, {"placement": 4, "ended_at": "2026-11-04 22:43:00", "player_name": p_split.player_name})
+    split_match_name = storage.get_match(p_split.conn, split_mid)["player_name"]
+    split_accounts = len(storage.accounts(p_split.conn))
+
+    # 已锁平台账号先大厅读完整名后总结页读 6 字截短名应保留完整名
+    p_lock = PostMatch(storage.connect(":memory:"), log=lambda line: None)
+    p_lock.on_player_name("星辰大海长夜漫漫无尽", when, "大厅")
+    lock_mid = storage.insert_match(p_lock.conn, {"placement": 3, "ended_at": "2026-11-04 22:45:00", "player_name": p_lock.player_name})
+    acct_id = storage.accounts(p_lock.conn)[0]["id"]
+    storage.update_match(p_lock.conn, lock_mid, {"account_id": acct_id})
+    p_lock.account_id = acct_id
+    p_lock._wait_for_name(lock_mid)
+    p_lock.on_player_name("星辰大海长夜", when, "总结页")
+    lock_match_name = storage.get_match(p_lock.conn, lock_mid)["player_name"]
+
+    # 8 字符 ASCII 对照组与 2 至 3 字中文短名防误判边界
+    p_ascii = PostMatch(storage.connect(":memory:"), log=lambda line: None)
+    p_ascii.on_player_name("Abcdefgh", when, "总结页")
+    ascii_mid = storage.insert_match(p_ascii.conn, {"placement": 10, "ended_at": "2026-11-04 22:48:00", "player_name": p_ascii.player_name})
+    p_ascii._wait_for_name(ascii_mid)
+    p_ascii.on_player_name("Abcdefghij", when, "大厅")
+    ascii_renamed = storage.get_match(p_ascii.conn, ascii_mid)["player_name"]
+
+    p_short2 = PostMatch(storage.connect(":memory:"), log=lambda line: None)
+    p_short2.on_player_name("小号", when, "大厅")
+    m_short2 = storage.insert_match(p_short2.conn, {"placement": 9, "ended_at": "2026-11-04 22:50:00", "player_name": p_short2.player_name})
+    p_short2._wait_for_name(m_short2)
+    p_short2.on_player_name("小号测试号", when, "大厅")
+
+    p_short3 = PostMatch(storage.connect(":memory:"), log=lambda line: None)
+    p_short3.on_player_name("星辰大", when, "大厅")
+    m_short3 = storage.insert_match(p_short3.conn, {"placement": 9, "ended_at": "2026-11-04 22:52:00", "player_name": p_short3.player_name})
+    p_short3._wait_for_name(m_short3)
+    p_short3.on_player_name("星辰大海漫漫", when, "大厅")
+
+    return {
+        f"5–7 字中文及中英混合截短名后续读到完整名：自动升级并回改旧局（{upgrade_got}）":
+            all(upgrade_got[short] == (full, full) for short, full, _ in upgrade_cases),
+        f"6 字对 10 字低相似度未锁平台账号：升级并保持单账号不分裂（{p_split.player_name} / {split_match_name} / {split_accounts} 账号）":
+            (p_split.player_name, split_match_name, split_accounts) == ("星辰大海长夜漫漫无尽", "星辰大海长夜漫漫无尽", 1),
+        f"已锁平台账号先完整名后 6 字截短名：保留完整名不逆向覆写（{p_lock.player_name} / {lock_match_name}）":
+            (p_lock.player_name, lock_match_name) == ("星辰大海长夜漫漫无尽", "星辰大海长夜漫漫无尽"),
+        f"8 字符 ASCII 对照组正常升级，2–3 字中文短名仍按换号处理（{ascii_renamed} / {p_short2.player_name} / {p_short3.player_name}）":
+            ascii_renamed == "Abcdefghij"
+            and p_short2.player_name == "小号测试号"
+            and storage.get_match(p_short2.conn, m_short2)["player_name"] == "小号"
+            and p_short3.player_name == "星辰大海漫漫"
+            and storage.get_match(p_short3.conn, m_short3)["player_name"] == "星辰大",
+    }
+
+
 def reveal(hud, frame, keep):
     """模拟第 31 赛季队友名字逐字出来的动画：两名队友名字条从左数 keep 个基准像素以后涂成名字条右端的底色。"""
     out, mates = frame.copy(), hud.cfg["teammates"]
@@ -158,6 +234,7 @@ def main():
     checks = text_checks()
     checks.update(merge_checks())
     checks.update(own_name_checks())
+    checks.update(own_name_cjk_checks())
     missing = [str(f) for f in FOLDERS.values() if not f.is_dir()]
     if missing:
         print(f"  ⏭ 跳过截图部分：找不到 {'、'.join(missing)}（截图不在仓库里）")
