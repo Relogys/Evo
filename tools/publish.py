@@ -94,6 +94,7 @@ MIRROR_LINK = re.compile(r'(<a\s[^>]*\bdata-mirror\b[^>]*\bhref=")([^"]*)(")')
 PAUSED_HREF = "#cn-mirror"  # 国内下载链接打开的 Mirror酱 说明窗口（site/index.html 最下面）；窗口里还有一个海外下载链接
 GITHUB_REPO = "Evo-Apex/Evo"
 TAG = f"v{APP_VERSION}"
+CHECKSUMS_NAME = "SHA256SUMS.txt"
 
 
 def step(n, text):
@@ -611,6 +612,33 @@ def github_sha256(name):
     return url, got.hexdigest()
 
 
+def github_release_assets(dist_dir, zip_path, setup_path, zip_sha, setup_sha):
+    """校验本地 .sha256 文件并生成 SHA256SUMS.txt，返回要上传和回验的 (文件名, 路径, SHA-256) 清单。"""
+    checked = []
+    for binary, want_sha in ((zip_path, zip_sha), (setup_path, setup_sha)):
+        sha_path = dist_dir / f"{binary.name}.sha256"
+        if not sha_path.is_file():
+            raise Stop(f"dist 里没有 {sha_path.name}：先重新运行 python tools/publish.py 生成校验文件")
+        parts = sha_path.read_text(encoding="utf-8").split()
+        recorded = parts[0].lower() if parts else ""
+        if recorded != want_sha.lower():
+            raise Stop(f"{sha_path.name} 记录的 SHA-256 和本机 {binary.name} 不一致：请重新打包后再发布")
+        checked.append(sha_path)
+    sums_path = dist_dir / CHECKSUMS_NAME
+    # 强制 LF 换行避免 Windows CRLF 破坏 GNU sha256sum 校验
+    sums_path.write_text(
+        f"{zip_sha}  {zip_path.name}\n{setup_sha}  {setup_path.name}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return [
+        (zip_path.name, zip_path, zip_sha),
+        (setup_path.name, setup_path, setup_sha),
+        *((p.name, p, sha256(p)) for p in checked),
+        (sums_path.name, sums_path, sha256(sums_path)),
+    ]
+
+
 def publish_github():
     step(10, "传到 GitHub Releases")
     if not (ZIP.is_file() and LATEST.is_file()):
@@ -618,7 +646,7 @@ def publish_github():
     latest = json.loads(LATEST.read_text(encoding="utf-8"))
     if latest.get("version") != APP_VERSION:
         raise Stop(f"dist/latest.json 写的是 {latest.get('version')}，不是 {APP_VERSION}：先运行 python tools/publish.py")
-    setup_sha = need_setup()
+    need_setup()
     # 2026-11-04 起在 --live 之前传（Mirror酱 从 GitHub Releases 拿压缩包）：只要第一段做完了，R2 和官网已经是这个版本
     on_r2 = all(remote_info(f"{DL}/{p.name}") == (p.stat().st_size, md5(p)) for p in (ZIP, SETUP))
     if not on_r2 or not site_is_new(sha256(ZIP)):
@@ -630,7 +658,8 @@ def publish_github():
     if "origin/main" not in git("branch", "-r", "--contains", full):
         raise Stop(f"压缩包的提交 {commit} 还没推到 GitHub：先 git push origin main（推之前查一遍没有小程序的文件）")
     digest = sha256(ZIP)
-    files = [(ZIP_NAME, ZIP, digest), (SETUP_NAME, SETUP, setup_sha)]  # Mirror酱 的 Actions 只拿 Evo-*-win64.zip
+    setup_sha = sha256(SETUP)
+    files = github_release_assets(DIST, ZIP, SETUP, digest, setup_sha)  # Mirror酱 的 Actions 只拿 Evo-*-win64.zip
     try:
         assets = json.loads(gh("release", "view", TAG, "--repo", GITHUB_REPO, "--json", "assets"))["assets"]
     except subprocess.CalledProcessError:
@@ -638,9 +667,9 @@ def publish_github():
     if assets is None:
         notes = DIST / f"github-notes-{APP_VERSION}.md"
         notes.write_text(github_notes(latest, digest, setup_sha), encoding="utf-8")
-        print(f"    新建 {TAG}（提交 {commit}），上传 {ZIP_NAME}（{ZIP.stat().st_size / 2**20:.0f} MB）"
-              f"和 {SETUP_NAME}（{SETUP.stat().st_size / 2**20:.0f} MB）…", flush=True)
-        gh("release", "create", TAG, str(ZIP), str(SETUP), "--repo", GITHUB_REPO, "--target", full,
+        print(f"    新建 {TAG}（提交 {commit}），上传 {ZIP_NAME}（{ZIP.stat().st_size / 2**20:.0f} MB）、"
+              f"{SETUP_NAME}（{SETUP.stat().st_size / 2**20:.0f} MB）及校验文件…", flush=True)
+        gh("release", "create", TAG, *(str(path) for _, path, _ in files), "--repo", GITHUB_REPO, "--target", full,
            "--title", f"Evo {APP_VERSION} 预览版", "--notes-file", str(notes))
     else:
         have = {a["name"] for a in assets}
@@ -649,7 +678,7 @@ def publish_github():
             print(f"    {TAG} 已经有了，补传 {'、'.join(p.name for p in missing)} …", flush=True)
             gh("release", "upload", TAG, *map(str, missing), "--repo", GITHUB_REPO)
         else:
-            print(f"    {TAG}、{ZIP_NAME}、{SETUP_NAME} 已经在 GitHub 上了")
+            print(f"    {TAG} 的全部资产（{'、'.join(name for name, _, _ in files)}）已经在 GitHub 上了")
     for name, _, want in files:
         print(f"    下载 {name} 回来核对 SHA-256 …", flush=True)
         url, got = github_sha256(name)
