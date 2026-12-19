@@ -349,22 +349,48 @@
     });
   });
 
-  // 截图统计异步回填
+  // 截图统计异步回填 失败后在原位提供重试按钮
   if (cfg.shotsUsage) {
-    fetch(cfg.shotsUsage, { cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error(); return r.text(); })
-      .then(function (html) {
-        new DOMParser().parseFromString(html, "text/html").querySelectorAll("[data-shots]").forEach(function (el) {
-          var old = document.getElementById(el.id);
-          if (old) old.replaceWith(document.importNode(el, true));
-        });
-      })
-      .catch(function () {
-        document.querySelectorAll(".setting-desc[data-shots][aria-busy]").forEach(function (el) {
-          el.removeAttribute("aria-busy");
-          el.textContent = "没统计出来，重新打开这一页再试";
-        });
+    var shotsLoading = false;
+    function loadShotsUsage() {
+      if (shotsLoading) return;
+      var targets = document.querySelectorAll(".setting-desc[data-shots][aria-busy], .setting-desc[data-shots][data-shots-error]");
+      if (!targets.length) return;
+      shotsLoading = true;
+      targets.forEach(function (el) {
+        el.removeAttribute("data-shots-error");
+        el.setAttribute("aria-busy", "true");
+        el.textContent = "正在统计…";
       });
+      fetch(cfg.shotsUsage, { cache: "no-store" })
+        .then(function (r) { if (!r.ok) throw new Error(); return r.text(); })
+        .then(function (html) {
+          new DOMParser().parseFromString(html, "text/html").querySelectorAll("[data-shots]").forEach(function (el) {
+            var old = document.getElementById(el.id);
+            if (old) old.replaceWith(document.importNode(el, true));
+          });
+        })
+        .catch(function () {
+          document.querySelectorAll(".setting-desc[data-shots][aria-busy]").forEach(function (el) {
+            el.removeAttribute("aria-busy");
+            el.setAttribute("data-shots-error", "1");
+            el.setAttribute("role", "status");
+            el.setAttribute("aria-live", "polite");
+            el.textContent = "没统计出来 ";
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn";
+            btn.setAttribute("data-shots-retry", "");
+            btn.style.marginLeft = "8px";
+            btn.style.padding = "2px 10px";
+            btn.textContent = "重试";
+            btn.addEventListener("click", loadShotsUsage);
+            el.appendChild(btn);
+          });
+        })
+        .finally(function () { shotsLoading = false; });
+    }
+    loadShotsUsage();
   }
 
   // 收支公示异步回填：水池动画延后到卡片进入视口再启动，避免进设置页首帧抢占主线程与 GPU
@@ -372,6 +398,7 @@
     var card = document.getElementById("finance");
     if (!card || !cfg.financeCard) return;
     var waterObs = null;
+    var loading = false;
     function startWater(canvas) {
       if (!canvas || !window.evoFinanceWater) return;
       if (waterObs) { waterObs.disconnect(); waterObs = null; }
@@ -386,8 +413,10 @@
       waterObs.observe(canvas);
     }
     function load(force) {
+      if (loading) return;
       var slot = document.getElementById("finance-card");
       if (!slot) return;
+      loading = true;
       slot.setAttribute("aria-busy", "true");
       slot.querySelectorAll("[data-finance-load]").forEach(function (b) { b.disabled = true; b.textContent = "正在读取…"; });
       fetch(cfg.financeCard + (force ? "?load=1" : ""), { cache: "no-store" })
@@ -408,8 +437,37 @@
           var now = document.getElementById("finance-card");
           if (!now) return;
           now.removeAttribute("aria-busy");
-          now.innerHTML = '<p class="finance-hint finance-error">没有读到，重新打开这一页再试</p>';
-        });
+          var btns = now.querySelectorAll("[data-finance-load]");
+          if (btns.length) {
+            btns.forEach(function (b) { b.disabled = false; b.textContent = "重试"; });
+            var err = now.querySelector(".finance-hint.finance-error");
+            if (!err) {
+              err = document.createElement("p");
+              err.className = "finance-hint finance-error";
+              err.setAttribute("role", "status");
+              err.setAttribute("aria-live", "polite");
+              var anchor = btns[0].closest(".finance-hint") || btns[0];
+              if (anchor && anchor.parentNode === now) now.insertBefore(err, anchor);
+              else now.appendChild(err);
+            }
+            err.textContent = "没有读到，请重试。";
+          } else {
+            now.textContent = "";
+            var msg = document.createElement("p");
+            msg.className = "finance-hint finance-error";
+            msg.setAttribute("role", "status");
+            msg.setAttribute("aria-live", "polite");
+            msg.textContent = "没有读到，请重试。";
+            var retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "btn finance-load-btn";
+            retry.setAttribute("data-finance-load", "");
+            retry.textContent = "重试";
+            now.appendChild(msg);
+            now.appendChild(retry);
+          }
+        })
+        .finally(function () { loading = false; });
     }
     document.addEventListener("click", function (e) {
       var dialog = document.getElementById("finance-dialog");

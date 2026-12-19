@@ -90,27 +90,85 @@
 </section>
 {%- endmacro %}
 
-{# 后台下载全体玩家的数据（POST /stats/everyone/refresh），好了只换掉这张卡片；没下载到时，正在下载的那句换成原因 #}
+{# 后台下载全体玩家的数据（POST /stats/everyone/refresh），好了只换掉这张卡片；没下载到时显示原因并提供原位重试 #}
 {% macro radar_script() -%}
 <script>
 (() => {
   const card = document.getElementById("radar-card");
   if (!card || card.dataset.fetch !== "1") return;
-  const body = new FormData();
-  body.append("token", "{{ token }}");
-  const status = card.querySelector(".radar-status");
-  let reason = "Evo 的面板没有回应";
-  fetch("{{ url_for('refresh_everyone') }}", { method: "POST", body })
-    .then((reply) => reply.json())
-    .then(async (result) => {
-      if (!result.ok) { reason = result.error; throw new Error(reason); }
-      const html = await (await fetch(card.dataset.src)).text();
+  let loading = false;
+  const renderError = (reason) => {
+    card.removeAttribute("aria-busy");
+    const status = card.querySelector(".radar-status");
+    if (!status) return;
+    status.style.flexDirection = "column";
+    status.style.gap = "10px";
+    status.style.padding = "16px";
+    status.style.textAlign = "center";
+    status.textContent = "";
+    const msg = document.createElement("span");
+    msg.textContent = `没下载到全体玩家的数据：${reason}`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.setAttribute("data-radar-retry", "");
+    btn.textContent = "重试";
+    btn.addEventListener("click", loadRadar);
+    status.appendChild(msg);
+    status.appendChild(btn);
+  };
+  const loadRadar = async () => {
+    if (loading || !card.isConnected) return;
+    loading = true;
+    card.setAttribute("aria-busy", "true");
+    const status = card.querySelector(".radar-status");
+    if (status) status.textContent = "正在下载全体玩家的数据…";
+    const body = new FormData();
+    body.append("token", "{{ token }}");
+    let reason = "Evo 的面板没有回应";
+    try {
+      let reply;
+      try {
+        reply = await fetch("{{ url_for('refresh_everyone') }}", { method: "POST", body, cache: "no-store" });
+      } catch (_) {
+        throw new Error("Evo 的面板没有回应");
+      }
+      if (!reply.ok) {
+        let errMsg = `面板返回异常（HTTP ${reply.status}）`;
+        try {
+          const errData = await reply.json();
+          if (errData && errData.error) errMsg = errData.error;
+        } catch (_) {}
+        throw new Error(errMsg);
+      }
+      let result;
+      try {
+        result = await reply.json();
+      } catch (_) {
+        throw new Error("面板返回的数据格式不对");
+      }
+      if (!result || !result.ok) {
+        throw new Error((result && result.error) || "服务器暂时无法返回数据");
+      }
+      let fragReply;
+      try {
+        fragReply = await fetch(card.dataset.src, { cache: "no-store" });
+      } catch (_) {
+        throw new Error("Evo 的面板没有回应");
+      }
+      if (!fragReply.ok) throw new Error(`加载卡片失败（HTTP ${fragReply.status}）`);
+      const html = await fragReply.text();
       const fresh = new DOMParser().parseFromString(html, "text/html").getElementById("radar-card");
-      if (fresh) card.replaceWith(fresh);
-    })
-    .catch(() => {
-      if (status) status.textContent = `没下载到全体玩家的数据：${reason}。下次打开时再试`;
-    });
+      if (!fresh) throw new Error("加载卡片失败");
+      card.replaceWith(fresh);
+    } catch (err) {
+      reason = (err && err.message) || reason;
+      renderError(reason);
+    } finally {
+      loading = false;
+    }
+  };
+  loadRadar();
 })();
 </script>
 {%- endmacro %}

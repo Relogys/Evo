@@ -63,7 +63,10 @@
         </div>
         {# 更新日志打开这一栏时才去取（/notice-center/log，_notice_log.html）：每一页都放着卡片，不把整份更新日志塞进每一页 #}
         <div role="tabpanel" id="nc-p-log" aria-labelledby="nc-t-log" tabindex="0" hidden data-src="{{ url_for('updates.notice_center_log') }}">
-          <div class="nc-empty"><p class="nc-empty-title">正在读取…</p></div>
+          <div class="nc-empty" role="status" aria-live="polite">
+            <p class="nc-empty-title">正在读取…</p>
+            <button type="button" class="btn" data-nc-log-retry hidden>重试</button>
+          </div>
         </div>
       </div>
       <div class="nc-foot">
@@ -97,16 +100,31 @@
         if (list && list.dataset.newIds) send({{ url_for('updates.notice_center_seen')|tojson }}, { what: "notices", ids: list.dataset.newIds });
       }
     }
-    // 更新日志：第一次打开这一栏时取来换上（取不到写一句，下次打开卡片再取）
+    // 更新日志 第一次打开这一栏时取来换上 取不到显示原位重试按钮
     function loadLog(panel) {
-      if (!panel.dataset.src || panel.dataset.loading) return;
+      if (!panel || !panel.dataset.src || panel.dataset.loading) return;
       panel.dataset.loading = "1";
-      fetch(panel.dataset.src)
+      panel.setAttribute("aria-busy", "true");
+      var emptyTitle = panel.querySelector(".nc-empty-title");
+      var retryBtn = panel.querySelector("[data-nc-log-retry]");
+      if (emptyTitle) emptyTitle.textContent = "正在读取…";
+      if (retryBtn) { retryBtn.hidden = true; retryBtn.disabled = true; }
+      fetch(panel.dataset.src, { cache: "no-store" })
         .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
-        .then(function (html) { panel.innerHTML = html; delete panel.dataset.src; })
-        .catch(function () { panel.querySelector(".nc-empty-title").textContent = "没读到更新日志"; })
+        .then(function (html) {
+          panel.removeAttribute("aria-busy");
+          panel.innerHTML = html;
+          delete panel.dataset.src;
+        })
+        .catch(function () {
+          panel.removeAttribute("aria-busy");
+          if (emptyTitle) emptyTitle.textContent = "没读到更新日志";
+          if (retryBtn) { retryBtn.hidden = false; retryBtn.disabled = false; }
+        })
         .finally(function () { delete panel.dataset.loading; });
     }
+    var logRetry = dialog.querySelector("[data-nc-log-retry]");
+    if (logRetry) logRetry.addEventListener("click", function () { loadLog(document.getElementById("nc-p-log")); });
     function select(tab, focus) {
       tabs.forEach(function (t) {
         var on = t === tab;
