@@ -416,6 +416,122 @@
 </script>
 {% endif %}
 {% include "_notice_center.html" %}
+{# 全站统一的确认与提示弹窗 放在 main 外面避免进页动画 transform 影响定位 #}
+<dialog class="dialog evo-dialog" id="evo-dialog" aria-labelledby="evo-dialog-title" aria-describedby="evo-dialog-desc">
+  <div class="evo-dialog-body">
+    <h2 id="evo-dialog-title" tabindex="-1"></h2>
+    <p id="evo-dialog-desc" class="dialog-desc evo-dialog-desc"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="evo-dialog-cancel">取消</button>
+      <button type="button" class="btn btn-primary" id="evo-dialog-ok">确定</button>
+    </div>
+  </div>
+</dialog>
+<script>
+  // 全站统一确认与提示弹窗 串行队列防重入 全程 textContent 写入防 XSS
+  (function () {
+    var dialog = document.getElementById("evo-dialog");
+    if (!dialog) return;
+    var titleEl = document.getElementById("evo-dialog-title");
+    var descEl = document.getElementById("evo-dialog-desc");
+    var cancelBtn = document.getElementById("evo-dialog-cancel");
+    var okBtn = document.getElementById("evo-dialog-ok");
+    var queue = Promise.resolve();
+
+    function showDialog(mode, opts) {
+      return new Promise(function (resolve) {
+        var isAlert = mode === "alert";
+        var prevFocus = document.activeElement;
+        var settled = false;
+        titleEl.textContent = opts.title || (isAlert ? "提示" : "请确认");
+        var msg = opts.message == null ? "" : String(opts.message);
+        descEl.textContent = msg;
+        descEl.hidden = !msg;
+        okBtn.textContent = opts.confirmText || (isAlert ? "知道了" : "确定");
+        okBtn.className = opts.danger ? "btn btn-danger" : "btn btn-primary";
+        cancelBtn.textContent = opts.cancelText || "取消";
+        cancelBtn.hidden = isAlert;
+
+        function finish(value) {
+          if (settled) return;
+          settled = true;
+          okBtn.removeEventListener("click", onOk);
+          cancelBtn.removeEventListener("click", onCancel);
+          dialog.removeEventListener("click", onBackdrop);
+          dialog.removeEventListener("close", onClose);
+          if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === "function") {
+            prevFocus.focus();
+          }
+          resolve(isAlert ? undefined : Boolean(value));
+        }
+        function onOk() { dialog.close("ok"); }
+        function onCancel() { dialog.close(""); }
+        function onBackdrop(e) {
+          if (e.target !== dialog) return;
+          var r = dialog.getBoundingClientRect();
+          if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+            dialog.close("");
+          }
+        }
+        function onClose() { finish(dialog.returnValue === "ok"); }
+
+        okBtn.addEventListener("click", onOk);
+        cancelBtn.addEventListener("click", onCancel);
+        dialog.addEventListener("click", onBackdrop);
+        dialog.addEventListener("close", onClose);
+        dialog.returnValue = "";
+        dialog.showModal();
+        // 危险操作将初始焦点放到标题 避免误按回车直接确认
+        if (!isAlert && opts.danger) titleEl.focus();
+        else okBtn.focus();
+      });
+    }
+
+    function enqueue(mode, input) {
+      var opts = typeof input === "string" ? { message: input } : (input || {});
+      var run = function () { return showDialog(mode, opts); };
+      var next = queue.then(run, run);
+      queue = next.then(function () {}, function () {});
+      return next;
+    }
+
+    window.evoConfirm = function (options) { return enqueue("confirm", options); };
+    window.evoAlert = function (options) { return enqueue("alert", options); };
+
+    // 捕获阶段拦截声明式确认表单 取消时不触发冒泡阶段的按钮禁用与提交逻辑
+    document.addEventListener("submit", function (e) {
+      var form = e.target;
+      if (!form || form.tagName !== "FORM") return;
+      var msg = form.dataset.evoConfirm;
+      if (!msg && form.dataset.evoConfirmFrom) {
+        var src = document.getElementById(form.dataset.evoConfirmFrom);
+        msg = src && src.dataset.confirm;
+      }
+      if (!msg) return;
+      if (form.dataset.evoConfirmed === "1") {
+        delete form.dataset.evoConfirmed;
+        return;
+      }
+      e.preventDefault();
+      if (form.dataset.evoConfirming === "1") return;
+      form.dataset.evoConfirming = "1";
+      var submitter = e.submitter && e.submitter.isConnected && !e.submitter.disabled ? e.submitter : null;
+      window.evoConfirm({
+        title: form.dataset.evoConfirmTitle || "",
+        message: msg,
+        confirmText: form.dataset.evoConfirmOk || "",
+        cancelText: form.dataset.evoConfirmCancel || "",
+        danger: form.dataset.evoConfirmDanger === "1"
+      }).then(function (ok) {
+        delete form.dataset.evoConfirming;
+        if (!ok) return;
+        form.dataset.evoConfirmed = "1";
+        if (form.requestSubmit) form.requestSubmit(submitter || undefined);
+        else form.submit();
+      });
+    }, true);
+  })();
+</script>
 
 </div>
 <script>

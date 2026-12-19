@@ -300,6 +300,19 @@ import { localConfig } from "./tools_apex_config.js";
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function hasFormContent() {
+    if (form.elements.namedItem("name").value.trim()) return true;
+    if (form.elements.bindings.value.trim()) return true;
+    if (snapshotLaunch.trim()) return true;
+    for (const key of Object.keys(fields)) {
+      if (form.elements.namedItem(key).value.trim()) return true;
+    }
+    for (const { input } of Object.values(colors)) {
+      if (input.dataset.default !== "true") return true;
+    }
+    return false;
+  }
+
   const actions = {
     save() {
       const plan = currentPlan();
@@ -318,12 +331,23 @@ import { localConfig } from "./tools_apex_config.js";
       history.value = entry.id;
       return "已载入方案";
     },
-    delete() {
-      if (!confirm("删除选中的方案？")) return;
+    async delete() {
+      if (!await window.evoConfirm({
+        title: "删除方案",
+        message: "删除选中的方案？",
+        confirmText: "删除",
+        danger: true,
+      })) return;
       writeHistory(readHistory().filter(({ id }) => id !== history.value));
       return "已删除方案";
     },
-    clear() {
+    async clear() {
+      if (hasFormContent() && !await window.evoConfirm({
+        title: "清空当前表单",
+        message: "确定清空当前表单里已填写的配置与备注吗？未保存的内容将丢失。",
+        confirmText: "清空",
+        danger: true,
+      })) return;
       displayPlan({ name: "", values: {}, colors: {}, bindings: "", launch: "" });
       refreshHistory(readHistory());
       return "已清空当前表单";

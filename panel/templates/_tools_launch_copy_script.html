@@ -172,8 +172,13 @@
         var del = el("button", "btn btn-danger lo-mine-del", "删除");
         del.type = "button";
         del.setAttribute("aria-label", "删除：" + (p.name || p.title));
-        del.addEventListener("click", function () {
-          if (!confirm("确定删除「" + (p.name || p.title) + "」吗？赞和踩也会一起没了。")) return;
+        del.addEventListener("click", async function () {
+          if (!await window.evoConfirm({
+            title: "删除启动项方案",
+            message: "确定删除「" + (p.name || p.title) + "」吗？赞和踩也会一起没了。",
+            confirmText: "删除",
+            danger: true
+          })) return;
           post(URLS.base + p.id + "/delete").then(function (res) {
             if (!res.ok) return say("没删掉：" + res.error);
             say("删掉了");

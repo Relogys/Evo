@@ -65,7 +65,8 @@
   <a class="btn" href="{{ list_url(kind=none, filter='all') }}">返回当前账号</a>
   {% endif %}
   <form method="post" action="{{ url_for('packs.claim_unowned') }}" class="inline-claim"
-        onsubmit="return confirm('确定把全部 {{ unowned_count }} 次未归属开箱记录认领到所选游戏账号吗？')">
+        data-evo-confirm="确定把全部 {{ unowned_count }} 次未归属开箱记录认领到所选游戏账号吗？"
+        data-evo-confirm-title="认领未归属开箱记录" data-evo-confirm-ok="确认认领">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="next" value="{{ list_url(p=page) }}">
     <select name="account" aria-label="认领到哪个游戏账号">
@@ -224,7 +225,8 @@
                 </form>
                 {% endif %}
                 <form method="post" action="{{ url_for('packs.delete', batch_id=batch.batch_id) }}"
-                      onsubmit="return confirm('确定删除这次开箱记录吗？删除后无法恢复。')">
+                      data-evo-confirm="确定删除这次开箱记录吗？删除后无法恢复。"
+                      data-evo-confirm-title="删除开箱记录" data-evo-confirm-ok="删除" data-evo-confirm-danger="1">
                   <input type="hidden" name="token" value="{{ token }}">
                   <input type="hidden" name="next" value="{{ list_url(p=page) }}">
                   <button type="submit" class="btn">删除这次</button>
@@ -779,9 +781,15 @@
       }
       submitReview(reviewForm.action, new FormData(reviewForm));
     });
-    reviewDelete.addEventListener("click", () => {
+    reviewDelete.addEventListener("click", async () => {
       if (reviewBusy || reviewLoading) return;
-      if (!confirm("确定删除这次开箱记录吗？删除后无法恢复。")) return;
+      if (!await window.evoConfirm({
+        title: "删除开箱记录",
+        message: "确定删除这次开箱记录吗？删除后无法恢复。",
+        confirmText: "删除",
+        danger: true
+      })) return;
+      if (reviewBusy || reviewLoading) return;
       const item = reviewItems[reviewIndex];
       const form = new FormData();
       form.append("token", token);
@@ -793,7 +801,7 @@
       if (!custom) reviewBulkCustom.value = "";
       if (custom) reviewBulkCustom.focus();
     });
-    reviewBulkConfirm.addEventListener("click", () => {
+    reviewBulkConfirm.addEventListener("click", async () => {
       if (reviewBusy || reviewLoading) return;
       clearReviewError();
       if (reviewBulkType.selectedIndex === 0) {
@@ -819,7 +827,13 @@
       if (names.size > 1) question += "\n有 " + names.size + " 个账号的：" + Array.from(names).join("、");
       if (heirlooms) question += "\n其中 " + heirlooms + " 条开出传家宝碎片";
       if (changed) question += "\n当前这条填了还没保存，不会一起存";
-      if (!confirm(question)) return;
+      if (!await window.evoConfirm({
+        title: "批量归类开箱记录",
+        message: question,
+        confirmText: "确认归类",
+        danger: true
+      })) return;
+      if (reviewBusy || reviewLoading) return;
       const form = new FormData();
       form.append("token", token);
       form.append("pack_type", reviewBulkType.value);

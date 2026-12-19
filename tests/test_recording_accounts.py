@@ -176,7 +176,7 @@ def main():
             and _group_id(vid_legacy) not in html_2
             and _group_id(vid_unowned) not in html_2
             and "未归属录像" in html_1
-            and "return confirm(" in html_1
+            and "data-evo-confirm=" in html_1
         )
 
         # 未归属录像在选中具体账号时直达路由 watch video thumb 必须放行 便于 unowned 视图观看

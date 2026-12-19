@@ -261,7 +261,8 @@
             </form>
             <div class="actions">
               <form method="post" action="{{ url_for('delete', match_id=r.id) }}"
-                    onsubmit="return confirm('确定删除第 {{ r.id }} 号对局吗？{{ '它的截图也会一起删除，' if r.evidence_recorded and not keep_shots }}删除后无法恢复。')">
+                    data-evo-confirm="确定删除第 {{ r.id }} 号对局吗？{{ '它的截图也会一起删除，' if r.evidence_recorded and not keep_shots }}删除后无法恢复。"
+                    data-evo-confirm-title="删除对局" data-evo-confirm-ok="删除" data-evo-confirm-danger="1">
                 <input type="hidden" name="token" value="{{ token }}">
                 <input type="hidden" name="next" value="{{ request.full_path }}">
                 <button type="submit" class="btn">删除这局</button>
@@ -400,19 +401,32 @@
       if (!response.ok) throw new Error();
       return response.json();
     }
-    if (refresh && matchEdit && matchEdit.dataset.changed && !confirm("取消收藏会刷新列表，放弃未保存的修改吗？")) return;
+    if (refresh && matchEdit && matchEdit.dataset.changed && !await window.evoConfirm({
+      title: "放弃未保存的修改",
+      message: "取消收藏会刷新列表，放弃未保存的修改吗？",
+      confirmText: "放弃修改",
+      danger: true
+    })) return;
     btn.setAttribute("aria-busy", "true");
     try {
       var video = link && new URL(link.href).searchParams.get("v");
       var result = resume ? {confirm: video} : await post();
       if (result.confirm) {
-        if (result.confirm !== video) return alert("对应录像已变化，请刷新后重试。");
+        if (result.confirm !== video) {
+          await window.evoAlert({ title: "无法操作", message: "对应录像已变化，请刷新后重试。" });
+          return;
+        }
         favoriteDialog.returnValue = "";
         favoriteDialog.showModal();
         await new Promise(function (resolve) { favoriteDialog.addEventListener("close", resolve, {once: true}); });
         var choice = favoriteDialog.returnValue;
         if (choice === "watch") {
-          if (matchEdit && matchEdit.dataset.changed && !confirm("观看录像会离开战绩页，放弃未保存的修改吗？")) return;
+          if (matchEdit && matchEdit.dataset.changed && !await window.evoConfirm({
+            title: "放弃未保存的修改",
+            message: "观看录像会离开战绩页，放弃未保存的修改吗？",
+            confirmText: "放弃修改",
+            danger: true
+          })) return;
           link.dataset.resumeFavorite = "1";
           link.click();
           delete link.dataset.resumeFavorite;
@@ -425,7 +439,7 @@
       }
       btn.setAttribute("aria-pressed", String(save));
       btn.title = save ? "取消战绩收藏" : "收藏战绩（有录像时一并收藏）";
-      if (result.warning) alert(result.warning);
+      if (result.warning) await window.evoAlert({ title: "提示", message: result.warning });
       if (result.kept) {
         if (refresh) {
           try { sessionStorage.setItem("evo-kept-video", result.kept); } catch (e) {}
@@ -433,7 +447,7 @@
       }
       if (refresh) location.reload();
     } catch (e) {
-      alert("没能保存收藏状态，请刷新后重试。");
+      await window.evoAlert({ title: "保存失败", message: "没能保存收藏状态，请刷新后重试。" });
     } finally {
       btn.removeAttribute("aria-busy");
     }

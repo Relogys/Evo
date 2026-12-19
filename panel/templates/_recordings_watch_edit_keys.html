@@ -59,8 +59,13 @@
         render();
       });
       previewBtn.addEventListener("click", function () { startPreview(0, false); });
-      clearBtn.addEventListener("click", function () {
-        if (pieces.length > 1 && !confirm("清空挑好的 " + pieces.length + " 段吗？")) return;
+      clearBtn.addEventListener("click", async function () {
+        if (pieces.length > 1 && !await window.evoConfirm({
+          title: "清空已选片段",
+          message: "清空挑好的 " + pieces.length + " 段吗？",
+          confirmText: "清空",
+          danger: true
+        })) return;
         stopPreview();
         pieces = [];
         selected = null;

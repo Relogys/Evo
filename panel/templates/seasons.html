@@ -25,7 +25,8 @@
 
 {% macro delete_form(c, next) %}
 <form method="post" action="{{ url_for('seasons.delete', stat_id=c.id) }}"
-      onsubmit='return confirm({{ ("确定删除“" ~ c.title ~ "”吗？删除后无法恢复（可以再录一次）。") | tojson }})'>
+      data-evo-confirm="{{ '确定删除“' ~ c.title ~ '”吗？删除后无法恢复（可以再录一次）。' }}"
+      data-evo-confirm-title="删除历史赛季" data-evo-confirm-ok="删除" data-evo-confirm-danger="1">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="next" value="{{ next }}">
   <button type="submit" class="btn">删除</button>

@@ -289,9 +289,17 @@
     window.addEventListener("pagehide", releaseVideo);
     // 删除：先确认；删之前先让播放器放开文件（正在播放的文件 Windows 删不掉）
     var del = document.getElementById("rec-delete");
-    del.addEventListener("submit", function (e) {
-      if (!confirm(del.dataset.confirm)) { e.preventDefault(); return; }
+    del.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var ok = await window.evoConfirm({
+        title: "删除录像",
+        message: del.dataset.confirm,
+        confirmText: "删除",
+        danger: true
+      });
+      if (!ok) return;
       releaseVideo();
+      del.submit();
     });
   })();
 </script>

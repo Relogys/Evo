@@ -444,6 +444,9 @@ a.partner-btn { max-width: 100%; text-decoration: none; }
 .choice-hint { color: var(--info-text); }
 .dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .dialog .btn:focus-visible, .dialog .btn-text:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.evo-dialog-body { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+.evo-dialog-desc { white-space: pre-line; overflow-wrap: anywhere; }
+.evo-dialog-body [hidden] { display: none; }
 
 /* 分享战绩（_share.html）：对话框比别的宽，放得下卡片预览；窗口矮时预览缩小，按钮总在里面 */
 .share-open { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; vertical-align: middle; }

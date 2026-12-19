@@ -235,7 +235,8 @@
       </form>
       {# 手动合并两个游戏账号 采用上下两行排版 避免 1280 宽窗口挤扁说明 #}
       <form method="post" action="{{ url_for('game_accounts.merge_accounts') }}" class="setting name-row setting-stack" id="merge-account-form"
-            onsubmit="return confirm('确定把选中的源账号合并到目标账号吗？战绩、段位、开箱与平台绑定将合二为一（合并前自动备份数据库）。')">
+            data-evo-confirm="确定把选中的源账号合并到目标账号吗？战绩、段位、开箱与平台绑定将合二为一（合并前自动备份数据库）。"
+            data-evo-confirm-title="合并游戏账号" data-evo-confirm-ok="确认合并" data-evo-confirm-danger="1">
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <div class="setting-name" id="merge-account-name">合并两个游戏账号</div>
@@ -620,11 +621,16 @@
       });
       // 合并进来（cloud_backup.merge）/ 整份换成这份（cloud_backup.restore）：换掉本机已有的战绩之前再确认一次
       [mergeOk, restoreOk].forEach(function (btn) {
-        btn.addEventListener("click", function () {
+        btn.addEventListener("click", async function () {
           var picked = list.querySelector("input:checked");
           if (!picked) return;
           var merging = btn.dataset.way === "merge", total = {{ total|tojson }};
-          if (!merging && total > 0 && !confirm("整份换成这份备份吗？这台电脑现在的 " + total + " 局会被换掉（换之前先另存一份）。")) return;
+          if (!merging && total > 0 && !await window.evoConfirm({
+            title: "整份替换本机数据",
+            message: "整份换成这份备份吗？这台电脑现在的 " + total + " 局会被换掉（换之前先另存一份）。",
+            confirmText: "确认替换",
+            danger: true
+          })) return;
           var parts = picked.value.split("|"), other = merging ? restoreOk : mergeOk;
           other.disabled = true;
           busy(btn, true, merging ? "正在合并…" : "正在恢复…");
@@ -750,18 +756,24 @@
       function sync() { delBtn.disabled = !select.value; }
       select.addEventListener("change", sync);
       sync();
-      delForm.addEventListener("submit", function (e) {
+      delForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        if (!select.value || delBtn.getAttribute("aria-busy") === "true") return;
         var opt = select.options[select.selectedIndex];
-        if (!select.value || !confirm("确定删除游戏账号 " + opt.dataset.name + " 的全部记录吗？\n"
+        var ok = await window.evoConfirm({
+          title: "删除游戏账号",
+          message: "确定删除游戏账号 " + opt.dataset.name + " 的全部记录吗？\n"
             + opt.dataset.games + " 局战绩（连同队友、武器）、大厅段位、历史赛季数据、开箱记录和初始包数都会删掉。\n"
             + "删除前会自动备份数据库。该账号独有的开箱凭证"
-            + {{ ('' if keep_shots else '和对局截图') | tojson }} + "删后无法恢复。")) {
-          e.preventDefault();
-          return;
-        }
+            + {{ ('' if keep_shots else '和对局截图') | tojson }} + "删后无法恢复。",
+          confirmText: "删除账号",
+          danger: true
+        });
+        if (!ok) return;
         delBtn.disabled = true;
         delBtn.setAttribute("aria-busy", "true");
         delBtn.textContent = "正在删除…";
+        delForm.submit();
       });
     }
   })();
