@@ -26,6 +26,7 @@ import modes
 import storage
 import summary_page
 from live_collect import ScreenWatcher, SummaryWatcher
+from match_start import closest_map, read_match_start
 from ocr import SMALL_CROP_PARAMS, LazyEngine, load_config
 from post_match import PostMatch, SOURCE_SUMMARY
 from screens import ScreenDetector
@@ -74,6 +75,68 @@ def config_checks():
             == ["ranked", "pubs", "wildcard", "other", "other", "other"]
             and not modes.is_ranked("wildcard") and modes.is_ranked("ranked")
             and modes.label("wildcard") == "外卡" and modes.label("随便写的") == "其他" and modes.label(None) == "—",
+    }
+
+
+def wildcard_map_suffix_checks():
+    """开局画面地图名附带模式后缀时剥离后缀再匹配 负例与精简配置保持边界。"""
+    cn = load_config("match_start.json")
+    tw = load_config("match_start.json", "zh-TW")
+    en = load_config("match_start.json", "en")
+
+    cn_cases = (
+        ("残月外卡", "残月"),
+        ("残月 外卡", "残月"),
+        ("奧林匹斯外卡", "奥林匹斯"),
+        ("风暴点外卡", "风暴点"),
+    )
+    en_base_cases = (
+        ("WORLD'S EDGE WILDCARD", "世界尽头"),
+        ("OLYMPUS WILDCARD", "奥林匹斯"),
+        ("STORM POINT WILDCARD", "风暴点"),
+        ("KINGS CANYON WILDCARD", "诸王峡谷"),
+        ("BROKEN MOON WILDCARD", "残月"),
+        ("E-DISTRICT WILDCARD", "电力区域"),
+    )
+    en_variant_cases = (
+        ("Broken Moon - Wildcard", "残月"),
+        ("E-District - WILDCARD", "电力区域"),
+        ("Olympus: Wildcard", "奥林匹斯"),
+        ("Storm Point / Wildcard", "风暴点"),
+    )
+    minimal_cfg = {"maps": cn["maps"], "map_min_similarity": cn["map_min_similarity"]}
+
+    class FakeEngine:
+        def __init__(self, texts):
+            self.texts = iter(texts)
+
+        def __call__(self, piece):
+            return type("R", (), {"txts": [next(self.texts)], "scores": [0.99]})()
+
+    r_cn = read_match_start(FakeEngine(["外卡", "残月外卡"]), fake_game.BLACK, cn)
+    r_tw = read_match_start(FakeEngine(["外卡", "殘月外卡"]), fake_game.BLACK, tw)
+    r_en = read_match_start(FakeEngine(["WILDCARD", "BROKEN MOON - WILDCARD"]), fake_game.BLACK, en)
+    r_unknown = read_match_start(FakeEngine(["外卡", "未知地图外卡"]), fake_game.BLACK, cn)
+
+    return {
+        "简中与繁中外卡后缀地图名均可匹配为规范简体地图名":
+            all(closest_map(raw, cn) == want for raw, want in cn_cases)
+            and closest_map("殘月外卡", tw) == "残月",
+        "英文六张地图拼接 WILDCARD 及大小写与分隔符变体均可匹配":
+            all(closest_map(raw, en) == want for raw, want in (*en_base_cases, *en_variant_cases)),
+        "纯模式名与未知地图附带模式后缀必须返回 None 且精简配置无 modes 键兼容":
+            closest_map("外卡", cn) is None
+            and closest_map("WILDCARD", en) is None
+            and closest_map("- WILDCARD", en) is None
+            and closest_map("未知地图外卡", cn) is None
+            and closest_map("UNKNOWN MAP WILDCARD", en) is None
+            and closest_map("残月", minimal_cfg) == "残月"
+            and closest_map("未知地图", minimal_cfg) is None,
+        "read_match_start 真实入口剥离后缀并保留 raw_map 原文":
+            r_cn == {"mode": "wildcard", "map": "残月", "raw_mode": "外卡", "raw_map": "残月外卡"}
+            and r_tw == {"mode": "wildcard", "map": "残月", "raw_mode": "外卡", "raw_map": "殘月外卡"}
+            and r_en == {"mode": "wildcard", "map": "残月", "raw_mode": "WILDCARD", "raw_map": "BROKEN MOON - WILDCARD"}
+            and r_unknown == {"mode": "wildcard", "map": None, "raw_mode": "外卡", "raw_map": "未知地图外卡"},
     }
 
 
@@ -387,8 +450,8 @@ def simplified_checks():
 
 def main():
     print("外卡（Wildcard）：简中、繁中实拍整局重放和模式口径")
-    checks = {**config_checks(), **teammate_skip_checks(), **new_mode_interface_checks(),
-              **round_boundary_checks(), **summary_mode_upgrade_checks()}
+    checks = {**config_checks(), **wildcard_map_suffix_checks(), **teammate_skip_checks(),
+              **new_mode_interface_checks(), **round_boundary_checks(), **summary_mode_upgrade_checks()}
     skipped = False
     try:
         checks.update(ordinary_summary_checks())

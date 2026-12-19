@@ -28,17 +28,31 @@ def read_text(engine, img, spec, cfg):
 
 def closest_map(text, cfg):
     """和已知地图最像的那个（相似度够高才算），返回简体的地图名。别的游戏语言的地图名单是
-    {"画面上的写法": "简体名字"}（见 game_lang.aliases），比较时不管空格和大小写。"""
-    text = text.replace(" ", "").lower()
+    {"画面上的写法": "简体名字"}（见 game_lang.aliases），比较时不管空格和大小写，并尝试剥离尾部模式名。"""
+    text = "".join(text.split()).lower()
     if not text:
         return None
     maps = game_lang.aliases(cfg["maps"])
+    if not maps:
+        return None
+    candidates = [text]
+    suffixes = sorted(
+        {"".join(name.split()).lower() for name in (cfg.get("modes") or {}) if name.strip()},
+        key=len,
+        reverse=True,
+    )
+    for suffix in suffixes:
+        if text.endswith(suffix):
+            stripped = text[:-len(suffix)].rstrip("-－—–:：/·")
+            if stripped and stripped not in candidates:  # 纯模式名剥离后为空串时跳过 避免误匹配
+                candidates.append(stripped)
 
     def similarity(shown):
-        return SequenceMatcher(None, text, shown.replace(" ", "").lower()).ratio()
+        target = "".join(shown.split()).lower()
+        return max(SequenceMatcher(None, cand, target).ratio() for cand in candidates)
 
-    best = max(maps, key=similarity)
-    return maps[best] if similarity(best) >= cfg["map_min_similarity"] else None
+    best, score = max(((shown, similarity(shown)) for shown in maps), key=lambda item: item[1])
+    return maps[best] if score >= cfg["map_min_similarity"] else None
 
 
 def read_match_start(engine, img, cfg):
