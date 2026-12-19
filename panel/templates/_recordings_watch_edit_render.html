@@ -30,6 +30,7 @@
 
       var keys = JSON.parse(panel.dataset.keys || "[]"), suggested = JSON.parse(panel.dataset.suggested || "[]");
       var maxPieces = parseInt(panel.dataset.max, 10) || 30, minLen = parseFloat(panel.dataset.min) || 0.5;
+      var isClip = panel.dataset.clip === "1";
       var store = "evo-edit:" + panel.dataset.v;
       // 复用下方事件列表里已有的事件时刻、样式和图标 SVG（不重复画图标）
       var events = Array.prototype.map.call(document.querySelectorAll(".rec-events .rec-event"), function (b) {
@@ -137,7 +138,7 @@
         zoomLabel.textContent = "第 " + n + " 段";
         zoomRange.textContent = fine(p[0]) + " – " + fine(p[1]);
         zoomLen.textContent = (p[1] - p[0]).toFixed(1) + " 秒";
-        zoomSpan.textContent = span >= dur - 0.5 ? "整局" : Math.round(span) + " 秒";
+        zoomSpan.textContent = span >= dur - 0.5 ? (isClip ? "整段" : "整局") : Math.round(span) + " 秒";
         zoomInBtn.disabled = span <= Math.max(12, (p[1] - p[0]) * 1.15);
         zoomOutBtn.disabled = span >= dur - 0.5;
         zoomPlayBtn.textContent = (preview && preview.single && preview.i === selected) ? "停止试看" : "试看这段";

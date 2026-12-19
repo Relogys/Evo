@@ -4,7 +4,7 @@
      直接切不重新压缩，起点自动吸附到关键帧（highlights.save_edit）。挑好的几段记在 sessionStorage（刷新页面不丢） #}
   <section class="rec-edit" id="rec-edit" aria-labelledby="h-edit" hidden
            data-keys="{{ edit.keyframes | tojson | forceescape }}" data-suggested="{{ edit.suggested | tojson | forceescape }}"
-           data-max="{{ edit.max_pieces }}" data-min="{{ edit.min_seconds }}" data-v="{{ item.id }}"
+           data-max="{{ edit.max_pieces }}" data-min="{{ edit.min_seconds }}" data-v="{{ item.id }}"{% if item.clip %} data-clip="1"{% endif %}
            data-action="{{ url_for('recordings.save_edit', **list_args) }}" data-token="{{ token }}">
     <div class="rec-edit-head">
       <div>

@@ -214,6 +214,29 @@
 .rec-clip-icons .ev-icon { display: block; color: var(--ev-ink, var(--ev)); }
 [data-theme="light"] .rec-clip-icons > span { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }  /* 要写在带 .ev-* 的那一层 */
 @media (prefers-reduced-motion: reduce) { .rec-clip { transition: none; } }
+.rec-merge-toggle.active { border-color: var(--p3-bg); box-shadow: 0 0 0 1px var(--p3-bg); }
+.rec-merge-toggle[hidden] { display: none; }
+.rec-clip-pick { display: none; position: absolute; top: 6px; right: 6px; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box;
+  border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.85); background: rgba(10, 11, 13, 0.65); color: #fff;
+  font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; }
+.rec-clips.merging .rec-clip-pick { display: inline-block; }
+.rec-clips.merging .rec-clip { cursor: pointer; }
+.rec-clips.merging .rec-clip.picked { border-color: var(--p3-bg); box-shadow: 0 0 0 2px var(--p3-bg); }
+.rec-clips.merging .rec-clip.picked .rec-clip-pick { border-color: var(--p3-bg); background: var(--p3-bg); color: var(--p3-fg); }
+.rec-merge-bar { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--inset);
+  display: grid; gap: 10px; }
+.rec-merge-bar[hidden] { display: none; }
+.rec-merge-summary { margin: 0; }
+.rec-merge-order { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.rec-merge-order[hidden] { display: none; }
+.rec-merge-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 8px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--card); font-size: 13px; }
+.rec-merge-chip-name { font-weight: 500; }
+.rec-merge-chip-acts { display: inline-flex; align-items: center; gap: 2px; }
+.rec-merge-error { margin: 0; font-size: 13px; }
+.rec-merge-error[hidden] { display: none; }
+.rec-merge-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.rec-merge-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .rec-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 20px; }
 /* 快速剪辑（2026-11-26，recordings_watch.html）：时间轴下方紧贴独立剪辑轨（与上方事件时间轴像素对齐，空白处拖拉选段，选中段可拖两头），
    面板里带选中段的局部放大微调条（画关键帧刻度与事件图标、大把手实时预览视频画面、键盘和点按微调）与片段列表。 */

@@ -1,0 +1,170 @@
+    // 同局多片段无损合并：点击"合并片段"进入多选模式，卡片显示序号，底部操作栏支持调序、清空与合并导出
+    (function () {
+      var section = document.getElementById("rec-clips");
+      var toggle = document.getElementById("rec-merge-toggle");
+      var bar = document.getElementById("rec-merge-bar");
+      var grid = document.getElementById("rec-clip-grid");
+      if (!section || !toggle || !bar || !grid) return;
+      var summary = document.getElementById("rec-merge-summary");
+      var orderList = document.getElementById("rec-merge-order");
+      var errEl = document.getElementById("rec-merge-error");
+      var clearBtn = document.getElementById("rec-merge-clear");
+      var cancelBtn = document.getElementById("rec-merge-cancel");
+      var submitBtn = document.getElementById("rec-merge-submit");
+      var maxMerge = parseInt(section.dataset.mergeMax, 10) || 30;
+      var merging = false, busy = false, picked = [];
+
+      toggle.hidden = false;
+
+      var itemsById = {};
+      Array.prototype.forEach.call(grid.querySelectorAll("li[data-clip-id]"), function (li) {
+        itemsById[li.dataset.clipId] = {
+          id: li.dataset.clipId,
+          name: li.dataset.clipName || "",
+          dur: parseFloat(li.dataset.clipDur) || 0,
+          card: li.querySelector(".rec-clip"),
+          badge: li.querySelector(".rec-clip-pick")
+        };
+      });
+
+      function showErr(msg) {
+        errEl.textContent = msg || "";
+        errEl.hidden = !msg;
+      }
+
+      function escapeHtml(text) {
+        return String(text).replace(/[&<>"']/g, function (ch) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+        });
+      }
+
+      function renderMerge() {
+        section.classList.toggle("merging", merging);
+        toggle.classList.toggle("active", merging);
+        toggle.setAttribute("aria-expanded", merging ? "true" : "false");
+        toggle.textContent = merging ? "退出合并" : "合并片段";
+        bar.hidden = !merging;
+        Object.keys(itemsById).forEach(function (id) {
+          var it = itemsById[id];
+          var idx = picked.indexOf(id);
+          if (it.card) {
+            it.card.classList.toggle("picked", merging && idx >= 0);
+            if (merging) it.card.setAttribute("aria-pressed", idx >= 0 ? "true" : "false");
+            else it.card.removeAttribute("aria-pressed");
+          }
+          if (it.badge) it.badge.textContent = idx >= 0 ? String(idx + 1) : "";
+        });
+        if (!merging) return;
+        var sum = picked.reduce(function (a, id) { return a + (itemsById[id] ? itemsById[id].dur : 0); }, 0);
+        if (!picked.length) summary.textContent = "点击上方片段勾选要合并的内容，至少 2 段";
+        else if (picked.length === 1) summary.textContent = "已选 1 段 · 再选 1 段即可合并";
+        else summary.textContent = "已选 " + picked.length + " 段 · 共 " + clock(sum) + "（按以下顺序无损拼接）";
+
+        orderList.hidden = !picked.length;
+        orderList.innerHTML = picked.map(function (id, i) {
+          var it = itemsById[id];
+          var n = i + 1;
+          var dis = busy ? " disabled" : "";
+          return '<li class="rec-merge-chip" data-i="' + i + '">' +
+            '<span class="rec-edit-no num" aria-hidden="true">' + n + "</span>" +
+            '<span class="rec-merge-chip-name">' + escapeHtml(it ? it.name : id) + "</span>" +
+            '<span class="rec-merge-chip-acts">' +
+            '<button type="button" class="rec-edit-icon" data-act="up" aria-label="第 ' + n + ' 段往前挪" title="往前挪"' + (i === 0 || busy ? " disabled" : "") + '>' +
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg></button>' +
+            '<button type="button" class="rec-edit-icon" data-act="down" aria-label="第 ' + n + ' 段往后挪" title="往后挪"' + (i === picked.length - 1 || busy ? " disabled" : "") + '>' +
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"></path></svg></button>' +
+            '<button type="button" class="rec-edit-icon" data-act="del" aria-label="取消选择第 ' + n + ' 段" title="移除"' + dis + '>' +
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18"></path><path d="M6 6l12 12"></path></svg></button>' +
+            "</span></li>";
+        }).join("");
+
+        clearBtn.disabled = busy || !picked.length;
+        cancelBtn.disabled = busy;
+        toggle.disabled = busy;
+        submitBtn.disabled = busy || picked.length < 2;
+        submitBtn.textContent = busy ? "正在合并…" : "合并导出";
+        if (busy) bar.setAttribute("aria-busy", "true");
+        else bar.removeAttribute("aria-busy");
+      }
+
+      function setMerging(on) {
+        if (busy) return;
+        merging = on;
+        if (!merging) { picked = []; showErr(""); }
+        renderMerge();
+        if (merging) bar.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+
+      toggle.addEventListener("click", function () { setMerging(!merging); });
+      cancelBtn.addEventListener("click", function () { setMerging(false); });
+      clearBtn.addEventListener("click", function () {
+        if (busy) return;
+        picked = [];
+        showErr("");
+        renderMerge();
+      });
+
+      grid.addEventListener("click", function (e) {
+        if (!merging) return;
+        var li = e.target.closest("li[data-clip-id]");
+        if (!li) return;
+        e.preventDefault();
+        if (busy) return;
+        var id = li.dataset.clipId;
+        var idx = picked.indexOf(id);
+        showErr("");
+        if (idx >= 0) {
+          picked.splice(idx, 1);
+        } else {
+          if (picked.length >= maxMerge) {
+            showErr("最多合并 " + maxMerge + " 段");
+            return;
+          }
+          picked.push(id);
+        }
+        renderMerge();
+      });
+
+      orderList.addEventListener("click", function (e) {
+        if (busy) return;
+        var btn = e.target.closest("button[data-act]");
+        var row = e.target.closest("li[data-i]");
+        if (!btn || !row) return;
+        var i = parseInt(row.dataset.i, 10);
+        var act = btn.dataset.act;
+        showErr("");
+        if (act === "up" && i > 0) {
+          picked.splice(i - 1, 0, picked.splice(i, 1)[0]);
+        } else if (act === "down" && i < picked.length - 1) {
+          picked.splice(i + 1, 0, picked.splice(i, 1)[0]);
+        } else if (act === "del") {
+          picked.splice(i, 1);
+        }
+        renderMerge();
+      });
+
+      submitBtn.addEventListener("click", function () {
+        if (busy || picked.length < 2) return;
+        busy = true;
+        showErr("");
+        renderMerge();
+        var body = new FormData();
+        body.append("token", section.dataset.mergeToken || "");
+        body.append("clips", JSON.stringify(picked));
+        fetch(section.dataset.mergeAction, { method: "POST", body: body, headers: { "X-Evo-Fetch": "1" } })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (data && data.ok) {
+              location.href = data.url;
+              return;
+            }
+            throw new Error((data && data.error) || "没合上");
+          })
+          .catch(function (err) {
+            busy = false;
+            showErr(err && err.message && err.message !== "Failed to fetch" ? err.message : "没合上：Evo 没有回应，再试一次");
+            renderMerge();
+          });
+      });
+    })();
+{#- 录像播放页的脚本（同局多片段合并）：多选勾选、序号微调与异步提交 /recordings/merge -#}

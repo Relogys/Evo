@@ -184,10 +184,13 @@ def edit_page_checks(client, token, base):
             data.get("ok") is True and unquote(data.get("url", "")).endswith("v=" + clip_id)
             and calls[-1] == (full, [[118, 125], [38, 45]]))
         raw = client.get(data.get("url", "/")).get_data(as_text=True)
-        out["新剪辑的播放页：写着剪好了、不会被自动删；标题'剪辑 1'、'整局的 2 段'；删除写'删除这个剪辑'；片段上没有快速剪辑"] = (
+        clip_panel = (re.findall(r'<section class="rec-edit" id="rec-edit".*?</section>', raw, re.S) or [""])[0]
+        clip_suggested = json.loads(html.unescape((re.findall(r'data-suggested="([^"]*)"', clip_panel) or ["null"])[0]))
+        out["新剪辑的播放页：写着剪好了、不会被自动删；标题'剪辑 1'、'整局的 2 段'；删除写'删除这个剪辑'；片段上也支持快速剪辑且无重复高光建议"] = (
             'role="status">剪好了：2 段接成一个视频' in raw and "不会因为硬盘超过上限被自动删掉" in raw and "· 剪辑 1" in raw
             and "整局的 <span class=\"num\">2 段</span>" in raw and "删除这个剪辑" in raw and "确定删除这个剪辑吗" in raw
-            and 'id="rec-edit"' not in raw and 'id="rec-lane"' not in raw)
+            and 'id="rec-edit"' in raw and 'id="rec-lane"' in raw and 'data-clip="1"' in clip_panel
+            and clip_suggested == [] and 'id="rec-edit-suggest"' not in clip_panel)
         highlight = make_clip(full, "击杀1", 1, 1, 28.0, 50.0, started=started)
         set_size_mib(highlight, 2)
         raw = client.get("/recordings/watch", query_string={"v": fid}).get_data(as_text=True)

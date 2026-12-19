@@ -611,21 +611,66 @@ def _last_line(err):
     return lines[-1] if lines else ""
 
 
-def save_edit(ffmpeg, video, pieces, log=print):
-    """快速剪辑：从整局录像 video 按玩家挑的几段 pieces（check_pieces）直接切、按顺序接成一个视频，存在整局旁边
-    （"整局的名字_剪辑1"，已经有了就 2、3……）。返回它的路径；不成抛 HighlightError（切了一半的删掉，整局不动）。
+def _ensure_highlight_dir(full):
+    out_dir = folder(full)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise HighlightError(f"建不了「{HIGHLIGHT_DIR}」文件夹（{e}）") from e
+    return out_dir
 
-    每段开头挪到前面最近的关键帧（和剪高光一样，最多早 keyframe_seconds 秒；页面上画的、列的已经是挪过的）。
-    先一段一段切到临时文件夹（在月份文件夹里，名字以 _剪辑_ 开头：面板只列月份文件夹里的 MP4，看不到），再按 ffmpeg 的
-    拼接列表接起来（同一个录像切的，格式都一样，直接接）。几条音轨照样带上、照写名字。旁边的 .json：highlight.kind 是
-    EDIT_KIND（不自动删）、pieces（每段在整局里从第几秒到第几秒），事件换成剪辑里的位置。整局录像没有 .json（崩了拼回来的
-    "_未完成"）也能剪，只是没有事件。"""
+
+def _next_edit_index(full):
+    # 编号扫描整局目录与 highlights 目录两处 避免与旧版剪辑重名
+    dirs = list(dict.fromkeys((full.parent, folder(full))))
+    index = 1
+    while any((d / f"{full.stem}_{EDIT_NAME}{index}.mp4").exists() for d in dirs):
+        index += 1
+    return index
+
+
+def _ffconcat_line(path):
+    escaped = Path(path).as_posix().replace("'", "'\\''")
+    return f"file '{escaped}'\n"
+
+
+def _compatible_clips(metas):
+    # 对比编码器 分辨率 编码格式 帧率与音轨数 不一致时提前拦下
+    def mismatch(values):
+        seen = [v for v in values if v is not None]
+        return len(seen) > 1 and any(v != seen[0] for v in seen[1:])
+
+    encoders = [m.get("encoder") for m in metas if isinstance(m.get("encoder"), str) and m.get("encoder")]
+    sizes = [tuple(m["size"]) if isinstance(m.get("size"), list) else m.get("size")
+             for m in metas if m.get("size") is not None]
+    codecs = [(m.get("options") or {}).get("codec") for m in metas if isinstance(m.get("options"), dict)]
+    fps_list = [(m.get("options") or {}).get("fps") for m in metas if isinstance(m.get("options"), dict)]
+    track_counts = [len((m.get("audio") or {}).get("tracks") or [])
+                    for m in metas if isinstance(m.get("audio"), dict) and "tracks" in m["audio"]]
+    if any(mismatch(vals) for vals in (encoders, sizes, codecs, fps_list, track_counts)):
+        raise HighlightError("所选片段的编码参数或分辨率不一致，无法无损合并")
+
+
+def _write_edit_output(ffmpeg, out, part, clip_meta, mapped):
+    try:
+        recorder.write_sidecar(out, clip_meta)
+        part.replace(out)
+    except OSError as e:
+        part.unlink(missing_ok=True)
+        out.with_suffix(".json").unlink(missing_ok=True)
+        raise HighlightError(f"保存剪辑文件失败（{e}）") from e
+    recorder.make_thumbnail(ffmpeg, out, min(recorder.thumbnail_time(sorted(mapped, key=lambda e: e["t"]), clip_meta["duration"]),
+                                             max(0.0, clip_meta["duration"] - 0.1)))
+
+
+def save_edit(ffmpeg, video, pieces, log=print):
+    """快速剪辑：从整局录像或已有片段 video 按玩家挑的几段 pieces（check_pieces）直接切、按顺序接成一个视频，
+    存在「highlights」文件夹里（"整局的名字_剪辑1"，两处扫描已有编号自动递增）。返回它的路径；不成抛 HighlightError。"""
     video = Path(video).resolve()  # 接起来那一步在临时文件夹里运行：输出要写完整路径
     if not ffmpeg:
         raise HighlightError("找不到录像要用的组件（ffmpeg）")
     meta = read_meta(video) or {}
-    if is_clip(meta):
-        raise HighlightError("只能从整局录像里剪")
+    full = recorder.group_path(video, meta)
     duration = meta.get("duration") or recorder.mp4_duration(video)
     if not duration:
         raise HighlightError("读不出录像有多长")
@@ -634,15 +679,14 @@ def save_edit(ffmpeg, video, pieces, log=print):
     if not keys:
         raise HighlightError("读不出录像里的关键帧")
     cuts = [(snap(keys, start), end) for start, end in asked]
-    index = 1
-    while video.with_name(f"{video.stem}_{EDIT_NAME}{index}.mp4").exists():
-        index += 1
+    out_dir = _ensure_highlight_dir(full)
+    index = _next_edit_index(full)
     name = f"{EDIT_NAME}{index}"
-    out = video.with_name(f"{video.stem}_{name}.mp4")
+    out = out_dir / f"{full.stem}_{name}.mp4"
     part = out.with_name(out.name + ".part")
     titles = recorder.track_title_args((meta.get("audio") or {}).get("tracks"))
     lengths = []
-    with tempfile.TemporaryDirectory(prefix="_剪辑_", dir=video.parent, ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(prefix="_剪辑_", dir=out_dir, ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
         for i, (start, end) in enumerate(cuts, 1):
             piece = tmp / f"{i:03d}.mp4"
@@ -673,10 +717,12 @@ def save_edit(ffmpeg, video, pieces, log=print):
         mapped += [{**e, "t": round(e["t"] - start + offset, 3)} for e in events if start <= e["t"] <= end]
         gaps += [[round(max(a, start) - start + offset, 2), round(min(b, end) - start + offset, 2)]
                  for a, b in meta.get("outages") or [] if b > start and a < end]
+    src_hl = meta.get("highlight") if is_clip(meta) else None
+    of_duration = (src_hl.get("of_duration") if src_hl and isinstance(src_hl.get("of_duration"), (int, float)) else None) or duration
     clip_meta = {
         "version": 1, "video": out.name,
-        "highlight": {"of": video.name, "name": name, "kind": EDIT_KIND, "index": index,
-                      "from": round(cuts[0][0], 3), "to": round(cuts[-1][1], 3), "of_duration": duration,
+        "highlight": {"of": full.name, "of_dir": full.parent.name, "name": name, "kind": EDIT_KIND, "index": index,
+                      "from": round(cuts[0][0], 3), "to": round(cuts[-1][1], 3), "of_duration": of_duration,
                       "pieces": [[round(s, 3), round(e, 3)] for s, e in cuts]},
         "started": meta.get("started"), "ended": meta.get("ended"), "match": meta.get("match") or {},
         "first_frame": meta.get("first_frame"), "events": mapped, "outages": gaps,
@@ -684,9 +730,81 @@ def save_edit(ffmpeg, video, pieces, log=print):
         **({"black": True} if meta.get("black") else {}),
     }
     clip_meta["duration"] = round(recorder.mp4_duration(part) or at, 2)
-    recorder.write_sidecar(out, clip_meta)
-    part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一个剪辑
-    recorder.make_thumbnail(ffmpeg, out, min(recorder.thumbnail_time(sorted(mapped, key=lambda e: e["t"]), clip_meta["duration"]),
-                                             max(0.0, clip_meta["duration"] - 0.1)))
+    _write_edit_output(ffmpeg, out, part, clip_meta, mapped)
     log(f"录像：剪好了 {out.name}（{len(cuts)} 段，共 {clip_meta['duration']:.0f} 秒）")
+    return out
+
+
+def merge_clips(ffmpeg, videos, log=print):
+    """同局多片段无损合并：将同一对局的 2 至 EDIT_MAX_PIECES 段高光或剪辑按给定顺序用 ffconcat 无损拼接为一个 MP4，
+    写入 highlights 目录并保留原对局归属、多音轨标题与重映射后的事件/中断时间轴。"""
+    if not ffmpeg:
+        raise HighlightError("找不到录像要用的组件（ffmpeg）")
+    if not isinstance(videos, (list, tuple)) or len(videos) < 2:
+        raise HighlightError("至少选 2 段才能合并")
+    if len(videos) > EDIT_MAX_PIECES:
+        raise HighlightError(f"最多合并 {EDIT_MAX_PIECES} 段")
+    paths = [Path(v).resolve() for v in videos]
+    for p in paths:
+        if not p.is_file():
+            raise HighlightError(f"找不到片段（{p.name}）")
+    metas = [read_meta(p) or {} for p in paths]
+    groups = [recorder.group_path(p, m) for p, m in zip(paths, metas)]
+    full = groups[0]
+    if any(g != full for g in groups[1:]):
+        raise HighlightError("只能合并同一局的片段")
+    _compatible_clips(metas)
+    lengths = []
+    for p, m in zip(paths, metas):
+        dur = recorder.mp4_duration(p) or m.get("duration")
+        if not isinstance(dur, (int, float)) or dur <= 0:
+            raise HighlightError(f"读不出片段时长（{p.name}）")
+        lengths.append(float(dur))
+    out_dir = _ensure_highlight_dir(full)
+    index = _next_edit_index(full)
+    name = f"{EDIT_NAME}{index}"
+    out = out_dir / f"{full.stem}_{name}.mp4"
+    part = out.with_name(out.name + ".part")
+    tracks = next(((m.get("audio") or {}).get("tracks") for m in metas if (m.get("audio") or {}).get("tracks")), None)
+    titles = recorder.track_title_args(tracks)
+    with tempfile.TemporaryDirectory(prefix="_合并_", dir=out_dir, ignore_cleanup_errors=True) as tmp:
+        tmp = Path(tmp)
+        (tmp / "list.txt").write_text("ffconcat version 1.0\n" + "".join(_ffconcat_line(p) for p in paths), encoding="utf-8")
+        code, err = recorder.run_ffmpeg(ffmpeg, [
+            "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", "-map", "0", "-c", "copy", *titles,
+            "-movflags", "+faststart", "-f", "mp4", str(part)], timeout=600, cwd=tmp)
+        if code != 0 or not part.exists() or part.stat().st_size == 0:
+            part.unlink(missing_ok=True)
+            raise HighlightError(f"合并片段时 ffmpeg 出错，请确认所选片段编码参数一致（{_last_line(err) or code}）")
+    mapped, gaps, piece_ranges, at = [], [], [], 0.0
+    for m, length in zip(metas, lengths):
+        events = sorted((e for e in m.get("events") or [] if isinstance(e.get("t"), (int, float))), key=lambda e: e["t"])
+        mapped += [{**e, "t": round(e["t"] + at, 3)} for e in events]
+        for gap in m.get("outages") or []:
+            if isinstance(gap, (list, tuple)) and len(gap) == 2 and all(isinstance(x, (int, float)) for x in gap) and gap[1] > gap[0]:
+                gaps.append([round(gap[0] + at, 2), round(gap[1] + at, 2)])
+        piece_ranges.append([round(at, 3), round(at + length, 3)])
+        at += length
+    first_meta = metas[0]
+    of_duration = next(
+        (m["highlight"].get("of_duration") for m in metas
+         if is_clip(m) and isinstance(m["highlight"].get("of_duration"), (int, float))),
+        None,
+    ) or round(at, 2)
+    clip_meta = {
+        "version": 1, "video": out.name,
+        "highlight": {"of": full.name, "of_dir": full.parent.name, "name": name, "kind": EDIT_KIND, "index": index,
+                      "from": 0.0, "to": round(at, 3), "of_duration": of_duration,
+                      "pieces": piece_ranges, "merged": [p.name for p in paths]},
+        "started": next((m.get("started") for m in metas if m.get("started")), None),
+        "ended": next((m.get("ended") for m in metas if m.get("ended")), None),
+        "match": next((m.get("match") for m in metas if isinstance(m.get("match"), dict) and m.get("match")), None) or {},
+        "first_frame": next((m.get("first_frame") for m in metas if isinstance(m.get("first_frame"), (int, float))), None),
+        "events": mapped, "outages": gaps,
+        **{k: first_meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
+        **({"black": True} if any(m.get("black") for m in metas) else {}),
+    }
+    clip_meta["duration"] = round(recorder.mp4_duration(part) or at, 2)
+    _write_edit_output(ffmpeg, out, part, clip_meta, mapped)
+    log(f"录像：合并好了 {out.name}（{len(paths)} 段，共 {clip_meta['duration']:.0f} 秒）")
     return out

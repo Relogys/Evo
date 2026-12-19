@@ -1,9 +1,14 @@
   {% if clips or can_save %}
-  <section class="rec-clips" aria-labelledby="h-clips">
+  {% set can_merge = clips | length >= 2 %}
+  <section class="rec-clips" id="rec-clips" aria-labelledby="h-clips"{% if can_merge %}
+           data-merge-action="{{ url_for('recordings.merge_clips', **list_args) }}" data-merge-token="{{ token }}" data-merge-max="{{ merge_max }}"{% endif %}>
     <div class="rec-clips-head">
       <h3 id="h-clips">{{ '高光和剪辑' if clips | selectattr('clip.edit') | list else '高光片段' }}{% if clips %} <span class="num muted">{{ clips | length }}</span>{% endif %}</h3>
       {% if clips %}<span class="note">共 <span class="num">{{ clip_total }}</span> · <span class="num">{{ clip_size }}</span></span>{% endif %}
       <div class="rec-clips-actions">
+        {% if can_merge %}
+        <button type="button" class="btn rec-merge-toggle" id="rec-merge-toggle" aria-expanded="false" aria-controls="rec-merge-bar" hidden>合并片段</button>
+        {% endif %}
         {% if item.clip and full_id %}<a class="btn" href="{{ url_for('recordings.watch', v=full_id, **list_args) }}">看整局</a>{% endif %}
         {% if can_save %}
         <form method="post" action="{{ url_for('recordings.save_clips') }}" id="rec-save-clips">
@@ -17,13 +22,14 @@
     </div>
     {% if clip_note %}<p class="rec-clip-note {{ 'update-error' if clip_note.error else 'rec-saved' }}" role="{{ 'alert' if clip_note.error else 'status' }}">{{ clip_note.text }}</p>{% endif %}
     {% if clips %}
-    <ul class="rec-clip-grid" role="list">
+    <ul class="rec-clip-grid" id="rec-clip-grid" role="list">
       {% for c in clips %}{% set now = c.id == item.id %}
-      <li>
+      <li data-clip-id="{{ c.id }}" data-clip-name="{{ c.clip.name }}" data-clip-dur="{{ c.duration }}">
         <a class="rec-clip{{ ' current' if now }}" href="{{ url_for('recordings.watch', v=c.id, **list_args) }}"{% if now %} aria-current="page"{% endif %}>
           <span class="rec-clip-thumb">
             <img src="{{ url_for('recordings.thumb', v=c.id) }}" alt="" width="240" height="135" loading="lazy" onerror="this.classList.add('missing')">
             <span class="rec-duration num">{{ c.clock }}</span>
+            {% if can_merge %}<span class="rec-clip-pick num" aria-hidden="true"></span>{% endif %}
             {% if now %}<span class="rec-tag rec-clip-now">正在放</span>{% endif %}
           </span>
           <span class="rec-clip-body">
@@ -36,6 +42,23 @@
       </li>
       {% endfor %}
     </ul>
+    {% if can_merge %}
+    <div class="rec-merge-bar" id="rec-merge-bar" hidden>
+      <div class="rec-merge-head">
+        <p class="note rec-merge-summary" id="rec-merge-summary" aria-live="polite">点击上方片段勾选要合并的内容，至少 2 段</p>
+      </div>
+      <ol class="rec-merge-order" id="rec-merge-order" aria-label="合并顺序" hidden></ol>
+      <p class="update-error rec-merge-error" id="rec-merge-error" role="alert" hidden></p>
+      <div class="rec-merge-foot">
+        <span class="note">无损拼接，不重新编码，原片段保持不变</span>
+        <div class="rec-merge-actions">
+          <button type="button" class="btn-text" id="rec-merge-clear" disabled>清空选择</button>
+          <button type="button" class="btn-text" id="rec-merge-cancel">取消</button>
+          <button type="button" class="btn btn-primary" id="rec-merge-submit" disabled>合并导出</button>
+        </div>
+      </div>
+    </div>
+    {% endif %}
     {% elif not item.clip %}
     <p class="note rec-no-clips">还没有保存高光</p>
     {% endif %}

@@ -1039,18 +1039,21 @@ def watch():
                            can_save=not item["clip"] and not item["unfinished"] and bool(item["events"]),
                            saved_auto=any(not c["clip"]["edit"] for c in clips),
                            edit=edit_view(video, item),
+                           merge_max=highlights.EDIT_MAX_PIECES,
                            clip_note=note if isinstance(note, dict) else None)
 
 
 def edit_view(video, item):
-    """播放页"快速剪辑"要的（2026-11-26）：只在整局录像上有。关键帧（直接读 MP4 的索引，不到 0.1 秒；读不出是空的，页面就不挪，
-    导出时照样挪）、"把高光都加进来"按设置页现在勾的事件算的几段（和保存高光一样）、最多几段、每段至少多长。"""
-    if item["clip"] or not item["duration"]:
+    """播放页"快速剪辑"要的（整局录像、高光片段与已保存剪辑均支持）：关键帧（直接读 MP4 的索引，不到 0.1 秒；读不出是空的，
+    页面就不挪，导出时照样挪）、整局录像的"把高光都加进来"建议区间（片段返回空列表）、最多几段、每段至少多长。"""
+    if not item["duration"]:
         return None
     keys = highlights.keyframe_times(video) or []
-    meta = highlights.read_meta(video) or {}
-    events = sorted((e for e in meta.get("events") or [] if isinstance(e.get("t"), (int, float))), key=lambda e: e["t"])
-    picks = highlights.plan(events, item["duration"], highlights.choices(app_settings.load()), keys or None)
+    picks = []
+    if not item["clip"]:
+        meta = highlights.read_meta(video) or {}
+        events = sorted((e for e in meta.get("events") or [] if isinstance(e.get("t"), (int, float))), key=lambda e: e["t"])
+        picks = highlights.plan(events, item["duration"], highlights.choices(app_settings.load()), keys or None)
     return {"keyframes": [round(k, 6) for k in keys], "suggested": [[round(p["start"], 3), round(p["end"], 3)] for p in picks],
             "max_pieces": highlights.EDIT_MAX_PIECES, "min_seconds": highlights.EDIT_MIN_SECONDS}
 
@@ -1098,6 +1101,38 @@ def save_edit():
     seconds = recorder.mp4_duration(out) or 0
     count = len(pieces)
     session[CLIP_NOTE_KEY] = {"text": f"剪好了：{count} 段接成一个视频（{clock(seconds)}，{size_text(out.stat().st_size)}）。"
+                                      "剪辑的不会因为硬盘超过上限被自动删掉", "error": False}
+    return jsonify({"ok": True, "url": url_for("recordings.watch", v=f"{out.parent.name}/{out.stem}", **list_args())})
+
+
+@bp.post("/recordings/merge")
+def merge_clips():
+    """同局多片段无损合并：页面用脚本提交 clips（JSON：["highlights/xxx", …]，按玩家排的先后），
+    返回与 /recordings/edit 一致的 JSON 结构。"""
+    raw = request.form.get("clips")
+    if raw is not None:
+        try:
+            rids = json.loads(raw)
+        except ValueError:
+            rids = None
+    else:
+        rids = request.form.getlist("v")
+    if not isinstance(rids, list) or not all(isinstance(x, str) for x in rids) or len(rids) < 2:
+        return jsonify({"ok": False, "error": "没合上：至少选 2 段才能合并"}), 400
+    if len(rids) > highlights.EDIT_MAX_PIECES:
+        return jsonify({"ok": False, "error": f"没合上：最多合并 {highlights.EDIT_MAX_PIECES} 段"}), 400
+    paths = []
+    for rid in rids:
+        path = resolve(rid)
+        if path is None or not _recording_visible(path):
+            return jsonify({"ok": False, "error": "找不到所选的录像片段（可能已经删掉了）"}), 404
+        paths.append(path)
+    try:
+        out = highlights.merge_clips(_ffmpeg(), paths, log=lambda line: None)
+    except highlights.HighlightError as e:
+        return jsonify({"ok": False, "error": f"没合上：{e}"}), 400
+    seconds = recorder.mp4_duration(out) or 0
+    session[CLIP_NOTE_KEY] = {"text": f"合并好了：{len(paths)} 段接成一个视频（{clock(seconds)}，{size_text(out.stat().st_size)}）。"
                                       "剪辑的不会因为硬盘超过上限被自动删掉", "error": False}
     return jsonify({"ok": True, "url": url_for("recordings.watch", v=f"{out.parent.name}/{out.stem}", **list_args())})
 
