@@ -180,24 +180,25 @@ class GameCamera:
         return value if value in CHOICES else DEFAULT
 
     def _apply_choice(self):
-        """记录中途设置页改了截屏方式：换过去，写一行日志。"""
+        """记录中途设置页改了截屏方式：换过去，写一行日志；返回本轮是否发生了模式切换。"""
         want = self._ask()
         if want == self.want:
-            return
+            return False
         self.want = want
         if want == SCREEN:
             self._close_wgc()
             self._open_screen()
             self.log(f"截屏：设置页改成了\"截整个屏幕\"，换成截整个主显示器（{self.screen_method}）")
-            return
+            return True
         if self.unsupported:
             self.log(f"截屏：设置页改成了\"只抓 Apex 的窗口\"，但 {self.unsupported}，照旧截整个主显示器")
-            return
+            return True
         self.blocked, self.failures = None, 0  # 玩家自己选的：这次记录里出过错、退回过也再试
         self.log("截屏：设置页改成了\"只抓 Apex 的窗口\"")
         self._find()
         if self.wgc is None and not self.failures:
             self.log("截屏：还没找到 Apex 的窗口，先照旧截整个主显示器，过几秒再找")
+        return True
 
     # ---------- 现在用的是哪种 ----------
 
@@ -319,19 +320,20 @@ class GameCamera:
         now = self.clock()
         if now >= self.next_check:
             self.next_check = now + self.CHECK_SECONDS
-            self._apply_choice()
-            if self.want == WINDOW:
+            if not self._apply_choice() and self.want == WINDOW:  # 刚切到 WINDOW 时 _apply_choice 已查过一次窗口
                 self._find()
         if self.wgc is not None:
             try:
                 frame = self.wgc.grab(new_frame_only=True)
             except WindowGone:
                 self._close_wgc()
+                failures_before = self.failures
                 self._find()
                 if self.wgc is not None:  # 换了个窗口：下一张再截
                     return None
-                self._open_screen()
-                self.log(f"截屏：Apex 的窗口没了，先截整个主显示器（{self.screen_method}），过几秒再找")
+                if self.failures == failures_before:  # 仅未找到窗口或找窗异常时写退回日志 建连失败已由 _failed 写明
+                    self._open_screen()
+                    self.log(f"截屏：Apex 的窗口没了，先截整个主显示器（{self.screen_method}），过几秒再找")
             except Exception as e:  # noqa: BLE001 显卡重置等：退回截整个屏幕
                 self._failed(f"出错（{type(e).__name__}: {e}）")
             else:

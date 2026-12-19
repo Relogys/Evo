@@ -713,9 +713,195 @@ def wgc_tuning_contract_checks():
     return out
 
 
+def switch_single_find_contract_checks():
+    """契约测试：SCREEN 切 WINDOW 同轮只查一次窗口且只建连一次，瞬时失败保留 3 次间隔（10 秒）容错。"""
+    out = {}
+
+    def open_screen_stub(log, restart):
+        return FakeScreen(), {"截法": "dxcam"}
+
+    # 路径一：切到 WINDOW 时 open_window 瞬时失败
+    logs, clock = [], Clock()
+    want = [wgc_capture.SCREEN]
+    find_calls, open_calls = [], []
+
+    def find_window_fail():
+        find_calls.append(clock())
+        return 111
+
+    def open_window_fail(hwnd):
+        open_calls.append((clock(), hwnd))
+        raise OSError("测试：WGC 瞬时建连失败")
+
+    cam = wgc_capture.GameCamera(
+        logs.append,
+        prefer=lambda: want[0],
+        find_window=find_window_fail,
+        in_front=lambda: True,
+        clock=clock,
+        build=26200,
+        open_window=open_window_fail,
+        open_screen=open_screen_stub,
+    )
+    want[0] = wgc_capture.WINDOW
+    tick(cam, clock, seconds=wgc_capture.GameCamera.CHECK_SECONDS)  # t=1005.0 第 1 次检查
+    first_snap = (
+        len(find_calls),
+        len(open_calls),
+        cam.failures,
+        cam.blocked,
+        cam.method,
+        sum("建不起来" in line for line in logs),
+    )
+    tick(cam, clock, seconds=wgc_capture.GameCamera.CHECK_SECONDS)  # t=1010.0 第 2 次检查
+    second_snap = (len(find_calls), len(open_calls), cam.failures, cam.blocked)
+    tick(cam, clock, seconds=wgc_capture.GameCamera.CHECK_SECONDS)  # t=1015.0 第 3 次检查
+    third_snap = (len(find_calls), len(open_calls), cam.failures, cam.blocked is not None, logs[-1])
+    out[f"契约：SCREEN 切 WINDOW 遇瞬时建连失败，单轮仅查窗建连 1 次，满 3 次间隔（10 秒）才停用（{first_snap} / {second_snap}）"] = (
+        first_snap == (1, 1, 1, None, "dxcam", 1)
+        and second_snap == (2, 2, 2, None)
+        and third_snap[:4] == (3, 3, 3, True)
+        and "这次记录不再用只抓窗口" in third_snap[4]
+        and open_calls[-1][0] - open_calls[0][0] == wgc_capture.GameCamera.CHECK_SECONDS * 2
+    )
+
+    # 路径二：切到 WINDOW 时 open_window 正常成功
+    logs, clock = [], Clock()
+    want = [wgc_capture.SCREEN]
+    find_calls, open_calls = [], []
+
+    def find_window_ok():
+        find_calls.append(clock())
+        return 222
+
+    def open_window_ok(hwnd):
+        open_calls.append((clock(), hwnd))
+        return FakeWindowCamera(hwnd, [GOOD])
+
+    cam = wgc_capture.GameCamera(
+        logs.append,
+        prefer=lambda: want[0],
+        find_window=find_window_ok,
+        in_front=lambda: True,
+        clock=clock,
+        build=26200,
+        open_window=open_window_ok,
+        open_screen=open_screen_stub,
+    )
+    want[0] = wgc_capture.WINDOW
+    tick(cam, clock, seconds=wgc_capture.GameCamera.CHECK_SECONDS)
+    out[f"契约：SCREEN 切 WINDOW 正常建连时，单轮仅枚举窗口 1 次且建连 1 次（find={len(find_calls)} open={len(open_calls)}）"] = (
+        len(find_calls) == 1
+        and len(open_calls) == 1
+        and cam.method == "wgc"
+        and cam.hwnd == 222
+        and cam.failures == 0
+        and cam.blocked is None
+    )
+    return out
+
+
+def window_gone_log_contract_checks():
+    """契约测试：WindowGone 后找到窗口但重连失败不输出窗口没了矛盾日志，窗口真消失时照旧输出。"""
+    out = {}
+
+    def open_screen_stub(log, restart):
+        return FakeScreen(), {"截法": "dxcam"}
+
+    # 路径一：WindowGone 后找到窗口但重连失败（未触顶）
+    logs, clock = [], Clock()
+    attempts = [0]
+
+    def open_once_then_fail(hwnd):
+        attempts[0] += 1
+        if attempts[0] == 1:
+            return FakeWindowCamera(hwnd, [GOOD, "gone"])
+        raise OSError("测试：WindowGone 重连失败")
+
+    cam = wgc_capture.GameCamera(
+        logs.append,
+        prefer=lambda: wgc_capture.WINDOW,
+        find_window=lambda: 111,
+        in_front=lambda: True,
+        clock=clock,
+        build=26200,
+        open_window=open_once_then_fail,
+        open_screen=open_screen_stub,
+    )
+    tick(cam, clock)
+    logs_before = len(logs)
+    got_retry = tick(cam, clock)
+    retry_logs = logs[logs_before:]
+    out[f"契约：WindowGone 后重连失败（未触顶）仅由 _failed 记录原因，不输出窗口没了矛盾日志（{retry_logs}）"] = (
+        got_retry is DARK
+        and cam.method == "dxcam"
+        and cam.failures == 1
+        and cam.blocked is None
+        and len(retry_logs) == 1
+        and "建不起来" in retry_logs[0]
+        and all("Apex 的窗口没了" not in line and "过几秒再找" not in line for line in retry_logs)
+    )
+
+    # 路径二：WindowGone 后重连失败并触达 MAX_FAILURES 永久停用 WGC
+    logs, clock = [], Clock()
+    seq = [
+        lambda hwnd: FakeWindowCamera(hwnd, ["error"]),
+        lambda hwnd: FakeWindowCamera(hwnd, ["error"]),
+        lambda hwnd: FakeWindowCamera(hwnd, [GOOD, "gone"]),
+        lambda hwnd: (_ for _ in ()).throw(OSError("测试：WindowGone 重连触顶")),
+    ]
+
+    cam = wgc_capture.GameCamera(
+        logs.append,
+        prefer=lambda: wgc_capture.WINDOW,
+        find_window=lambda: 111,
+        in_front=lambda: True,
+        clock=clock,
+        build=26200,
+        open_window=lambda hwnd: seq.pop(0)(hwnd),
+        open_screen=open_screen_stub,
+    )
+    tick(cam, clock)  # failures -> 1
+    tick(cam, clock, seconds=wgc_capture.GameCamera.CHECK_SECONDS)  # failures -> 2
+    tick(cam, clock, seconds=wgc_capture.GameCamera.CHECK_SECONDS)  # 重建成功并抓到 GOOD
+    logs_before = len(logs)
+    got_blocked = tick(cam, clock)  # 触发 WindowGone 后重连失败 -> failures == 3 且 blocked 置位
+    blocked_logs = logs[logs_before:]
+    out[f"契约：WindowGone 后重连失败触达 MAX_FAILURES 停用时，不输出过几秒再找矛盾日志（{blocked_logs}）"] = (
+        got_blocked is DARK
+        and cam.method == "dxcam"
+        and cam.failures == wgc_capture.GameCamera.MAX_FAILURES
+        and cam.blocked is not None
+        and len(blocked_logs) == 1
+        and "这次记录不再用只抓窗口" in blocked_logs[0]
+        and all("Apex 的窗口没了" not in line and "过几秒再找" not in line for line in blocked_logs)
+    )
+
+    # 路径三：WindowGone 后窗口真的消失（find_window 返回 None）
+    window = [111]
+    cam, logs, clock, _ = make(window, frames=[GOOD, "gone"])
+    tick(cam, clock)
+    window[0] = None
+    logs_before = len(logs)
+    got_gone = tick(cam, clock)
+    gone_logs = logs[logs_before:]
+    out[f"契约：WindowGone 后窗口确实消失时，仍正常退回全屏并输出窗口没了日志（{gone_logs}）"] = (
+        got_gone is DARK
+        and cam.method == "dxcam"
+        and cam.failures == 0
+        and cam.blocked is None
+        and len(gone_logs) == 1
+        and "Apex 的窗口没了" in gone_logs[0]
+        and "过几秒再找" in gone_logs[0]
+    )
+    return out
+
+
 def main():
     print("截屏方式（wgc_capture.py）：默认截整个屏幕、可选只抓窗口；只抓窗口什么时候退回；很久没看到游戏时重建截屏对象")
-    checks = {**module_split_checks(), **rules_checks(), **wgc_tuning_contract_checks(), **choice_checks(), **panel_checks(), **camera_checks(), **screen_error_checks(),
+    checks = {**module_split_checks(), **rules_checks(), **wgc_tuning_contract_checks(),
+              **switch_single_find_contract_checks(), **window_gone_log_contract_checks(),
+              **choice_checks(), **panel_checks(), **camera_checks(), **screen_error_checks(),
               **no_game_checks(),
               **slow_frame_checks(), **dxcam_log_checks(),
               **collect_threads_checks(), **real_checks()}
