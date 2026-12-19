@@ -9,7 +9,9 @@ import os
 import shutil
 import sqlite3
 import sys
+import tempfile
 import time
+import uuid
 from pathlib import Path
 
 import account_store
@@ -141,7 +143,7 @@ def check_target(chosen, current, exe_dir, *, inside_fn=inside, writable_fn=writ
     if not paths.local_absolute(target):
         out["problem"] = "请写成完整的路径，比如 D:\\Games（\\\\?\\、\\\\.\\ 开头的和相对路径不行）"
         return out
-    _, size = collect_files(current)
+    files, size = collect_files(current)
     out["size_mb"] = round(size / 2**20)
     if target.resolve() == current.resolve():
         out["problem"] = "数据已经在这里了"
@@ -154,6 +156,10 @@ def check_target(chosen, current, exe_dir, *, inside_fn=inside, writable_fn=writ
     existing = describe_data(target)
     if existing is not None:
         out["existing"] = existing  # 不合并、不覆盖：让用户选"改用那份"或者取消
+        return out
+    conflict = _first_conflict(target, files)
+    if conflict is not None:
+        out["problem"] = f"目标文件夹里已有同名文件（{conflict}），为避免覆盖请换一个位置"
         return out
     try:
         free = shutil.disk_usage(existing_ancestor(target)).free
@@ -179,29 +185,72 @@ def topmost_missing(path):
     return top
 
 
-def copy_file(src, dest, done, total, progress):
-    with open(src, "rb") as fin, open(dest, "wb") as fout:
-        while True:
-            chunk = fin.read(CHUNK)
-            if not chunk:
-                break
-            fout.write(chunk)
-            done += len(chunk)
-            if progress:
-                progress(done, total)
+def copy_file(src, dest, done, total, progress, *, on_create=None):
+    with open(src, "rb") as fin:
+        with open(dest, "xb") as fout:  # 独占新建 防止覆盖目标已有文件并在源文件打开失败时不触碰目标
+            if on_create:
+                on_create()
+            while True:
+                chunk = fin.read(CHUNK)
+                if not chunk:
+                    break
+                fout.write(chunk)
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
     shutil.copystat(src, dest)
     return done
 
 
-def backup_db(src, dest):
+def _publish_exclusive(stage_db, dest, *, on_create=None):
+    """把暂存库独占发布到目标路径 仅在确认由本次创建后触发 on_create"""
+    try:
+        os.link(stage_db, dest)
+    except FileExistsError:
+        raise
+    except OSError:
+        with open(stage_db, "rb") as fin:
+            with open(dest, "xb") as fout:
+                if on_create:
+                    on_create()
+                while True:
+                    chunk = fin.read(CHUNK)
+                    if not chunk:
+                        break
+                    fout.write(chunk)
+    else:
+        if on_create:
+            on_create()
+
+
+def backup_db(src, dest, *, exclusive=False, on_create=None):
     """数据库用 SQLite 自己的备份功能复制：就算面板这时正在读，复制出来的也是完整的一份。"""
+    dest = Path(dest)
     source = sqlite3.connect(src)
     try:
-        copy = sqlite3.connect(dest)
-        try:
-            source.backup(copy)
-        finally:
-            copy.close()
+        if exclusive:
+            # 在独占暂存目录内执行热备 避免在目标路径旁生成难以归属的 SQLite 伴生文件
+            stage_dir = Path(tempfile.mkdtemp(prefix=f".{dest.name}.", dir=dest.parent))
+            try:
+                stage_db = stage_dir / dest.name
+                copy = sqlite3.connect(stage_db)
+                try:
+                    source.backup(copy)
+                    copy.execute("PRAGMA journal_mode=DELETE")
+                finally:
+                    copy.close()
+                for suffix in SQLITE_TEMP:
+                    if _path_exists(dest.with_name(dest.stem + suffix)):
+                        raise FileExistsError(f"目标已存在 SQLite 伴生文件：{dest.stem + suffix}")
+                _publish_exclusive(stage_db, dest, on_create=on_create)
+            finally:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+        else:
+            copy = sqlite3.connect(dest)
+            try:
+                source.backup(copy)
+            finally:
+                copy.close()
     finally:
         source.close()
     storage_mod = sys.modules.get("storage")
@@ -249,57 +298,183 @@ def verify_moved(src, target, files, *, games_fn=games_count):
             raise MoveError(f"核对时发现文件大小对不上：{rel}")
 
 
-def move_files(src, target, progress=None, on_verify=None, *, verify_fn=verify_moved):
+def _path_exists(path):
+    try:
+        return path.exists() or path.is_symlink()
+    except OSError:
+        return False
+
+
+def _first_conflict(target, files):
+    """检查目标目录中是否已有与待搬文件同路径的条目 有则返回首个冲突相对路径"""
+    target = Path(target)
+    if not target.exists():
+        return None
+    for rel in files:
+        dest = target / rel
+        if _path_exists(dest):
+            return rel
+        if _is_evo_db(rel):
+            for suffix in SQLITE_TEMP:
+                companion = dest.with_name(dest.stem + suffix)
+                if _path_exists(companion):
+                    return companion.relative_to(target)
+        cur = dest.parent
+        while cur != target and cur.parent != cur:
+            if _path_exists(cur) and not cur.is_dir():
+                return cur.relative_to(target)
+            cur = cur.parent
+    return None
+
+
+def _mkdir_tracked(folder, stop_at, created_dirs):
+    """递归建目录并记录本次新建路径 失败清理时只删新建空目录"""
+    missing = []
+    cur = Path(folder)
+    stop = Path(stop_at) if stop_at is not None else None
+    while cur != stop and cur.parent != cur and not cur.exists():
+        missing.append(cur)
+        cur = cur.parent
+    for d in reversed(missing):
+        try:
+            d.mkdir()
+        except FileExistsError:
+            if not d.is_dir():
+                raise
+        else:
+            created_dirs.append(d)
+    if not Path(folder).is_dir():
+        raise NotADirectoryError(f"路径已存在且不是文件夹：{folder}")
+
+
+def cleanup_target(target, *, copied=(), created_dirs=()):
+    """清理本次搬迁确认在 target 中写入的副本与新建空目录。"""
+    target = Path(target)
+    for rel in copied:
+        dest = target / rel
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for folder in reversed(created_dirs):
+        try:
+            Path(folder).rmdir()
+        except OSError:
+            pass
+
+
+def move_files(src, target, progress=None, on_verify=None, *, verify_fn=verify_moved, cleanup=None):
     """把 src 里要搬的东西复制到 target 并核对，返回搬了的顶层项（名字列表，新的 Evo 打开后据此删旧的）。
     出错就删掉这次复制的、建的，抛出 MoveError。progress(已复制, 一共)：字节数。"""
     src, target = Path(src), Path(target)
     files, total = collect_files(src)
-    created = topmost_missing(target)  # 这次要新建的最上面一层文件夹（出错时连它一起删掉）；target 已经有了就是 None
-    copied = []
+    conflict = _first_conflict(target, files)
+    if conflict is not None:
+        raise MoveError(f"目标文件夹里已有同名文件（{conflict}），为避免覆盖已取消搬迁")
+    copied, created_dirs = [], []
+    if cleanup is not None:
+        cleanup.clear()
+        cleanup.update(copied=copied, created_dirs=created_dirs)
     try:
-        target.mkdir(parents=True, exist_ok=True)
+        # 逐层记录本次新建目录 避免回滚整树删除并发写入的外部文件
+        _mkdir_tracked(target, None, created_dirs)
         done = 0
         for rel in files:
             dest = target / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            if _path_exists(dest):
+                raise MoveError(f"目标文件夹里已有同名文件（{rel}），为避免覆盖已取消搬迁")
             if _is_evo_db(rel):
-                backup_db(src / rel, dest)
-                done += (src / rel).stat().st_size
-            else:
-                done = copy_file(src / rel, dest, done, total, progress)
-            copied.append(rel)
+                for suffix in SQLITE_TEMP:
+                    companion = dest.with_name(dest.stem + suffix)
+                    if _path_exists(companion):
+                        raise MoveError(f"目标文件夹里已有同名文件（{companion.relative_to(target)}），为避免覆盖已取消搬迁")
+            _mkdir_tracked(dest.parent, target, created_dirs)
+            try:
+                if _is_evo_db(rel):
+                    backup_db(src / rel, dest, exclusive=True, on_create=lambda r=rel: copied.append(r))
+                    done += (src / rel).stat().st_size
+                else:
+                    done = copy_file(src / rel, dest, done, total, progress, on_create=lambda r=rel: copied.append(r))
+            except FileExistsError as e:
+                raise MoveError(f"目标文件夹里已有同名文件（{rel}），为避免覆盖已取消搬迁") from e
             if progress:
                 progress(done, total)
         if on_verify:
             on_verify()
         verify_fn(src, target, files)
     except Exception as e:
-        if created is not None:
-            shutil.rmtree(created, ignore_errors=True)
-        else:
-            for rel in copied:
-                (target / rel).unlink(missing_ok=True)
+        cleanup_target(target, copied=copied, created_dirs=created_dirs)
         if isinstance(e, MoveError):
             raise
         raise MoveError(f"复制时出错：{e}") from e
     return sorted({rel.parts[0] for rel in files})
 
 
+_UNREADABLE = object()
+
+
+def _snapshot_file(path):
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return _UNREADABLE
+
+
+def snapshot_pointers(exe_dir, local_dir):
+    """记录程序目录与本地目录指路文件改前状态，供失败回滚恢复。"""
+    exe_pointer = Path(exe_dir) / paths.POINTER_NAME
+    local_pointer = Path(local_dir) / paths.POINTER_NAME
+    return {
+        "exe": (exe_pointer, _snapshot_file(exe_pointer)),
+        "local": (local_pointer, _snapshot_file(local_pointer)),
+    }
+
+
+def restore_pointers(snapshot):
+    """按改前快照恢复指路文件，原先不存在则删除。"""
+    if not snapshot:
+        return
+    for key in ("exe", "local"):
+        entry = snapshot.get(key)
+        if not entry:
+            continue
+        path, content = entry
+        if content is _UNREADABLE:
+            continue
+        try:
+            if content is None:
+                Path(path).unlink(missing_ok=True)
+            else:
+                write_text_atomic(path, content)
+        except OSError:
+            pass
+
+
 def write_pointers(target, exe_dir, local_dir):
     """改指路文件：Evo.exe 旁边的 data_location.txt（程序文件夹写不进去就算了），和 %LOCALAPPDATA%\\Evo 里的那份
     （数据搬回 C 盘默认位置时删掉它）。见 paths.py。"""
     exe_dir, local_dir = Path(exe_dir), Path(local_dir)
+    exe_pointer = exe_dir / paths.POINTER_NAME
+    local_pointer = local_dir / paths.POINTER_NAME
+    snapshot = snapshot_pointers(exe_dir, local_dir)
     text = f"{Path(target)}\n"
+    exe_written = False
     try:
-        (exe_dir / paths.POINTER_NAME).write_text(text, encoding="utf-8")
+        write_text_atomic(exe_pointer, text)
+        exe_written = True
     except OSError:
         pass
-    local = local_dir / paths.POINTER_NAME
-    if Path(target).resolve() == local_dir.resolve():
-        local.unlink(missing_ok=True)
-    else:
-        local_dir.mkdir(parents=True, exist_ok=True)
-        local.write_text(text, encoding="utf-8")
+    try:
+        if Path(target).resolve() == local_dir.resolve():
+            local_pointer.unlink(missing_ok=True)
+        else:
+            write_text_atomic(local_pointer, text)
+    except BaseException:
+        if exe_written:
+            restore_pointers({"exe": snapshot["exe"]})
+        raise
 
 
 def on_network(source):
@@ -398,5 +573,21 @@ def read_json(path):
         return None
 
 
+def write_text_atomic(path, text):
+    """先写同目录临时文件再原子替换，失败时清理临时文件。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def write_json(path, data):
-    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))

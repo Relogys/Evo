@@ -683,6 +683,454 @@ def program_dir_checks():
     return out
 
 
+def rollback_and_atomic_checks():
+    """原子写入、指路文件回滚、重启失败回滚与已有目录半成品清理契约。"""
+    import data_move_fs
+
+    out = {}
+
+    # 1. relaunch 失败回滚（普通搬迁 + use_existing）
+    src = make_data(fresh("rb/src/Evo Tracker Data"), games=3)
+    exe, local = fresh("rb/exe"), fresh("rb/local")
+    pre_pointer = f"{src}\n"
+    (exe / "data_location.txt").write_text(pre_pointer, encoding="utf-8")
+    (local / "data_location.txt").write_text(pre_pointer, encoding="utf-8")
+    target = ROOT / "rb" / "dst" / "Evo Tracker Data"
+    patches = as_installed(src, exe, local)
+    for p in patches:
+        p.start()
+    try:
+        calls = []
+
+        def fail_relaunch(_auto):
+            calls.append(("relaunch",))
+            raise OSError("relaunch failed")
+
+        data_move.connect(
+            game_running=lambda: False,
+            hold=lambda on: calls.append(("hold", on)),
+            quit_app=lambda: calls.append(("quit",)),
+            relaunch=fail_relaunch,
+        )
+        data_move.start(target.parent)
+        job = wait_phase(("failed", "restarting"))
+        conn = storage.connect(src / "data" / "evo.db")
+        storage.insert_match(conn, {"placement": 1, "ended_at": "2026-10-29 22:00:00"})
+        conn.close()
+        data_move.after_start(lambda _: None, src)
+        out["relaunch 失败回滚：清标记、复原两份指路文件、清理副本且后续对局不被删"] = (
+            job["phase"] == "failed"
+            and calls == [("hold", True), ("relaunch",), ("hold", False)]
+            and not (target / data_move.MARKER).exists()
+            and not target.parent.exists()
+            and (exe / "data_location.txt").read_text(encoding="utf-8") == pre_pointer
+            and (local / "data_location.txt").read_text(encoding="utf-8") == pre_pointer
+            and games_in(src) == 4
+        )
+        with data_move._lock:
+            data_move._job.clear()
+
+        existing_target = make_data(fresh("rb/existing/Evo Tracker Data"), games=7)
+        calls.clear()
+        data_move.start(existing_target.parent, use_existing=True)
+        job = wait_phase(("failed", "restarting"))
+        out["use_existing=True 且 relaunch 失败：清标记、复原指路文件但不删目标已有数据"] = (
+            job["phase"] == "failed"
+            and calls == [("hold", True), ("relaunch",), ("hold", False)]
+            and not (existing_target / data_move.MARKER).exists()
+            and games_in(existing_target) == 7
+            and (exe / "data_location.txt").read_text(encoding="utf-8") == pre_pointer
+            and (local / "data_location.txt").read_text(encoding="utf-8") == pre_pointer
+        )
+        with data_move._lock:
+            data_move._job.clear()
+    finally:
+        for p in patches:
+            p.stop()
+
+    # 2. write_pointers 第二份指路文件失败时复原第一份（有旧内容 / 原先不存在）
+    real_write_text = Path.write_text
+    exe1, local1 = fresh("rb/p1/exe"), fresh("rb/p1/local")
+    old_ptr = f"{ROOT / 'rb' / 'old_ptr'}\n"
+    new_ptr = ROOT / "rb" / "new_ptr" / "Evo Tracker Data"
+    (exe1 / "data_location.txt").write_text(old_ptr, encoding="utf-8")
+    (local1 / "data_location.txt").write_text(old_ptr, encoding="utf-8")
+
+    def fail_on_dir(fail_dir):
+        def _wrapped(self, *args, **kwargs):
+            if self.parent == fail_dir:
+                raise OSError("local pointer write failed")
+            return real_write_text(self, *args, **kwargs)
+        return _wrapped
+
+    with mock.patch.object(Path, "write_text", fail_on_dir(local1)):
+        try:
+            data_move.write_pointers(new_ptr, exe1, local1)
+            p1_failed = False
+        except OSError:
+            p1_failed = True
+    out["write_pointers 第二份失败（第一份原有内容）：第一份指路文件恢复原内容且无临时文件残留"] = (
+        p1_failed
+        and (exe1 / "data_location.txt").read_text(encoding="utf-8") == old_ptr
+        and (local1 / "data_location.txt").read_text(encoding="utf-8") == old_ptr
+        and not any(p.name.endswith(".tmp") for p in [*exe1.iterdir(), *local1.iterdir()])
+    )
+
+    exe2, local2 = fresh("rb/p2/exe"), fresh("rb/p2/local")
+    with mock.patch.object(Path, "write_text", fail_on_dir(local2)):
+        try:
+            data_move.write_pointers(new_ptr, exe2, local2)
+            p2_failed = False
+        except OSError:
+            p2_failed = True
+    out["write_pointers 第二份失败（第一份原不存在）：第一份指路文件恢复为不存在且无临时文件残留"] = (
+        p2_failed
+        and not (exe2 / "data_location.txt").exists()
+        and not (local2 / "data_location.txt").exists()
+        and not any(p.name.endswith(".tmp") for p in [*exe2.iterdir(), *local2.iterdir()])
+    )
+
+    # 3. 已有空目录中 backup_db 中途失败：清掉暂存库、伴生文件与新建空目录，check 允许重试
+    src3 = make_data(fresh("rb/copy/src/Evo Tracker Data"), games=3)
+    exe3 = fresh("rb/copy/exe")
+    existing_dir = fresh("rb/copy/dst/Evo Tracker Data")
+    (existing_dir / "keep.txt").write_text("user", encoding="utf-8")
+    real_connect = sqlite3.connect
+
+    class _FailingBackupConn(sqlite3.Connection):
+        def backup(self, target, *args, **kwargs):
+            super().backup(target, pages=1)
+            stage_path = Path(target.execute("PRAGMA database_list").fetchone()[2])
+            stage_path.with_name(stage_path.stem + ".db-wal").write_bytes(b"wal")
+            raise sqlite3.OperationalError("disk I/O error")
+
+    def fail_backup_connect(database, *args, **kwargs):
+        if Path(str(database)) == src3 / "data" / "evo.db":
+            kwargs.setdefault("factory", _FailingBackupConn)
+        return real_connect(database, *args, **kwargs)
+
+    with mock.patch.object(sqlite3, "connect", fail_backup_connect):
+        try:
+            data_move.move_files(src3, existing_dir)
+            backup_failed = False
+        except data_move.MoveError:
+            backup_failed = True
+    cleaned_after_fail = (
+        not (existing_dir / "data" / "evo.db").exists()
+        and not (existing_dir / "data" / "evo.db-wal").exists()
+        and not (existing_dir / "data").exists()
+    )
+    checked = data_move.check(existing_dir.parent, src3, exe3)
+    retry_items = data_move.move_files(src3, existing_dir) if checked["existing"] is None else []
+    out["已有目录中 backup_db 中途失败：清掉半成品 evo.db 与伴生文件，check 允许重试并成功"] = (
+        backup_failed
+        and cleaned_after_fail
+        and checked["problem"] is None
+        and checked["existing"] is None
+        and (existing_dir / "keep.txt").read_text(encoding="utf-8") == "user"
+        and "data" in retry_items
+        and games_in(existing_dir) == 3
+    )
+
+    # 4. write_json 与 write_pointers 使用同目录临时文件 + Path.replace，失败清理临时文件
+    adir = fresh("rb/atomic")
+    marker = adir / data_move.MARKER
+    marker.write_text('{"old": 1}', encoding="utf-8")
+    replace_calls = []
+
+    def fail_replace(self, dst):
+        replace_calls.append((self, Path(dst)))
+        raise OSError("replace failed")
+
+    with mock.patch.object(Path, "replace", fail_replace):
+        try:
+            data_move._write_json(marker, {"new": 2})
+            json_failed = False
+        except OSError:
+            json_failed = True
+    out["write_json 原子替换：经同目录临时文件 Path.replace，失败不破坏原文件且清理临时文件"] = (
+        json_failed
+        and len(replace_calls) == 1
+        and replace_calls[0][0].parent == adir
+        and replace_calls[0][0] != marker
+        and replace_calls[0][1] == marker
+        and marker.read_text(encoding="utf-8") == '{"old": 1}'
+        and [p.name for p in adir.iterdir()] == [data_move.MARKER]
+    )
+
+    pexe, plocal = fresh("rb/atomic_ptr/exe"), fresh("rb/atomic_ptr/local")
+    (plocal / "data_location.txt").write_text(old_ptr, encoding="utf-8")
+    ptr_replaces = []
+    real_replace = Path.replace
+
+    def fail_local_replace(self, dst):
+        dst = Path(dst)
+        ptr_replaces.append((self, dst))
+        if dst.parent == plocal:
+            raise OSError("local replace failed")
+        return real_replace(self, dst)
+
+    with mock.patch.object(Path, "replace", fail_local_replace):
+        try:
+            data_move.write_pointers(new_ptr, pexe, plocal)
+            ptr_failed = False
+        except OSError:
+            ptr_failed = True
+    out["write_pointers 原子替换：经同目录临时文件 Path.replace，失败不破坏原文件且清理临时文件"] = (
+        ptr_failed
+        and any(src_p.parent == plocal and src_p != dst_p and dst_p == plocal / "data_location.txt"
+                for src_p, dst_p in ptr_replaces)
+        and (plocal / "data_location.txt").read_text(encoding="utf-8") == old_ptr
+        and not (pexe / "data_location.txt").exists()
+        and not any(p.name.endswith(".tmp") for p in [*pexe.iterdir(), *plocal.iterdir()])
+    )
+
+    # 5. 目标目录已有同路径文件且源文件打开失败：写入前拒绝且回滚不删原有文件
+    import builtins
+
+    src4 = make_data(fresh("rb/conflict/src/Evo Tracker Data"), games=3)
+    exe4 = fresh("rb/conflict/exe")
+    conflict_dir = fresh("rb/conflict/dst/Evo Tracker Data")
+    conflict_file = conflict_dir / "settings.json"
+    conflict_file.write_text('{"keep": true}', encoding="utf-8")
+    real_open = builtins.open
+
+    def fail_src_open(file, *args, **kwargs):
+        if Path(file) == src4 / "settings.json":
+            raise PermissionError("source locked")
+        return real_open(file, *args, **kwargs)
+
+    conflict_check = data_move.check(conflict_dir.parent, src4, exe4)
+    with mock.patch.object(builtins, "open", fail_src_open):
+        try:
+            data_move.move_files(src4, conflict_dir)
+            conflict_failed = False
+        except data_move.MoveError:
+            conflict_failed = True
+    out["已有目录含同路径文件且打开源文件失败：写入前拒绝并保留目标原文件"] = (
+        conflict_check["existing"] is None
+        and conflict_check["problem"] is not None
+        and "同名文件" in conflict_check["problem"]
+        and conflict_failed
+        and conflict_file.is_file()
+        and conflict_file.read_text(encoding="utf-8") == '{"keep": true}'
+        and not (conflict_dir / "data").exists()
+    )
+
+    # 6. 复制途中出现同路径文件且打开源文件失败：回滚仅删本次新建文件，保留目标原文件
+    src5 = make_data(fresh("rb/mid_conflict/src/Evo Tracker Data"), games=3)
+    mid_dir = fresh("rb/mid_conflict/dst/Evo Tracker Data")
+    mid_file = mid_dir / "settings.json"
+    injected = []
+
+    def inject_conflict(_done, _total):
+        if not injected:
+            injected.append(True)
+            mid_file.write_text('{"pre": 1}', encoding="utf-8")
+
+    def fail_src5_open(file, *args, **kwargs):
+        if Path(file) == src5 / "settings.json":
+            raise PermissionError("source locked")
+        return real_open(file, *args, **kwargs)
+
+    with mock.patch.object(builtins, "open", fail_src5_open):
+        try:
+            data_move.move_files(src5, mid_dir, progress=inject_conflict)
+            mid_failed = False
+        except data_move.MoveError:
+            mid_failed = True
+
+    created_marks = []
+    try:
+        data_move_fs.copy_file(
+            src5 / "missing_source.json",
+            mid_file,
+            0,
+            10,
+            None,
+            on_create=lambda: created_marks.append(True),
+        )
+        copy_open_failed = False
+    except OSError:
+        copy_open_failed = True
+
+    out["复制途中目标出现同路径文件且源文件打开失败：回滚仅清本次新建文件并保留原有同路径文件"] = (
+        mid_failed
+        and bool(injected)
+        and mid_file.is_file()
+        and mid_file.read_text(encoding="utf-8") == '{"pre": 1}'
+        and not (mid_dir / "data").exists()
+        and not (mid_dir / "captures").exists()
+        and copy_open_failed
+        and not created_marks
+        and mid_file.read_text(encoding="utf-8") == '{"pre": 1}'
+    )
+
+    # 7. SQLite 目标在存在性检查后、备份打开前出现：独占创建拒绝，不覆盖也不删除原库与伴生文件
+    src6 = make_data(fresh("rb/db_race/src/Evo Tracker Data"), games=3)
+    race_dir = fresh("rb/db_race/dst/Evo Tracker Data")
+    race_db = race_dir / "data" / "evo.db"
+    race_injected = []
+
+    def connect_with_db_race(database, *args, **kwargs):
+        if Path(str(database)) == src6 / "data" / "evo.db" and not race_injected:
+            race_injected.append(True)
+            conn = real_connect(race_db)
+            try:
+                conn.execute("CREATE TABLE matches (id INTEGER PRIMARY KEY, ended_at TEXT)")
+                for i in range(5):
+                    conn.execute("INSERT INTO matches (ended_at) VALUES (?)", (f"2026-12-01 10:0{i}:00",))
+                conn.commit()
+            finally:
+                conn.close()
+        return real_connect(database, *args, **kwargs)
+
+    with mock.patch.object(sqlite3, "connect", connect_with_db_race):
+        try:
+            data_move.move_files(src6, race_dir)
+            race_db_failed = False
+        except data_move.MoveError:
+            race_db_failed = True
+
+    race_dir2 = fresh("rb/db_race2/dst/Evo Tracker Data")
+    race_db2 = race_dir2 / "data" / "evo.db"
+    race_wal2 = race_dir2 / "data" / "evo.db-wal"
+    race_injected2 = []
+
+    def connect_with_non_db_race(database, *args, **kwargs):
+        if Path(str(database)) == src6 / "data" / "evo.db" and not race_injected2:
+            race_injected2.append(True)
+            race_db2.write_bytes(b"external-owner-file")
+            race_wal2.write_bytes(b"external-owner-wal")
+        return real_connect(database, *args, **kwargs)
+
+    with mock.patch.object(sqlite3, "connect", connect_with_non_db_race):
+        try:
+            data_move.move_files(src6, race_dir2)
+            race_non_db_failed = False
+        except data_move.MoveError:
+            race_non_db_failed = True
+
+    out["SQLite 目标在存在性检查后备份打开前出现：不覆盖已有库且失败回滚不删除原文件及伴生文件"] = (
+        race_db_failed
+        and bool(race_injected)
+        and race_db.is_file()
+        and games_in(race_dir) == 5
+        and race_non_db_failed
+        and bool(race_injected2)
+        and race_db2.is_file()
+        and race_db2.read_bytes() == b"external-owner-file"
+        and race_wal2.is_file()
+        and race_wal2.read_bytes() == b"external-owner-wal"
+    )
+
+    # 8. SQLite 伴生文件在预检后出现且迁移随后失败：回滚只删本次新建库，不删外部伴生文件及其内容
+    sidecar_dir1 = fresh("rb/sidecar_race1/dst/Evo Tracker Data")
+    sidecar_wal1 = sidecar_dir1 / "data" / "evo.db-wal"
+    sidecar_journal1 = sidecar_dir1 / "data" / "evo.db-journal"
+    sidecar_shm1 = sidecar_dir1 / "data" / "evo.db-shm"
+    sidecar_injected1 = []
+
+    def connect_with_sidecar_race(database, *args, **kwargs):
+        if Path(str(database)) == src6 / "data" / "evo.db" and not sidecar_injected1:
+            sidecar_injected1.append(True)
+            sidecar_wal1.write_bytes(b"foreign-wal-v1")
+            sidecar_journal1.write_bytes(b"foreign-journal-v1")
+            sidecar_shm1.write_bytes(b"foreign-shm-v1")
+        return real_connect(database, *args, **kwargs)
+
+    with mock.patch.object(sqlite3, "connect", connect_with_sidecar_race):
+        try:
+            data_move.move_files(src6, sidecar_dir1)
+            sidecar_failed1 = False
+        except data_move.MoveError:
+            sidecar_failed1 = True
+
+    sidecar_dir2 = fresh("rb/sidecar_race2/dst/Evo Tracker Data")
+    sidecar_wal2 = sidecar_dir2 / "data" / "evo.db-wal"
+    sidecar_injected2 = []
+
+    def fail_verify_with_foreign_sidecar(_src, _target, _files):
+        sidecar_injected2.append(True)
+        sidecar_wal2.write_bytes(b"foreign-wal-after-publish")
+        raise data_move.MoveError("verify failed after publish")
+
+    with mock.patch.object(data_move, "verify", fail_verify_with_foreign_sidecar):
+        try:
+            data_move.move_files(src6, sidecar_dir2)
+            sidecar_failed2 = False
+        except data_move.MoveError:
+            sidecar_failed2 = True
+
+    out["SQLite 伴生文件在预检后出现且迁移失败：回滚不误删外部 sidecar 及其内容"] = (
+        sidecar_failed1
+        and bool(sidecar_injected1)
+        and not (sidecar_dir1 / "data" / "evo.db").exists()
+        and sidecar_wal1.is_file()
+        and sidecar_wal1.read_bytes() == b"foreign-wal-v1"
+        and sidecar_journal1.is_file()
+        and sidecar_journal1.read_bytes() == b"foreign-journal-v1"
+        and sidecar_shm1.is_file()
+        and sidecar_shm1.read_bytes() == b"foreign-shm-v1"
+        and sidecar_failed2
+        and bool(sidecar_injected2)
+        and not (sidecar_dir2 / "data" / "evo.db").exists()
+        and sidecar_wal2.is_file()
+        and sidecar_wal2.read_bytes() == b"foreign-wal-after-publish"
+    )
+
+    # 9. 目标路径初始不存在且复制期间外部写入其他文件后失败：回滚仅删本次新建文件与空目录，保留并发写入数据
+    conc_base = fresh("rb/concurrent_new")
+    conc_target = conc_base / "nested" / "Evo Tracker Data"
+    ext_parent = conc_target.parent / "external_parent.txt"
+    ext_root = conc_target / "external_root.txt"
+    ext_sub = conc_target / "data" / "external_sub.txt"
+    conc_injected = []
+
+    def inject_external_files(_done, _total):
+        if not conc_injected and (conc_target / "data").is_dir():
+            conc_injected.append(True)
+            ext_parent.write_text("keep-parent", encoding="utf-8")
+            ext_root.write_text("keep-root", encoding="utf-8")
+            ext_sub.write_text("keep-sub", encoding="utf-8")
+
+    with mock.patch.object(data_move, "verify", side_effect=data_move.MoveError("verify failed")):
+        try:
+            data_move.move_files(src6, conc_target, progress=inject_external_files)
+            conc_failed = False
+        except data_move.MoveError:
+            conc_failed = True
+
+    conc_target2 = conc_base / "nested2" / "Evo Tracker Data"
+    post_cleanup = {}
+    data_move.move_files(src6, conc_target2, cleanup=post_cleanup)
+    ext_after = conc_target2 / "external_after_copy.txt"
+    ext_after.write_text("keep-after-copy", encoding="utf-8")
+    data_move_fs.cleanup_target(conc_target2, **post_cleanup)
+
+    out["目标路径初始不存在且复制期间外部写入文件后失败：回滚仅删本次新建文件与空目录并保留外部数据"] = (
+        conc_failed
+        and bool(conc_injected)
+        and not (conc_target / "data" / "evo.db").exists()
+        and not (conc_target / "settings.json").exists()
+        and not (conc_target / "captures").exists()
+        and not (conc_target / "logs").exists()
+        and not (conc_target / "sounds").exists()
+        and not (conc_target / "packs").exists()
+        and ext_parent.is_file()
+        and ext_parent.read_text(encoding="utf-8") == "keep-parent"
+        and ext_root.is_file()
+        and ext_root.read_text(encoding="utf-8") == "keep-root"
+        and ext_sub.is_file()
+        and ext_sub.read_text(encoding="utf-8") == "keep-sub"
+        and not (conc_target2 / "data").exists()
+        and not (conc_target2 / "settings.json").exists()
+        and ext_after.is_file()
+        and ext_after.read_text(encoding="utf-8") == "keep-after-copy"
+    )
+    return out
+
+
 def module_split_checks():
     """纯拆分边界契约：data_move_fs 不回导 data_move，共享异常与核心常量一致。"""
     import ast
@@ -709,7 +1157,7 @@ def main():
     print("数据文件夹（放在哪里、搬家）")
     checks = {}
     for part in (module_split_checks, resolve_checks, pointer_checks, check_checks, path_checks, missing_drive_checks, move_checks, after_start_checks,
-                 bad_marker_checks, flow_checks, auto_checks, relaunch_checks, source_run_checks, panel_checks,
+                 bad_marker_checks, flow_checks, rollback_and_atomic_checks, auto_checks, relaunch_checks, source_run_checks, panel_checks,
                  program_dir_checks):
         checks.update(part())
     return report(checks)
