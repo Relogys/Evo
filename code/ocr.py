@@ -132,7 +132,9 @@ def crop(img, roi, cfg, anchor=None, pixel_roi=None):
     piece = cut(img, roi, base, cfg.get("anchor") if anchor is None else anchor)
     _, _, rw, rh = roi
     # 统一放大到"基准尺寸 × upscale"，不同分辨率的截图得到同样大小的小块
-    piece = cv2.resize(piece, (rw * upscale, rh * upscale), interpolation=cv2.INTER_CUBIC)
+    target = (rw * upscale, rh * upscale)
+    if piece.shape[:2] != (target[1], target[0]):
+        piece = cv2.resize(piece, target, interpolation=cv2.INTER_CUBIC)
     if cfg.get("grayscale"):
         # 转灰度：实验发现彩色（橙色）数字容易把斜杠读成 1，灰度下读得更准
         piece = cv2.cvtColor(cv2.cvtColor(piece, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
