@@ -64,8 +64,31 @@ def process_names():
     return {name for _, name in processes()}
 
 
+def _ob_test_target_running():
+    """仅 OB 专版开启且存在有效测试窗口目标时 将该目标 PID 视作运行中"""
+    try:
+        import observer_testlab
+    except ImportError:
+        return False
+    target = observer_testlab.get_active_test_target()
+    if not target:
+        return False
+    try:
+        target_pid = int(target.get("pid") or 0)
+    except (TypeError, ValueError):
+        return False
+    if target_pid <= 0:
+        return False
+    return any(int(pid) == target_pid for pid, _ in processes())
+
+
 def game_running(names=GAME_PROCESSES):
-    return bool(process_names() & {n.lower() for n in names})
+    wanted = {n.lower() for n in names}
+    if process_names() & wanted:
+        return True
+    if wanted & GAME_PROCESSES and _ob_test_target_running():
+        return True
+    return False
 
 
 if __name__ == "__main__":

@@ -77,6 +77,10 @@ import sounds
 import storage
 import system_load
 import wgc_capture
+try:
+    import observer_mode
+except ImportError:
+    observer_mode = None
 from eliminated import read_eliminated
 from game_aspect import MEMORY_NAME as ASPECT_MEMORY, AspectGuess, AspectWatcher, name as aspect_name
 from hud import Hud
@@ -1632,6 +1636,13 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
         account=_recording_account_meta,
         place=post.place,
     )
+    ob_session = None
+    if observer_mode is not None and observer_mode.is_ob_edition_enabled(recording.settings()):
+        ob_session = observer_mode.ObserverSession(
+            data_dir=recording.data_dir,
+            log=log,
+            clock=lambda: time.monotonic(),
+        )
 
     def season_languages():
         nonlocal detector
@@ -1798,6 +1809,8 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
                 live_cal.reset_probe_baseline()
                 if speed.on:
                     speed.update(None, True)
+                if ob_session is not None:
+                    ob_session.on_foreground_lost(tick, recording)
                 recording.tick_tail()
                 engine.release_if_idle()
                 usage.tick(frames, in_match.active, feed.stale, camera.label, feed.black, took=slow.finish())
@@ -1838,6 +1851,25 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
                 log(f"[{now:%H:%M:%S}] 游戏回到前台，恢复识别")
             if frame is not None:
                 frames += 1
+                if ob_session is not None and ob_session.process_frame(
+                    frame,
+                    tick,
+                    hud=hud,
+                    ocr_fn=engine,
+                    recording=recording,
+                    detector=detector,
+                    aspect=layout.game_aspect(),
+                    bars=layout.bars(),
+                ):
+                    # 此处有意为之 OB 帧早返回硬旁路个人对局、总结页、校准与 no_game 重启 保证零战绩污染
+                    last_seen, warned = tick, False
+                    engine.release_if_idle()
+                    usage.tick(frames, False, feed.stale, camera.label, feed.black, took=slow.finish())
+                    if status is not None:
+                        status["saved"] = total()
+                    emit_heartbeat(tick)
+                    time.sleep(max(0, match_interval - (time.monotonic() - tick)))
+                    continue
                 size = frame.shape[1::-1]
                 live_cal.discard_hud_frames_if_size_changed(size)
                 fitted = False
@@ -2146,6 +2178,8 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
         step("提示剩余校准步骤", live_cal.finish_match_calibration)
         step("收开箱", partial(packs.finish, now))  # 不用 lambda：后面 del 了 packs，ruff 会误报 F821
         step("放掉留着的对局截图", live_cal.discard_hud_frames)
+        if ob_session is not None:
+            step("收赛事 OB 录像", lambda: ob_session.force_finish(time.monotonic(), recording, reason="stop"))
         step("停录像、拼 MP4", recording.close)  # 最慢的一步放在战绩之后：强杀时先保战绩
         step("收占用统计", lambda: meter.finish(total(), match_id=latest_match_id))
         step("收游戏画面比例", aspect.reset)

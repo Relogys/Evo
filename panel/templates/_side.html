@@ -55,6 +55,10 @@
     <span class="dot"></span><span class="pill-text">演示数据</span>
   </div>
   {% endif %}
+  {% if ob_edition %}
+  <div class="ob-edition-badge" id="side-ob-badge">赛事 OB 专版</div>
+  {% include "_observer_bar.html" ignore missing %}
+  {% endif %}
   {# 账户块（2026-12-01 账户系统，照用户点过头的样子图；代替原来要两个以上游戏账号才有的"切换账号"下拉框）：一直都在。
      登录了：头像 + 昵称；有两个以上游戏账号时下面一行小字写正在看的游戏账号（用户定的：只写名字，不加"在看"）。
      没登录：不写"未登录"，写游戏账号（一个写它的名字，两个以上写正在看的那个，一个都没有写"账户"）。

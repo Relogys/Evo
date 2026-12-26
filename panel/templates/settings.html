@@ -13,6 +13,7 @@
 {% set rec_view = recording_settings() %}
 {% set categories = [("h-general", "常规", true), ("h-sounds", "提示音", true),
                      ("h-rec", "识别", true), ("h-video", "录像", rec_view.shown),
+                     ("h-observer", "OB 测试台", ob_edition),
                      ("h-data", "数据与隐私", true), ("h-stats", "匿名统计", true), ("h-follow", "电竞", true),
                      ("h-update", "更新", true)] %}
 <div class="settings-layout">
@@ -334,6 +335,7 @@
 
     {# 录像（_settings_recording.html、panel_recordings.py；内测中）：开关默认关，打开以后才显示画质、硬盘上限、保存位置 #}
     {% include "_settings_recording.html" %}
+    {% if ob_edition %}{% include "_settings_observer.html" ignore missing %}{% endif %}
 
     <section class="card settings-card" aria-labelledby="h-data">
       <h2 id="h-data">数据与隐私</h2>

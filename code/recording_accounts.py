@@ -114,9 +114,23 @@ def build_account_meta(account_id=None, *, identity=None, player_name=None, db_n
     return out or None
 
 
+def _is_observer_meta(meta):
+    """判断 sidecar 元数据是否为赛事 OB 录像 兼容顶层与 match 嵌套标记"""
+    if not isinstance(meta, dict):
+        return False
+    if meta.get("observer"):
+        return True
+    match_meta = meta.get("match")
+    return isinstance(match_meta, dict) and bool(match_meta.get("observer"))
+
+
+def _is_observer_item(item):
+    return isinstance(item, dict) and bool(item.get("observer"))
+
+
 def extract_sidecar_account(meta):
     """从录像 sidecar 读取脱敏账号信息 兼容 match.account 与顶层 account"""
-    if not isinstance(meta, dict):
+    if not isinstance(meta, dict) or _is_observer_meta(meta):
         return None
     match_meta = meta.get("match")
     raw = match_meta.get("account") if isinstance(match_meta, dict) else None
@@ -181,6 +195,8 @@ class AccountResolver:
 
     def resolve_item(self, item):
         """返回 account_id 或 None 与 is_foreign 标记 is_foreign 为真时向当前库隐藏"""
+        if _is_observer_item(item):
+            return None, False
         side = item.get("sidecar_account")
         match_acct = item.get("match_account")
 
@@ -244,6 +260,8 @@ class AccountResolver:
 
     def resolve_card(self, card):
         """整局卡片若主文件没归属 再检查高光片段取首个确定归属"""
+        if _is_observer_item(card):
+            return None, False
         acct_id, foreign = self.resolve_item(card)
         if acct_id is not None or foreign:
             return acct_id, foreign
@@ -319,6 +337,8 @@ def _resolve_single_video_info(video, resolver, *, match_lookup=None):
     """单文件快速归属判定，同时返回所依赖的母片路径及其读前状态，供缓存校验复用。"""
     path = Path(video)
     meta = highlights.read_meta(path)
+    if _is_observer_meta(meta):
+        return (None, False), None, None
     side = extract_sidecar_account(meta)
     parent_path = None
     parent_sig = None
@@ -357,7 +377,8 @@ def filter_cards_for_view(cards, view, *, db_name=None, only_unowned=False, isol
     unowned = []
     warm_entries = []
     for card in cards:
-        acct_id, foreign = resolver.resolve_card(card)
+        is_ob = _is_observer_item(card)
+        acct_id, foreign = (None, False) if is_ob else resolver.resolve_card(card)
         card["account_id"] = acct_id
         card["foreign_account"] = foreign
         if path_stamp is not None:
@@ -385,7 +406,7 @@ def filter_cards_for_view(cards, view, *, db_name=None, only_unowned=False, isol
         if foreign:
             continue
         visible.append(card)
-        if acct_id is None:
+        if acct_id is None and not is_ob:
             unowned.append(card)
     if path_stamp is not None and warm_entries:
         # 全部 stat 与库指纹复核留在锁外，避免阻塞高频缩略图路由且防并发认领/删片导致 TOCTOU 投毒
@@ -417,14 +438,14 @@ def filter_cards_for_view(cards, view, *, db_name=None, only_unowned=False, isol
 
     target_id = view.get("account_id")
     if target_id is not None:
-        return [c for c in visible if c["account_id"] == target_id], unowned_count, unowned_ids
+        return [c for c in visible if _is_observer_item(c) or c["account_id"] == target_id], unowned_count, unowned_ids
 
     return visible, unowned_count, unowned_ids
 
 
 def _meta_claimable(meta, resolver, db_name, target_id=None):
-    """锁内复核 sidecar 是否仍可认领 命中他号或别库标记不覆盖 无 resolver 时失败关闭"""
-    if resolver is None:
+    """锁内复核 sidecar 是否仍可认领 命中他号或别库标记或赛事 OB 录像不覆盖 无 resolver 时失败关闭"""
+    if resolver is None or _is_observer_meta(meta):
         return False
     side = extract_sidecar_account(meta)
     cur_db = Path(db_name).name if db_name else None
@@ -549,7 +570,7 @@ def reassign_account(folder, source_id, target_account, *, db_name=None, isolate
         if sidecar.is_symlink() or not sidecar.is_file():
             continue
         status, meta = _read_sidecar_strict(sidecar)
-        if status != "ok":
+        if status != "ok" or _is_observer_meta(meta):
             continue
         if not _side_owned_by_source(extract_sidecar_account(meta)):
             continue

@@ -253,6 +253,19 @@ def write_latest(today, name, digest, size, patches):
         print(f"      · {note}")
 
 
+def check_observer_edition_version(version=None, environ=None):
+    """OB 专版发版硬护栏：EVO_OB_EDITION=1 时严禁使用正式版本号发布"""
+    env = os.environ if environ is None else environ
+    if env.get("EVO_OB_EDITION") != "1":
+        return
+    ver = APP_VERSION if version is None else version
+    if not update_check.is_test_version(ver):
+        raise Stop(
+            f"禁止用正式版本号 {ver} 发布赛事 OB 专版（EVO_OB_EDITION=1）："
+            "请改用测试版本号（如 0.8.9b1）防止误发进正式版自动更新通道"
+        )
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="做发布用的压缩包（打包、自检、压缩、算 SHA-256）")
@@ -260,6 +273,7 @@ def main():
     args = parser.parse_args()
 
     try:
+        check_observer_edition_version()
         step(1, "更新贡献者名单和 CHANGELOG.md，检查代码是否都已提交")
         testing = update_check.is_test_version(APP_VERSION)
         contrib_changed = update_contributors(args.allow_dirty)
@@ -294,7 +308,7 @@ def main():
         run_tests()
 
         step(3, "打包（build.py）")
-        subprocess.run([sys.executable, "tools/build.py"], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "tools/build.py"], cwd=ROOT, env=os.environ.copy(), check=True)
         if (APP / "data_location.txt").exists():
             raise Stop("dist/Evo 里有 data_location.txt，别人的数据会被指到你电脑上的文件夹，不能发布")
         if with_installer and REGISTER_STUB:

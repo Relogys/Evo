@@ -163,10 +163,29 @@ def add_obs():
     print(f"录像用的内置 OBS {version}：{size / 1024 ** 2:.0f} MB（不带 config）")
 
 
+def check_observer_edition_version(version=None, environ=None):
+    """OB 专版硬护栏：EVO_OB_EDITION=1 时严禁使用正式版本号构建 防止误发进正式版更新通道"""
+    env = os.environ if environ is None else environ
+    if env.get("EVO_OB_EDITION") != "1":
+        return
+    ver = APP_VERSION if version is None else version
+    if not update_check.is_test_version(ver):
+        raise SystemExit(
+            f"禁止用正式版本号 {ver} 构建赛事 OB 专版（EVO_OB_EDITION=1）："
+            "请改用测试版本号（如 0.8.9b1）防止误发进正式版自动更新通道"
+        )
+
+
 def main():
+    check_observer_edition_version()
     make_icon()
     get_webview2_setup()
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "tools/evo.spec"], cwd=ROOT, check=True)
+    subprocess.run(
+        [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "tools/evo.spec"],
+        cwd=ROOT,
+        env=os.environ.copy(),
+        check=True,
+    )
     add_licenses()
     if with_ffmpeg():
         add_ffmpeg()

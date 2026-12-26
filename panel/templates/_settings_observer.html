@@ -1,0 +1,590 @@
+{# 赛事 OB 专版独立测试台局部模板 仅 ob_edition 为真时由 settings.html 弱引入 普通版可 0 字节剔除
+   前端红线：全程使用 textContent 与 createElement 渲染防 XSS 所有定时器与 fetch 接入 __evoPageSignal 与 __evoPageCleanup POST 携带 token #}
+<section class="card settings-card" aria-labelledby="h-observer" id="observer-testlab-card"
+         data-token="{{ token }}"
+         data-status-url="{{ url_for('observer.observer_status') }}"
+         data-mp4-start-url="{{ url_for('observer.test_mp4_start') }}"
+         data-mp4-cancel-url="{{ url_for('observer.test_mp4_cancel') }}"
+         data-windows-url="{{ url_for('observer.test_windows') }}"
+         data-win-start-url="{{ url_for('observer.test_window_start') }}"
+         data-win-stop-url="{{ url_for('observer.test_window_stop') }}"
+         data-rooms-url="{{ url_for('observer.observer_rooms_list') }}"
+         data-rooms-add-url="{{ url_for('observer.observer_rooms_add') }}"
+         data-rooms-del-url="{{ url_for('observer.observer_rooms_delete') }}"
+         data-rooms-import-url="{{ url_for('observer.observer_rooms_import') }}">
+  <h2 id="h-observer" class="rec-settings-title">赛事 OB 专版 · 测试台 <span class="tag-beta">OB</span></h2>
+
+  <div class="setting">
+    <div class="setting-text">
+      <div class="setting-name">当前运行态</div>
+      <div class="setting-desc" id="ob-runtime-status" role="status" aria-live="polite">正在读取运行态…</div>
+    </div>
+  </div>
+
+  <div class="setting setting-block rec-group">
+    <div class="setting-text">
+      <label class="setting-name" for="ob-mp4-path">模式 A · 离线 MP4 录屏回放</label>
+      <div class="setting-desc" id="ob-mp4-desc">按固定步长顺序抽帧送入真实 OB 状态机与名称识别，输出开录、防抖、收尾与镜头视角报告（绝不写入战绩库）。</div>
+      <div class="proxy-row" style="margin-top:8px">
+        <input type="text" id="ob-mp4-path" name="path" autocomplete="off" spellcheck="false"
+               placeholder="输入本地 .mp4 录屏文件路径" aria-describedby="ob-mp4-desc ob-mp4-progress">
+        <select id="ob-mp4-step" name="step" aria-label="抽帧步长">
+          <option value="1.0" selected>1.0s（快速）</option>
+          <option value="0.3">0.3s（精细）</option>
+        </select>
+      </div>
+      <div class="setting-actions inline" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+        <label class="setting-desc" for="ob-mp4-sidecar" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="ob-mp4-sidecar" name="write_sidecar" value="1">
+          <span>生成测试 sidecar 到录像目录以便录像页预览</span>
+        </label>
+        <button type="button" class="btn btn-primary" id="ob-mp4-start">开始回放测试</button>
+        <button type="button" class="btn" id="ob-mp4-cancel" hidden>取消</button>
+      </div>
+      <div class="setting-desc" id="ob-mp4-progress" role="status" aria-live="polite"></div>
+      <div class="setting-desc update-error" id="ob-mp4-error" role="alert" hidden></div>
+      <div class="setting-desc" id="ob-mp4-report" hidden style="margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div class="setting setting-block rec-group">
+    <div class="setting-text">
+      <label class="setting-name" for="ob-win-select">模式 B · 指定桌面视频窗口实机联测</label>
+      <div class="setting-desc" id="ob-win-desc">选中正在播放 OB 录屏的视频窗口临时模拟游戏前台与目标窗口，验证切屏 30s 防抖与完整录屏；仅当前会话有效，退出自动清理。</div>
+      <div class="proxy-row" style="margin-top:8px">
+        <select id="ob-win-select" aria-describedby="ob-win-desc ob-win-status">
+          <option value="">请先点击「刷新窗口」</option>
+        </select>
+        <button type="button" class="btn" id="ob-win-refresh">刷新窗口</button>
+      </div>
+      <div class="setting-actions inline" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn btn-primary" id="ob-win-start">启动窗口测试</button>
+        <button type="button" class="btn btn-danger" id="ob-win-stop">停止窗口测试并恢复默认</button>
+      </div>
+      <div class="setting-desc" id="ob-win-status" role="status" aria-live="polite">当前未绑定测试窗口（默认锁定游戏进程）</div>
+      <div class="setting-desc update-error" id="ob-win-error" role="alert" hidden></div>
+    </div>
+  </div>
+
+  <div class="setting setting-block rec-group" id="h-observer-rooms">
+    <div class="setting-text">
+      <div class="setting-name">赛事 OB 与自定义直播间（5 平台白名单 · 最多 24 条）</div>
+      <div class="setting-desc" id="ob-rooms-desc">仅本地解析 B站 / 抖音 / 斗鱼 / 虎牙 / Twitch 官方直播间链接（绝不联网访问用户输入地址），保存后同步到电竞页「赛事 OB」与多视角。</div>
+      <div class="proxy-row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
+        <select id="ob-room-role" aria-label="直播间角色">
+          <option value="ob" selected>OB 视角</option>
+          <option value="player">焦点选手</option>
+        </select>
+        <input type="text" id="ob-room-name" autocomplete="off" spellcheck="false" maxlength="40"
+               placeholder="昵称（如：OB-1 主视角）" aria-label="直播间昵称">
+        <input type="url" id="ob-room-url" autocomplete="off" spellcheck="false"
+               placeholder="https://live.bilibili.com/123456" aria-label="直播间链接">
+        <button type="button" class="btn btn-primary" id="ob-room-add">添加</button>
+      </div>
+      <div class="setting-desc update-error" id="ob-rooms-error" role="alert" hidden></div>
+      <div class="setting-desc" id="ob-rooms-msg" role="status" aria-live="polite" hidden></div>
+      <ul id="ob-rooms-list" style="margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px"></ul>
+      <div style="margin-top:10px">
+        <label class="setting-desc" for="ob-rooms-batch">批量导入 / 导出（每行：角色, 昵称, 直播链接，或直接粘贴 JSON）</label>
+        <textarea id="ob-rooms-batch" rows="3" spellcheck="false"
+                  style="width:100%;margin-top:6px;box-sizing:border-box;font-family:inherit;font-size:12px"
+                  placeholder="ob, OB-1, https://live.bilibili.com/123456"></textarea>
+        <div class="setting-actions inline" style="margin-top:6px;flex-wrap:wrap;gap:8px">
+          <button type="button" class="btn" id="ob-rooms-import">批量导入</button>
+          <button type="button" class="btn" id="ob-rooms-export">复制导出文本</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var card = document.getElementById("observer-testlab-card");
+  if (!card) return;
+  var token = card.dataset.token || "";
+  var urls = {
+    status: card.dataset.statusUrl,
+    mp4Start: card.dataset.mp4StartUrl,
+    mp4Cancel: card.dataset.mp4CancelUrl,
+    windows: card.dataset.windowsUrl,
+    winStart: card.dataset.winStartUrl,
+    winStop: card.dataset.winStopUrl,
+    rooms: card.dataset.roomsUrl,
+    roomsAdd: card.dataset.roomsAddUrl,
+    roomsDel: card.dataset.roomsDelUrl,
+    roomsImport: card.dataset.roomsImportUrl
+  };
+
+  var runtimeEl = document.getElementById("ob-runtime-status");
+  var mp4PathEl = document.getElementById("ob-mp4-path");
+  var mp4StepEl = document.getElementById("ob-mp4-step");
+  var mp4SidecarEl = document.getElementById("ob-mp4-sidecar");
+  var mp4StartBtn = document.getElementById("ob-mp4-start");
+  var mp4CancelBtn = document.getElementById("ob-mp4-cancel");
+  var mp4ProgressEl = document.getElementById("ob-mp4-progress");
+  var mp4ErrorEl = document.getElementById("ob-mp4-error");
+  var mp4ReportEl = document.getElementById("ob-mp4-report");
+
+  var winSelectEl = document.getElementById("ob-win-select");
+  var winRefreshBtn = document.getElementById("ob-win-refresh");
+  var winStartBtn = document.getElementById("ob-win-start");
+  var winStopBtn = document.getElementById("ob-win-stop");
+  var winStatusEl = document.getElementById("ob-win-status");
+  var winErrorEl = document.getElementById("ob-win-error");
+
+  var roomRoleEl = document.getElementById("ob-room-role");
+  var roomNameEl = document.getElementById("ob-room-name");
+  var roomUrlEl = document.getElementById("ob-room-url");
+  var roomAddBtn = document.getElementById("ob-room-add");
+  var roomsErrorEl = document.getElementById("ob-rooms-error");
+  var roomsMsgEl = document.getElementById("ob-rooms-msg");
+  var roomsListEl = document.getElementById("ob-rooms-list");
+  var roomsBatchEl = document.getElementById("ob-rooms-batch");
+  var roomsImportBtn = document.getElementById("ob-rooms-import");
+  var roomsExportBtn = document.getElementById("ob-rooms-export");
+  var latestRoomsText = "";
+
+  var pageSig = window.__evoPageSignal || undefined;
+  var disposed = false;
+  var pollTimer = null;
+  var cachedWindows = [];
+
+  function cleanup() {
+    disposed = true;
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+  if (Array.isArray(window.__evoPageCleanup)) {
+    window.__evoPageCleanup.push(cleanup);
+  }
+
+  function showErr(el, msg) {
+    if (!msg) {
+      el.textContent = "";
+      el.hidden = true;
+      return;
+    }
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function fmtSec(val) {
+    if (val === null || val === undefined || isNaN(val)) return "—";
+    return Number(val).toFixed(1) + "s";
+  }
+
+  function postForm(url, params) {
+    var body = new URLSearchParams();
+    body.set("token", token);
+    Object.keys(params || {}).forEach(function (k) {
+      body.set(k, String(params[k]));
+    });
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "X-Evo-Fetch": "1" },
+      body: body.toString(),
+      signal: pageSig
+    }).then(function (r) {
+      return r.json().then(function (data) { return { ok: r.ok && data.ok, data: data }; });
+    });
+  }
+
+  function getJson(url) {
+    return fetch(url, {
+      method: "GET",
+      headers: { "X-Evo-Fetch": "1" },
+      signal: pageSig
+    }).then(function (r) {
+      return r.json().then(function (data) { return { ok: r.ok && data.ok, data: data }; });
+    });
+  }
+
+  function renderRuntime(rt) {
+    if (!rt) {
+      runtimeEl.textContent = "未检测到活跃的 OB 录制会话";
+      return;
+    }
+    var parts = [
+      rt.active ? "OB 录制中" : "OB 空闲",
+      "状态：" + (rt.state || "idle")
+    ];
+    if (rt.current_player) parts.push("当前观察选手：" + rt.current_player);
+    if (rt.debounce_remaining && rt.debounce_remaining > 0) {
+      parts.push("防抖剩余：" + fmtSec(rt.debounce_remaining));
+    }
+    runtimeEl.textContent = parts.join(" · ");
+  }
+
+  function renderReport(res) {
+    clearNode(mp4ReportEl);
+    if (!res) {
+      mp4ReportEl.hidden = true;
+      return;
+    }
+    mp4ReportEl.hidden = false;
+    var summary = document.createElement("div");
+    summary.textContent = [
+      "开录时刻：" + fmtSec(res.started_at_sec),
+      "30s 防抖命中：" + (res.debounce_hits || 0) + " 次（累计 " + fmtSec(res.debounce_total_sec || 0) + "）",
+      "收尾：" + (res.end_reason || "—") + "（" + fmtSec(res.ended_at_sec) + "）",
+      "高光事件：" + (res.event_count || 0) + " 条"
+    ].join(" · ");
+    mp4ReportEl.appendChild(summary);
+
+    if (res.sidecar_path) {
+      var sc = document.createElement("div");
+      sc.textContent = "已生成测试 sidecar：" + res.sidecar_path;
+      mp4ReportEl.appendChild(sc);
+    }
+
+    var views = Array.isArray(res.camera_views) ? res.camera_views : [];
+    var header = document.createElement("div");
+    header.textContent = "镜头视角区间（共 " + views.length + " 段）：";
+    mp4ReportEl.appendChild(header);
+
+    if (views.length > 0) {
+      var list = document.createElement("ul");
+      views.forEach(function (v) {
+        var li = document.createElement("li");
+        li.textContent = fmtSec(v.from) + " – " + fmtSec(v.to) + " · " + (v.name || "—");
+        list.appendChild(li);
+      });
+      mp4ReportEl.appendChild(list);
+    }
+  }
+
+  function renderMp4Job(job) {
+    if (!job) return;
+    var running = job.status === "running";
+    mp4StartBtn.disabled = running;
+    mp4CancelBtn.hidden = !running;
+    mp4CancelBtn.disabled = !running;
+
+    if (job.status === "idle") {
+      mp4ProgressEl.textContent = "";
+      showErr(mp4ErrorEl, "");
+      renderReport(null);
+    } else if (job.status === "running") {
+      var total = job.total_frames || 0;
+      var done = job.done_frames || 0;
+      mp4ProgressEl.textContent = total > 0
+        ? ("正在回放：" + done + " / " + total + " 帧（步长 " + job.step_seconds + "s）")
+        : "正在抽帧与初始化回放…";
+      showErr(mp4ErrorEl, "");
+    } else if (job.status === "done") {
+      mp4ProgressEl.textContent = "回放完成（共处理 " + (job.done_frames || 0) + " 帧）";
+      showErr(mp4ErrorEl, "");
+      renderReport(job.result);
+    } else if (job.status === "cancelled") {
+      mp4ProgressEl.textContent = "回放已取消";
+      showErr(mp4ErrorEl, "");
+      renderReport(job.result);
+    } else if (job.status === "error") {
+      mp4ProgressEl.textContent = "";
+      showErr(mp4ErrorEl, job.error || "离线回放失败");
+    }
+  }
+
+  function renderWindowTarget(target) {
+    if (!target) {
+      winStatusEl.textContent = "当前未绑定测试窗口（默认锁定游戏进程）";
+      winStopBtn.disabled = true;
+      return;
+    }
+    var proc = target.process_name ? (" [" + target.process_name + "]") : "";
+    winStatusEl.textContent = "已绑定测试窗口：" + (target.title || "未命名窗口") + proc + "（PID " + target.pid + "，HWND " + target.hwnd + "）";
+    winStopBtn.disabled = false;
+  }
+
+  function schedulePoll(ms) {
+    if (disposed) return;
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    pollTimer = setTimeout(pollStatus, ms);
+  }
+
+  function pollStatus() {
+    if (disposed) return;
+    getJson(urls.status).then(function (res) {
+      if (disposed) return;
+      if (res.ok && res.data) {
+        renderRuntime(res.data.runtime);
+        renderMp4Job(res.data.mp4_job);
+        renderWindowTarget(res.data.window_target);
+        var running = res.data.mp4_job && res.data.mp4_job.status === "running";
+        schedulePoll(running ? 1000 : 3000);
+      } else {
+        schedulePoll(4000);
+      }
+    }).catch(function () {
+      if (!disposed) schedulePoll(4000);
+    });
+  }
+
+  function refreshWindows() {
+    showErr(winErrorEl, "");
+    winRefreshBtn.disabled = true;
+    getJson(urls.windows).then(function (res) {
+      if (disposed) return;
+      winRefreshBtn.disabled = false;
+      if (!res.ok) {
+        showErr(winErrorEl, (res.data && res.data.error) || "枚举桌面窗口失败");
+        return;
+      }
+      cachedWindows = Array.isArray(res.data.windows) ? res.data.windows : [];
+      clearNode(winSelectEl);
+      if (cachedWindows.length === 0) {
+        var emptyOpt = document.createElement("option");
+        emptyOpt.value = "";
+        emptyOpt.textContent = "未找到可用的可见桌面窗口";
+        winSelectEl.appendChild(emptyOpt);
+        return;
+      }
+      cachedWindows.forEach(function (w, idx) {
+        var opt = document.createElement("option");
+        opt.value = String(idx);
+        var label = w.title + (w.process_name ? (" · " + w.process_name) : "") + " (" + w.width + "×" + w.height + ")";
+        opt.textContent = label;
+        winSelectEl.appendChild(opt);
+      });
+    }).catch(function () {
+      if (!disposed) {
+        winRefreshBtn.disabled = false;
+        showErr(winErrorEl, "枚举桌面窗口失败");
+      }
+    });
+  }
+
+  mp4StartBtn.addEventListener("click", function () {
+    showErr(mp4ErrorEl, "");
+    postForm(urls.mp4Start, {
+      path: mp4PathEl.value || "",
+      step: mp4StepEl.value || "1.0",
+      write_sidecar: mp4SidecarEl.checked ? "1" : "0"
+    }).then(function (res) {
+      if (disposed) return;
+      if (!res.ok) {
+        showErr(mp4ErrorEl, (res.data && res.data.error) || "启动离线回放失败");
+        return;
+      }
+      renderMp4Job(res.data.job);
+      schedulePoll(500);
+    }).catch(function () {
+      if (!disposed) showErr(mp4ErrorEl, "启动离线回放请求失败");
+    });
+  }, { signal: pageSig });
+
+  mp4CancelBtn.addEventListener("click", function () {
+    postForm(urls.mp4Cancel, {}).then(function (res) {
+      if (!disposed && res.ok) {
+        renderMp4Job(res.data.job);
+        schedulePoll(500);
+      }
+    }).catch(function () {});
+  }, { signal: pageSig });
+
+  winRefreshBtn.addEventListener("click", refreshWindows, { signal: pageSig });
+
+  winStartBtn.addEventListener("click", function () {
+    showErr(winErrorEl, "");
+    var idx = parseInt(winSelectEl.value, 10);
+    var picked = (!isNaN(idx) && cachedWindows[idx]) ? cachedWindows[idx] : null;
+    if (!picked) {
+      showErr(winErrorEl, "请先刷新并选择一个可见的视频播放窗口");
+      return;
+    }
+    postForm(urls.winStart, {
+      hwnd: picked.hwnd,
+      pid: picked.pid,
+      title: picked.title,
+      process_name: picked.process_name || ""
+    }).then(function (res) {
+      if (disposed) return;
+      if (!res.ok) {
+        showErr(winErrorEl, (res.data && res.data.error) || "绑定窗口失败");
+        return;
+      }
+      renderWindowTarget(res.data.target);
+    }).catch(function () {
+      if (!disposed) showErr(winErrorEl, "绑定窗口请求失败");
+    });
+  }, { signal: pageSig });
+
+  winStopBtn.addEventListener("click", function () {
+    showErr(winErrorEl, "");
+    postForm(urls.winStop, {}).then(function (res) {
+      if (disposed) return;
+      if (!res.ok) {
+        showErr(winErrorEl, (res.data && res.data.error) || "停止测试失败");
+        return;
+      }
+      renderWindowTarget(null);
+    }).catch(function () {
+      if (!disposed) showErr(winErrorEl, "停止测试请求失败");
+    });
+  }, { signal: pageSig });
+
+  function showRoomMsg(msg) {
+    if (!roomsMsgEl) return;
+    if (!msg) {
+      roomsMsgEl.textContent = "";
+      roomsMsgEl.hidden = true;
+      return;
+    }
+    roomsMsgEl.textContent = msg;
+    roomsMsgEl.hidden = false;
+  }
+
+  function renderRooms(rooms, exportText) {
+    if (!roomsListEl) return;
+    latestRoomsText = typeof exportText === "string" ? exportText : "";
+    clearNode(roomsListEl);
+    var list = Array.isArray(rooms) ? rooms : [];
+    if (list.length === 0) {
+      var empty = document.createElement("li");
+      empty.className = "setting-desc";
+      empty.textContent = "尚未添加自定义 OB 或焦点选手直播间";
+      roomsListEl.appendChild(empty);
+      return;
+    }
+    list.forEach(function (r) {
+      var li = document.createElement("li");
+      li.style.display = "flex";
+      li.style.alignItems = "center";
+      li.style.justifyContent = "space-between";
+      li.style.gap = "8px";
+      li.style.padding = "6px 8px";
+      li.style.border = "1px solid var(--border)";
+      li.style.borderRadius = "8px";
+
+      var left = document.createElement("span");
+      left.style.display = "inline-flex";
+      left.style.alignItems = "center";
+      left.style.gap = "6px";
+      left.style.minWidth = "0";
+
+      var badge = document.createElement("span");
+      badge.className = r.role === "ob" ? "tag-beta" : "setting-desc";
+      badge.textContent = r.role === "ob" ? "OB" : "选手";
+      left.appendChild(badge);
+
+      var info = document.createElement("span");
+      info.textContent = r.name + " · " + r.platform + " / " + r.room;
+      left.appendChild(info);
+
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn";
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", function () {
+        showErr(roomsErrorEl, "");
+        showRoomMsg("");
+        postForm(urls.roomsDel, { id: r.id }).then(function (res) {
+          if (disposed) return;
+          if (!res.ok) {
+            showErr(roomsErrorEl, (res.data && res.data.error) || "删除失败");
+            return;
+          }
+          renderRooms(res.data.rooms, res.data.text);
+          showRoomMsg("已删除：" + r.name);
+        }).catch(function () {
+          if (!disposed) showErr(roomsErrorEl, "删除请求失败");
+        });
+      }, { signal: pageSig });
+
+      li.appendChild(left);
+      li.appendChild(delBtn);
+      roomsListEl.appendChild(li);
+    });
+  }
+
+  function loadRooms() {
+    if (!urls.rooms) return;
+    getJson(urls.rooms).then(function (res) {
+      if (!disposed && res.ok && res.data) {
+        renderRooms(res.data.rooms, res.data.text);
+      }
+    }).catch(function () {});
+  }
+
+  if (roomAddBtn) {
+    roomAddBtn.addEventListener("click", function () {
+      showErr(roomsErrorEl, "");
+      showRoomMsg("");
+      postForm(urls.roomsAdd, {
+        role: roomRoleEl ? roomRoleEl.value : "ob",
+        name: roomNameEl ? roomNameEl.value : "",
+        url: roomUrlEl ? roomUrlEl.value : ""
+      }).then(function (res) {
+        if (disposed) return;
+        if (!res.ok) {
+          showErr(roomsErrorEl, (res.data && res.data.error) || "添加直播间失败");
+          return;
+        }
+        if (roomNameEl) roomNameEl.value = "";
+        if (roomUrlEl) roomUrlEl.value = "";
+        renderRooms(res.data.rooms, res.data.text);
+        showRoomMsg("已保存：" + (res.data.room ? res.data.room.name : ""));
+      }).catch(function () {
+        if (!disposed) showErr(roomsErrorEl, "添加直播间请求失败");
+      });
+    }, { signal: pageSig });
+  }
+
+  if (roomsImportBtn) {
+    roomsImportBtn.addEventListener("click", function () {
+      showErr(roomsErrorEl, "");
+      showRoomMsg("");
+      postForm(urls.roomsImport, {
+        content: roomsBatchEl ? roomsBatchEl.value : ""
+      }).then(function (res) {
+        if (disposed) return;
+        if (!res.ok) {
+          showErr(roomsErrorEl, (res.data && res.data.error) || "批量导入失败");
+          return;
+        }
+        renderRooms(res.data.rooms, res.data.text);
+        var errs = Array.isArray(res.data.errors) ? res.data.errors : [];
+        if (errs.length > 0) {
+          showRoomMsg("导入完成（共 " + res.data.rooms.length + " 条），部分行跳过：" + errs[0]);
+        } else {
+          showRoomMsg("批量导入成功，当前共 " + res.data.rooms.length + " 条");
+        }
+      }).catch(function () {
+        if (!disposed) showErr(roomsErrorEl, "批量导入请求失败");
+      });
+    }, { signal: pageSig });
+  }
+
+  if (roomsExportBtn) {
+    roomsExportBtn.addEventListener("click", function () {
+      showErr(roomsErrorEl, "");
+      if (roomsBatchEl) roomsBatchEl.value = latestRoomsText;
+      if (!latestRoomsText) {
+        showRoomMsg("当前没有可导出的自定义直播间");
+        return;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(latestRoomsText).then(function () {
+          if (!disposed) showRoomMsg("已复制导出文本到剪贴板，并同步填入上方文本框");
+        }).catch(function () {
+          if (!disposed) showRoomMsg("导出文本已填入上方文本框，可直接复制");
+        });
+      } else {
+        showRoomMsg("导出文本已填入上方文本框，可直接复制");
+      }
+    }, { signal: pageSig });
+  }
+
+  loadRooms();
+  pollStatus();
+})();
+</script>

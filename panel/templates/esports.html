@@ -108,6 +108,39 @@
   </div>
 </section>
 
+{% if ob_rooms %}
+<section class="es-section es-ob-section" id="es-ob-section" aria-labelledby="h-es-ob">
+  <div class="es-section-head">
+    <h2 id="h-es-ob">赛事 OB</h2>
+    <span class="es-count" id="es-ob-count" role="status" aria-atomic="true">在播 0 / {{ ob_rooms|length }}</span>
+    <span class="es-st-tools">
+      {% if ob_rooms|length >= 2 %}
+      <button type="button" class="es-st-tool" id="es-ob-dual-top">双 OB 同看</button>
+      {% endif %}
+      {% if ob_edition %}
+      <a class="btn-text" href="{{ url_for('settings.page') }}#h-observer-rooms">管理直播间</a>
+      {% endif %}
+    </span>
+  </div>
+  <ul class="es-st-grid es-ob-grid" id="es-ob-grid">
+    {% for s in ob_rooms %}
+    <li data-ob-item="1">
+      <button type="button" class="es-st-pick" data-pick="{{ s.id }}" aria-pressed="false" aria-label="选择 {{ s.name }} 加入多视角" title="加入多视角"><span class="es-st-pick-dot" aria-hidden="true"></span></button>
+      <a class="card es-st es-st-ob" href="{{ s.watch }}" data-streamer="{{ s.id }}" data-role="ob" data-name="{{ s.name }}" data-initial="{{ s.initial }}"
+         data-team="{{ s.team }}" data-platform="{{ s.platform_name }}" data-watch="{{ s.watch }}" data-room="{{ s.url }}">
+        <span class="es-avatar es-st-avatar" data-avatar aria-hidden="true">{{ s.initial }}</span>
+        <span class="es-st-main">
+          <span class="es-st-top"><span class="es-ob-badge">OB</span><span class="es-st-name es-ell">{{ s.name }}</span>{% if s.team %}<span class="es-st-team es-ell">{{ s.team }}</span>{% endif %}</span>
+          <span class="es-st-sub"><span class="es-dot pf-{{ s.platform }}" aria-hidden="true"></span><span class="es-st-plat">{{ s.platform_name }}</span><span class="es-st-title es-ell" data-title></span></span>
+        </span>
+        <span class="es-st-state es-st-skel" data-state><span class="es-skel es-skel-pill" aria-hidden="true"></span></span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <section class="es-section" aria-labelledby="h-es-live">
   <div class="es-section-head es-live-head">
     <h2 id="h-es-live">正在进行</h2>
@@ -186,9 +219,26 @@
     <span class="es-pick-info">已选 <span class="num"><span id="es-pick-count">0</span><span class="es-pick-max"> / 9</span></span> 位</span>
     <span class="es-pick-hint" id="es-pick-hint" role="status" aria-live="polite" hidden></span>
     <button type="button" class="btn-text es-pick-clear" id="es-pick-clear">清空</button>
+    {% if ob_rooms %}
+    {% if ob_rooms|length >= 2 %}
+    <button type="button" class="btn es-pick-ob-btn" id="es-pick-dual-ob">双 OB 同看</button>
+    {% endif %}
+    <button type="button" class="btn es-pick-ob-btn" id="es-pick-with-ob">带上在播 OB 进多视角</button>
+    {% endif %}
     <a id="es-pick-go" class="watch-btn es-pick-go" href="/esports/custom/watch">进入多视角</a>
   </div>
 </section>
+{% elif ob_rooms %}
+<div class="card es-pick-bar" id="es-pick-bar" role="region" aria-label="多视角选择栏" hidden>
+  <span class="es-pick-info">已选 <span class="num"><span id="es-pick-count">0</span><span class="es-pick-max"> / 9</span></span> 位</span>
+  <span class="es-pick-hint" id="es-pick-hint" role="status" aria-live="polite" hidden></span>
+  <button type="button" class="btn-text es-pick-clear" id="es-pick-clear">清空</button>
+  {% if ob_rooms|length >= 2 %}
+  <button type="button" class="btn es-pick-ob-btn" id="es-pick-dual-ob">双 OB 同看</button>
+  {% endif %}
+  <button type="button" class="btn es-pick-ob-btn" id="es-pick-with-ob">带上在播 OB 进多视角</button>
+  <a id="es-pick-go" class="watch-btn es-pick-go" href="/esports/custom/watch">进入多视角</a>
+</div>
 {% endif %}
 
 {% if upcoming %}
@@ -338,7 +388,7 @@
   })();
 </script>
 {% endif %}
-{% if live or streamers %}
+{% if live or streamers or ob_rooms %}
 <script>
   // 流式查开播状态 优先 /esports/live-stream NDJSON 逐批原地点亮 不支持或失败回退 /esports/live
   (function () {
@@ -367,6 +417,9 @@
     }
 
     var grid = document.getElementById("es-st-grid"), favGrid = document.getElementById("es-fav-grid");
+    var obGrid = document.getElementById("es-ob-grid"), obCount = document.getElementById("es-ob-count");
+    var obDualTop = document.getElementById("es-ob-dual-top");
+    var pickDualOb = document.getElementById("es-pick-dual-ob"), pickWithOb = document.getElementById("es-pick-with-ob");
     var favSection = document.getElementById("es-fav"), searchInput = document.getElementById("es-st-search");
     var none = document.getElementById("es-st-none"), count = document.getElementById("es-st-count");
     var btnRefresh = document.getElementById("es-st-refresh"), btnOnly = document.getElementById("es-st-only-live");
@@ -376,23 +429,24 @@
     var pickGo = document.getElementById("es-pick-go"), mainRoot = document.querySelector(".es-main");
     var pageSignal = window.__evoPageSignal || null;
     var activeReader = null, rafId = 0, searchTimer = null, pickHintTimer = null, disposed = false;
-    var cardById = new Map(), cards = [], searchTextById = new Map(), failedAvatars = new Set();
+    var cardById = new Map(), cards = [], obCards = [], searchTextById = new Map(), failedAvatars = new Set();
     var MAX_PICK = 9, PICK_KEY = "evo-esports-custom-ids", pickedIds = [];
-    function collectCards(list) {
+    function collectCards(list, bucket) {
       if (!list) return;
       Array.prototype.forEach.call(list.querySelectorAll(".es-st"), function (c) {
         var id = c.dataset.streamer;
-        if (id && !cardById.has(id)) { cardById.set(id, c); cards.push(c); }
+        if (id && !cardById.has(id)) { cardById.set(id, c); bucket.push(c); }
       });
     }
-    collectCards(favGrid);
-    collectCards(grid);
+    collectCards(obGrid, obCards);
+    collectCards(favGrid, cards);
+    collectCards(grid, cards);
     function buildSearchText(card, liveTitle) {
       var parts = [card.dataset.name || "", card.dataset.team || "", card.dataset.platform || ""];
       if (liveTitle) parts.push(liveTitle);
       return parts.join(" ").toLowerCase();
     }
-    cards.forEach(function (card) {
+    obCards.concat(cards).forEach(function (card) {
       searchTextById.set(card.dataset.streamer, buildSearchText(card, ""));
     });
     var known = {}, seenIds = {}, lastEvents = null, lastChecked = null, finished = false, onlyLive = false, activeRun = 0, sawAny = false;
@@ -664,6 +718,63 @@
           : "/esports/custom/watch";
       }
     }
+    function updateObBar() {
+      if (!obGrid || !obCards.length) return;
+      var liveOb = 0;
+      var items = Array.prototype.slice.call(obGrid.children);
+      var sorted = items.slice().sort(function (a, b) {
+        var ca = a.querySelector(".es-st"), cb = b.querySelector(".es-st");
+        var la = ca && known[ca.dataset.streamer] && known[ca.dataset.streamer].state === "live" ? 0 : 1;
+        var lb = cb && known[cb.dataset.streamer] && known[cb.dataset.streamer].state === "live" ? 0 : 1;
+        return la - lb;
+      });
+      obCards.forEach(function (c) {
+        var inf = known[c.dataset.streamer];
+        if (inf && inf.state === "live") liveOb++;
+      });
+      if (obCount) {
+        obCount.textContent = "在播 " + liveOb + " / " + obCards.length;
+      }
+      if (!sorted.every(function (li, i) { return li === items[i]; })) {
+        var frag = document.createDocumentFragment();
+        sorted.forEach(function (li) { frag.appendChild(li); });
+        obGrid.appendChild(frag);
+      }
+    }
+    function orderedObIds(liveOnly) {
+      var live = [], rest = [];
+      obCards.forEach(function (c) {
+        var id = c.dataset.streamer;
+        var inf = known[id];
+        if (inf && inf.state === "live") live.push(id);
+        else rest.push(id);
+      });
+      return liveOnly ? live : live.concat(rest);
+    }
+    function goDualOb() {
+      var ids = orderedObIds(false).slice(0, 2);
+      if (!ids.length) {
+        showPickHint("暂无可用的 OB 直播间");
+        return;
+      }
+      location.href = "/esports/custom/watch?ids=" + ids.map(encodeURIComponent).join(",") + "&grid=" + Math.min(2, ids.length);
+    }
+    function goWithOb() {
+      var liveOb = orderedObIds(true);
+      var lead = liveOb.length ? liveOb : orderedObIds(false).slice(0, 1);
+      var merged = [], seen = new Set();
+      lead.concat(pickedIds).forEach(function (id) {
+        if (!id || seen.has(id) || merged.length >= MAX_PICK) return;
+        seen.add(id);
+        merged.push(id);
+      });
+      if (!merged.length) {
+        showPickHint("请先勾选主播或添加 OB 直播间");
+        return;
+      }
+      var gridN = Math.min(4, Math.max(2, merged.length));
+      location.href = "/esports/custom/watch?ids=" + merged.map(encodeURIComponent).join(",") + "&grid=" + gridN;
+    }
     function flushPending() {
       if (rafId) {
         if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
@@ -695,6 +806,7 @@
         if (touched) {
           applyFilter();
           updateCount(false);
+          updateObBar();
         }
       }
     }
@@ -723,7 +835,7 @@
       lastChecked = checked || (Date.now() / 1000);
       if (events) lastEvents = events;
       updateEvents(events || lastEvents, true);
-      cards.forEach(function (card) {
+      obCards.concat(cards).forEach(function (card) {
         var id = card.dataset.streamer;
         if (!Object.prototype.hasOwnProperty.call(known, id)) {
           known[id] = null;
@@ -732,6 +844,7 @@
       });
       applyFilter();
       updateCount(!sawAny);
+      updateObBar();
       if (btnRefresh) btnRefresh.disabled = false;
     }
     function runFallback(runId) {
@@ -835,7 +948,7 @@
       });
       searchInput.addEventListener("search", runSearchNow);
     }
-    if (mainRoot && grid) {
+    if (mainRoot && (grid || obGrid)) {
       mainRoot.addEventListener("click", function (e) {
         var btn = e.target && e.target.closest ? e.target.closest(".es-st-pick[data-pick]") : null;
         if (!btn) return;
@@ -881,9 +994,12 @@
       btnOnly.setAttribute("aria-pressed", onlyLive ? "true" : "false");
       applyFilter();
     });
+    if (obDualTop) obDualTop.addEventListener("click", goDualOb);
+    if (pickDualOb) pickDualOb.addEventListener("click", goDualOb);
+    if (pickWithOb) pickWithOb.addEventListener("click", goWithOb);
     if (btnPin) btnPin.addEventListener("click", pinLiveTop);
     window.esRegroup = regroup;
-    if (grid) {
+    if (grid || obGrid) {
       loadPicked();
       pickedIds.forEach(function (id) { syncPickCard(cardById.get(id), true); });
       syncPickBar();

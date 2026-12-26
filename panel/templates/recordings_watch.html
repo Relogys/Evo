@@ -18,7 +18,7 @@
       录像
     </a>
     <div class="rec-watch-title">
-      <h2 id="h-watch"><span class="legend-label">{{ legend_icon(item.legend_icon) }}{{ item.title }}</span>{% if item.clip %}<span class="rec-watch-clip"> · {{ item.clip.name }}</span>{% endif %}{% if item.unfinished %} <span class="rec-tag inline">未完成</span>{% endif %}{% if item.black %} <span class="rec-tag inline">黑屏</span>{% endif %}</h2>
+      <h2 id="h-watch"><span class="legend-label">{{ legend_icon(item.legend_icon) }}{{ item.title }}</span>{% if item.observer %} <span class="rec-tag inline rec-tag-observer">赛事 OB</span>{% endif %}{% if item.clip %}<span class="rec-watch-clip"> · {{ item.clip.name }}</span>{% endif %}{% if item.unfinished %} <span class="rec-tag inline">未完成</span>{% endif %}{% if item.black %} <span class="rec-tag inline">黑屏</span>{% endif %}</h2>
       <p class="note">{{ item.subtitle }}{% if item.clip %} · 整局的 <span class="num">{{ item.clip.range }}</span>{% endif %} · <span class="num">{{ item.clock }}</span> · <span class="num">{{ item.size_text }}</span></p>
     </div>
     {% if item.match or edit %}
@@ -131,6 +131,7 @@
   </div>
 
 {% include "_recordings_watch_edit.html" %}
+{% if item.observer and item.camera_views %}{% include "_observer_views.html" ignore missing %}{% endif %}
 
   {% if item.events %}
   <ol class="rec-events" aria-label="这局的事件（点了从前 {{ lead }} 秒开始放）">

@@ -289,6 +289,14 @@ def find_window(pid):
     进程号由记录程序给（game_detect 从进程列表里找的，也不打开进程）。"""
     if not pid:
         return None
+    try:
+        import observer_testlab
+    except ImportError:
+        observer_testlab = None
+    if observer_testlab is not None:
+        target = observer_testlab.get_active_test_target()
+        if target and int(target.get("pid") or 0) == int(pid) and int(target.get("hwnd") or 0) > 0:
+            return int(target["hwnd"])
     found = []
 
     def visit(hwnd, _):

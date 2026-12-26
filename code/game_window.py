@@ -317,14 +317,25 @@ def panel_view(look=None, read_mode=None):
 _UNSET = object()
 
 
+def _observer_test_target():
+    try:
+        import observer_testlab
+    except ImportError:
+        return None
+    return observer_testlab.get_active_test_target()
+
+
 def game_in_front(names=game_detect.GAME_PROCESSES):
     """Apex 在不在前台（前台窗口归不归 Apex 的进程）：True / False；游戏没开返回 None。只问 Windows，不打开游戏进程。"""
-    pid = game_pid(names)
+    target = _observer_test_target()
+    pid = target["pid"] if target else game_pid(names)
     if not pid:
         return None
     hwnd = _user32.GetForegroundWindow()
     if not hwnd:
         return False
+    if target and int(hwnd) == int(target["hwnd"]):
+        return True
     owner = wintypes.DWORD()
     _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
     return owner.value == pid
@@ -392,10 +403,27 @@ class ScreenForegroundGate:
         self._pid = None
         self._hwnd = None
         self._next_refresh = None
+        self._was_test_target = False
         self.last_pause = None
 
     def check(self):
         try:
+            target = _observer_test_target()
+            if target is not None:
+                self._was_test_target = True
+                fg = _user32.GetForegroundWindow()
+                if fg and int(fg) == int(target["hwnd"]):
+                    self.last_pause = None
+                    return True
+                detail = {}
+                shown = screen_shows_game(self.names, pid=target["pid"], hwnd=target["hwnd"], detail=detail)
+                self.last_pause = detail if shown is False else None
+                return shown
+            if self._was_test_target:
+                self._was_test_target = False
+                self._pid = None
+                self._hwnd = None
+                self._next_refresh = None
             fg = _user32.GetForegroundWindow()
             if fg and self._pid is not None:
                 owner = wintypes.DWORD()

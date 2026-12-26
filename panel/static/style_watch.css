@@ -81,6 +81,30 @@ html:has(.watch-wrap) .side-holiday-lights span { animation: none; }
 .watch-stage-box:is(.n3, .n4:not(.grid)) .watch-cell:not(.main-slot) .watch-chips { top: 8px; left: 8px; }
 .watch-stage-box:is(.n3, .n4:not(.grid)) .watch-cell:not(.main-slot) .watch-controls { height: 40px; padding: 0 6px; }
 .watch-stage-box.n2 .watch-screen, .watch-stage-box.n4.grid .watch-screen { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* 双屏排版模式与可拖拽分隔条：左右 / 上下 / 一大一小，仅改变容器网格与比例变量，不重建格子 DOM */
+.watch-stage-box.n2 .watch-screen { gap: 0; }
+.watch-stage-box.n2:is(.dual-side, .dual-focus) { aspect-ratio: calc(16 / (9 * var(--dual-major, 0.5))); max-width: calc(var(--multi-h) * 16 / (9 * var(--dual-major, 0.5))); }
+.watch-stage-box.n2:is(.dual-side, .dual-focus) .watch-screen { grid-template-columns: minmax(0, calc(var(--dual-split, 50%) - 4px)) 8px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.watch-stage-box.n2.dual-focus .watch-cell.main-slot { grid-column: 1; grid-row: 1; }
+.watch-stage-box.n2.dual-focus .watch-cell:not(.main-slot) { grid-column: 3; grid-row: 1; }
+.watch-stage-box.n2.dual-focus .watch-cell:not(.main-slot) :is(.watch-volume, .watch-danmaku-btn, .watch-dm-btn, .watch-dm-panel) { display: none; }
+.watch-stage-box.n2.dual-focus .watch-cell:not(.main-slot) .watch-chips { top: 8px; left: 8px; }
+.watch-stage-box.n2.dual-focus .watch-cell:not(.main-slot) .watch-controls { height: 40px; padding: 0 6px; }
+.watch-stage-box.n2.dual-stack { aspect-ratio: auto; height: var(--multi-h); max-width: calc(var(--multi-h) * var(--dual-major, 0.5) * 16 / 9); }
+.watch-stage-box.n2.dual-stack .watch-screen { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, calc(var(--dual-split, 50%) - 4px)) 8px minmax(0, 1fr); }
+.watch-dual-resizer { position: relative; z-index: 4; display: flex; align-items: center; justify-content: center; background: #0A0C10; touch-action: none; user-select: none; }
+.watch-dual-resizer[hidden] { display: none; }
+.watch-dual-resizer::before { content: ""; display: block; border-radius: 2px; background: rgb(236 238 242 / 0.24); transition: background-color 0.15s ease, transform 0.15s ease; }
+.watch-stage-box.n2:is(.dual-side, .dual-focus) .watch-dual-resizer { grid-column: 2; grid-row: 1; cursor: col-resize; }
+.watch-stage-box.n2:is(.dual-side, .dual-focus) .watch-dual-resizer::before { width: 2px; height: 36px; }
+.watch-stage-box.n2.dual-stack .watch-dual-resizer { grid-column: 1; grid-row: 2; cursor: row-resize; }
+.watch-stage-box.n2.dual-stack .watch-dual-resizer::before { width: 36px; height: 2px; }
+.watch-dual-resizer:hover, .watch-dual-resizer:focus-visible, .watch-dual-resizer.dragging { background: rgb(107 152 242 / 0.22); outline: none; }
+.watch-dual-resizer:hover::before, .watch-dual-resizer:focus-visible::before, .watch-dual-resizer.dragging::before { background: #6B98F2; }
+.watch-dual-resizer:focus-visible { outline: 2px solid #6B98F2; outline-offset: -2px; }
+.watch-stage-box.is-resizing { user-select: none; }
+.watch-stage-box.is-resizing iframe { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .watch-dual-resizer::before { transition: none; } }
 .watch-cell { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #0E1016; color: #ECEEF2; }
 .watch-cell-screen { position: absolute; inset: 0; }
 .watch-stage-box.multi .watch-cell.focus::after { content: ""; position: absolute; inset: 0; border: 2px solid #FF5A5A; pointer-events: none; z-index: 2; }
@@ -92,6 +116,9 @@ html:has(.watch-wrap) .side-holiday-lights span { animation: none; }
 .watch-layout { flex: none; margin-left: auto; padding: 2px; }
 .watch-mark + .watch-layout { margin-left: 0; }
 .watch-seg.watch-layout button { flex: none; padding: 0 10px; white-space: nowrap; }  /* 按字数定宽，不平分 */
+.watch-seg.watch-dual-layout { flex: none; padding: 2px; }
+.watch-seg.watch-dual-layout[hidden], .watch-seg.watch-side-dual[hidden] { display: none; }
+.watch-seg.watch-dual-layout button { flex: none; padding: 0 8px; font-size: 12px; white-space: nowrap; }
 /* 多屏全屏按钮（位于顶栏布局组与侧栏切换按钮之间） */
 .watch-wall-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
@@ -114,6 +141,8 @@ html:has(.watch-wrap) .side-holiday-lights span { animation: none; }
 .in-app .watch.side-off.watch-is-multi:not(:fullscreen) .watch-stage-box:not(:fullscreen) { --stage-h: max(240px, calc(100vh - 168px)); }
 .watch.side-off:not(:fullscreen) .watch-stage-box.n1:not(:fullscreen), .watch.side-off:not(:fullscreen) .watch-stage-box.n4.grid:not(:fullscreen) { max-width: calc(var(--stage-h) * 16 / 9); }
 .watch.side-off:not(:fullscreen) .watch-stage-box.n2:not(:fullscreen) { max-width: calc(var(--stage-h) * 32 / 9); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n2:is(.dual-side, .dual-focus):not(:fullscreen) { max-width: calc(var(--stage-h) * 16 / (9 * var(--dual-major, 0.5))); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n2.dual-stack:not(:fullscreen) { height: var(--stage-h); max-width: calc(var(--stage-h) * var(--dual-major, 0.5) * 16 / 9); }
 .watch.side-off:not(:fullscreen) .watch-stage-box.n3:not(:fullscreen) { max-width: calc(var(--stage-h) * 8 / 3); }
 .watch.side-off:not(:fullscreen) .watch-stage-box.n4:not(.grid):not(:fullscreen) { max-width: calc(var(--stage-h) * 64 / 27); }
 .watch-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
@@ -210,6 +239,8 @@ html:has(.watch-wrap) .side-holiday-lights span { animation: none; }
 .watch:fullscreen .watch-stage-box { position: absolute; inset: 0; max-width: none; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; background: #050506;
   --wall-w: 16; --wall-h: 9; }
 .watch:fullscreen .watch-stage-box.n2 { --wall-w: 32; }
+.watch:fullscreen .watch-stage-box.n2:is(.dual-side, .dual-focus) { height: 100%; max-width: none; aspect-ratio: auto; --wall-w: calc(16 / var(--dual-major, 0.5)); --wall-h: 9; }
+.watch:fullscreen .watch-stage-box.n2.dual-stack { height: 100%; max-width: none; aspect-ratio: auto; --wall-w: calc(16 * var(--dual-major, 0.5)); --wall-h: 9; }
 .watch:fullscreen .watch-stage-box.n3 { --wall-w: 24; }
 .watch:fullscreen .watch-stage-box.n4:not(.grid) { --wall-w: 64; --wall-h: 27; }
 .watch:fullscreen .watch-screen { margin: auto; width: min(100vw, calc(100vh * var(--wall-w) / var(--wall-h))); height: min(100vh, calc(100vw * var(--wall-h) / var(--wall-w))); }
@@ -222,6 +253,7 @@ html:has(.watch-wrap) .side-holiday-lights span { animation: none; }
 /* 拉出来的这一栏顶上的单屏 / 双屏 / 三屏 / 四屏 / 四宫格（用户要的）：只在多屏全屏时有，五个平分一行。
    全屏时下面的名字那一行看不到，切到单屏时画面左上角照样标着名字和平台（不藏平台） */
 .watch-seg.watch-side-layout { display: none; }
+.watch-seg.watch-side-dual { display: none; }
 /* 多屏或全屏时右侧栏底部的 Evo 标志 */
 .watch-side-brand { display: none; }
 .watch:fullscreen .watch-side-brand { display: flex; align-items: center; gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--border); color: var(--text); }
@@ -229,7 +261,9 @@ html:has(.watch-wrap) .side-holiday-lights span { animation: none; }
 .watch-side-brand svg { flex: none; border-radius: 5px; box-shadow: 0 0 0 1px var(--border); }
 .watch-side-brand-site { margin-left: 2px; font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-size: 13px; color: var(--muted); }
 .watch:fullscreen .watch-seg.watch-side-layout { display: flex; }
-.watch:fullscreen .watch-side-layout button { padding: 0 6px; white-space: nowrap; }
+.watch:fullscreen .watch-seg.watch-side-dual:not([hidden]) { display: flex; }
+.watch:fullscreen .watch-side-layout button, .watch:fullscreen .watch-side-dual button { padding: 0 6px; white-space: nowrap; }
+.watch:fullscreen .watch-side-dual button { font-size: 12px; }
 .watch:fullscreen .watch-stage-box.n1 .watch-chips:not([hidden]) { display: flex; }
 .watch.watch-is-multi:not(:fullscreen) .watch-main { padding: 10px 16px 12px; gap: 10px; }
 .watch.watch-is-multi:not(:fullscreen) .watch-info { gap: 8px 10px; flex-wrap: wrap; min-height: 40px; }
@@ -350,6 +384,9 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .watch-p-plat { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
 .watch-p-time { flex: none; min-width: 42px; text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .watch-custom-hint { margin: 0; font-size: 12px; color: var(--muted); }
+.watch-custom-group-title { padding: 6px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--muted); }
+.watch-ob-badge { display: inline-flex; align-items: center; padding: 0 5px; margin-right: 5px; border-radius: 4px;
+  background: var(--accent); color: var(--card); font-size: 10px; font-weight: 700; vertical-align: 1px; }
 .watch-row-rm { font: inherit; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
   border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer;
   opacity: 0; transition: opacity 0.15s, color 0.15s, background-color 0.15s; }

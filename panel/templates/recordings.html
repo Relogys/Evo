@@ -235,7 +235,7 @@
         </a>
         <div class="rec-body">
           <h3 class="rec-title" id="rt-{{ loop.index }}">
-            <a href="{{ url_for('recordings.watch', v=r.id, **list_args) }}"><span class="legend-label">{{ legend_icon(r.legend_icon) }}{{ r.title }}</span><span class="sr-only">，{{ r.subtitle }}，{{ '只有高光，共' if r.only_clips else '时长' }} {{ r.clock }}，{{ r.group_size_text }}{{ '，画面是黑的' if r.black }}</span></a>
+            <a href="{{ url_for('recordings.watch', v=r.id, **list_args) }}"><span class="legend-label">{{ legend_icon(r.legend_icon) }}{{ r.title }}</span>{% if r.observer %}<span class="rec-tag inline rec-tag-observer">赛事 OB</span>{% endif %}<span class="sr-only">，{{ r.subtitle }}，{{ '只有高光，共' if r.only_clips else '时长' }} {{ r.clock }}，{{ r.group_size_text }}{{ '，画面是黑的' if r.black }}</span></a>
           </h3>
           <p class="rec-sub">{% if r.subtitle %}{{ r.subtitle }} · {% endif %}<span class="num rec-size">{{ r.group_size_text }}</span></p>
           <div class="rec-stats">
@@ -243,6 +243,8 @@
             <span class="badge {{ r.badge }}" aria-label="第 {{ r.match.placement }} 名">{{ '#' ~ r.match.placement if r.match.placement else '—' }}</span>
             <span>击杀 <span class="num">{{ r.match.kills if r.match.kills is not none else '—' }}</span></span>
             <span>伤害 <span class="num">{{ '{:,}'.format(r.match.damage) if r.match.damage is not none else '—' }}</span></span>
+            {% elif r.observer %}
+            <span class="muted">赛事 OB 视角</span>
             {% else %}
             <span class="muted">没对上战绩</span>
             {% endif %}

@@ -14,6 +14,25 @@ ASSETS = subprocess.run(["git", "ls-files", "-z", "assets"], cwd=ROOT, capture_o
 # 小程序上线以前不打进安装包（0.4.0–0.4.3），Evo 找不到它们就不显示那一栏、不同步；2026-10-29 派圈助手过审发布，0.5.0 起打进去（用户确认）
 WITH_CLOUD = True
 CLOUD_MODULES = ["cloud_sync", "panel_cloud", "cloud_relay"]  # cloud_relay：国内备用线路（2026-11-19）
+WITH_OBSERVER = os.environ.get("EVO_OB_EDITION") == "1"
+OBSERVER_MODULES = ["observer_mode", "observer_testlab", "observer_rooms", "panel_observer"]
+OBSERVER_DATA_FILES = frozenset({
+    "config/observer.json",
+    "_observer_views.html",
+    "_settings_observer.html",
+    "_observer_bar.html",
+})
+OBSERVER_DATA_PREFIXES = ("config/templates/observer/",)
+
+
+def _is_observer_data(entry):
+    for raw in entry[:2]:
+        norm = str(raw).replace("\\", "/").lstrip("./")
+        if norm in OBSERVER_DATA_FILES or os.path.basename(norm) in OBSERVER_DATA_FILES:
+            return True
+        if any(norm == p.rstrip("/") or norm.startswith(p) or f"/{p}" in norm for p in OBSERVER_DATA_PREFIXES):
+            return True
+    return False
 
 datas = [
     (os.path.join(ROOT, "config"), "config"),                    # 识别规则
@@ -33,7 +52,14 @@ a = Analysis(
     [os.path.join(CODE, "evo_app.py")],
     pathex=[CODE],
     datas=datas,
-    excludes=["tkinter", "matplotlib", "IPython", "pytest", *([] if WITH_CLOUD else CLOUD_MODULES)],  # 用不到的大模块
+    excludes=[
+        "tkinter",
+        "matplotlib",
+        "IPython",
+        "pytest",
+        *([] if WITH_CLOUD else CLOUD_MODULES),
+        *([] if WITH_OBSERVER else OBSERVER_MODULES),
+    ],  # 用不到的大模块
     # pystray 是 LGPL：以 .py 源文件形式放在 _internal/pystray 里（不压进程序内部），别人可以换成自己改过的版本
     module_collection_mode={"pystray": "py"},
 )
@@ -41,6 +67,8 @@ a = Analysis(
 a.binaries = [b for b in a.binaries if "opencv_videoio_ffmpeg" not in b[0]]
 if not WITH_CLOUD:
     a.datas = [d for d in a.datas if os.path.basename(d[0]) != "_cloud.html"]
+if not WITH_OBSERVER:
+    a.datas = [d for d in a.datas if not _is_observer_data(d)]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

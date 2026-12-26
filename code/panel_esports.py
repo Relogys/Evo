@@ -327,8 +327,9 @@ def member(player, team, main=False):
     embed 是平台官方嵌入播放器的地址，play 是用 Evo 自己的播放器时问清晰度和播放地址的接口（都没有就是不能在窗口里播）。"""
     embed = EMBED.get(player["platform"])
     off = player["platform"] == esports_data.NO_STREAM  # 不开直播的选手：照样列在队里，标"不直播"，点不开
+    role = player.get("role") or ("ob" if main else "player")
     return {"id": player["id"], "name": player["name"], "initial": player["name"][:1].upper(),
-            "team": team, "main": main, "off": off, "platform": player["platform"],
+            "team": team, "main": main, "off": off, "role": role, "platform": player["platform"],
             "platform_name": esports_data.NO_STREAM_NAME if off else live_status.NAMES[player["platform"]],
             "room": player["room"],
             "url": live_status.room_url(player["platform"], player["room"]),
@@ -337,6 +338,91 @@ def member(player, team, main=False):
             # 弹幕（只有用 Evo 自己的播放器时才有；平台官方的嵌入播放器里本来就有它自己的弹幕）
             "danmaku": url_for("esports.danmaku_info", player_id=player["id"])
             if player["platform"] in PLAYERS and danmaku.supported(player["platform"]) else None}
+
+
+def _platforms_map(data):
+    """获取平台开关映射 无赛程数据时默认全部开启"""
+    if isinstance(data, dict) and isinstance(data.get("platforms"), dict):
+        return data["platforms"]
+    return {key: True for key in live_status.PLATFORMS}
+
+
+def _ob_edition_active():
+    """判断是否处于赛事 OB 专版态 普通版始终返回 False 保证行为零变化"""
+    try:
+        import app_settings
+        import observer_mode
+    except ImportError:
+        return False
+    try:
+        settings = app_settings.load()
+    except Exception:  # noqa: BLE001 设置不可读时回退环境变量与冻结态判定
+        settings = None
+    return observer_mode.is_ob_edition_enabled(settings)
+
+
+def _ob_rooms():
+    """仅 OB 专版开启且 observer_rooms 模块存在时读取自定义直播间 普通版返回空列表"""
+    if not _ob_edition_active():
+        return []
+    try:
+        import observer_rooms
+    except ImportError:
+        return []
+    return observer_rooms.load_rooms()
+
+
+def _event_main_streams(data):
+    """提取赛事主舞台（导播/OB）直播间列表 标 role=ob"""
+    if not data:
+        return []
+    groups = esports_data.groups(data)
+    ordered_events = groups["live"] + groups["upcoming"]
+    seen_ev = {e["id"] for e in ordered_events}
+    for ev in data.get("events") or []:
+        if ev["id"] not in seen_ev:
+            ordered_events.append(ev)
+    out, seen = [], set()
+    for ev in ordered_events:
+        for stream in esports_data.event_main(data, ev):
+            if stream["id"] in seen:
+                continue
+            seen.add(stream["id"])
+            out.append({**stream, "team": esports_data.MAIN_TEAM, "role": "ob"})
+    return out
+
+
+def _ob_shift_streams(data):
+    """仅 OB 专版合并 OB 轮班自定义房与赛事主舞台（均标 role=ob）普通版返回空列表"""
+    if not _ob_edition_active():
+        return []
+    out, seen = [], set()
+    for room in _ob_rooms():
+        if room.get("role") != "ob" or room["id"] in seen:
+            continue
+        seen.add(room["id"])
+        out.append({**room, "team": "赛事 OB", "role": "ob"})
+    for stream in _event_main_streams(data):
+        if stream["id"] in seen:
+            continue
+        seen.add(stream["id"])
+        out.append(stream)
+    return out
+
+
+def _all_custom_sources(data):
+    """统一合并自选多视角可选直播源：OB 专版含自定义房 + 赛事 main + 常规主播 普通版仅常规主播"""
+    if not _ob_edition_active():
+        return {s["id"]: {**s, "role": "player"} for s in esports_data.streamers(data)} if data else {}
+    by_id = {}
+    for room in _ob_rooms():
+        role = room.get("role") if room.get("role") in ("ob", "player") else "ob"
+        by_id[room["id"]] = {**room, "team": "赛事 OB" if role == "ob" else "自定义", "role": role}
+    for stream in _event_main_streams(data):
+        by_id.setdefault(stream["id"], stream)
+    for streamer in esports_data.streamers(data):
+        by_id.setdefault(streamer["id"], {**streamer, "role": "player"})
+    return by_id
 
 
 def roster(data, event):
@@ -495,18 +581,35 @@ def page():
     data = got["data"]
     found = esports_data.groups(data, now) if data else {"live": [], "upcoming": [], "recent": []}
     read_at = datetime.fromtimestamp(got["fetched_at"]).astimezone() if got["fetched_at"] else None
-    streamers = [{**member(s, s.get("team", "")), "watch": url_for("esports.streamers", p=s["id"])}
-                 for s in esports_data.streamers(data)]
+    ob_raw = _ob_shift_streams(data)
+    ob_ids = {s["id"] for s in ob_raw}
+    ob_rooms = [{**member(s, s.get("team", "赛事 OB"), main=True),
+                 "watch": url_for("esports.custom_watch", ids=s["id"])}
+                for s in ob_raw]
+    custom_players = [
+        {**r, "team": "自定义", "role": "player"}
+        for r in _ob_rooms()
+        if r.get("role") != "ob" and r["id"] not in ob_ids
+    ]
+    base_streamers = list(esports_data.streamers(data))
+    base_ids = {s["id"] for s in base_streamers}
+    merged_streamers = base_streamers + [r for r in custom_players if r["id"] not in base_ids]
+    streamers = [{**member(s, s.get("team", "")),
+                  "watch": url_for("esports.custom_watch", ids=s["id"]) if s["id"] not in base_ids else url_for("esports.streamers", p=s["id"])}
+                 for s in merged_streamers]
     with _status_lock:
         last_live = set(_last_live_ids)
     if last_live:
+        ob_rooms.sort(key=lambda s: 0 if s["id"] in last_live else 1)
         streamers.sort(key=lambda s: 0 if s["id"] in last_live else 1)
     return render_template(
-        "esports.html", loaded=data is not None, refreshing=bool(got.get("refreshing")),
+        "esports.html", loaded=(data is not None) or bool(ob_rooms or custom_players),
+        refreshing=bool(got.get("refreshing")),
         stale=data is not None and not got["ok"],
         read_at=f"{day_text(read_at, now)} {read_at:%H:%M}" if read_at else None,
         live=[view(e, now) for e in found["live"]], upcoming=[view(e, now) for e in found["upcoming"]],
         recent=[view(e, now) for e in found["recent"]],
+        ob_rooms=ob_rooms,
         streamers=streamers,
         follow=follow_config(data), rec=recommend_config())
 
@@ -870,7 +973,7 @@ def live_stream():
     data = data["data"] if data else None
     events = esports_data.groups(data)["live"] if data else []
     rosters = {event["id"]: esports_data.streaming(esports_data.event_players(data, event)) for event in events}
-    streamers = esports_data.streamers(data)
+    streamers = list(_all_custom_sources(data).values())
     everyone = list({p["id"]: p for players in [*rosters.values(), streamers] for p in players}.values())
     streamer_ids = {s["id"] for s in streamers}
     force_fresh = request.args.get("fresh") == "1"
@@ -1059,7 +1162,7 @@ def live():
     data = data["data"] if data else None
     events = esports_data.groups(data)["live"] if data else []
     rosters = {event["id"]: esports_data.streaming(esports_data.event_players(data, event)) for event in events}  # 不开直播的不数
-    streamers = esports_data.streamers(data)
+    streamers = list(_all_custom_sources(data).values())
     everyone = list({p["id"]: p for players in [*rosters.values(), streamers] for p in players}.values())
     found = players_status(everyone) if everyone else {}
     out = _events_summary(rosters, found)
@@ -1083,9 +1186,11 @@ def _esports_data_swr(fresh=esports_data.FRESH_SECONDS):
 
 
 def _custom_streamers(data, raw_ids):
-    if not data or not raw_ids:
+    if not raw_ids:
         return []
-    by_id = {s["id"]: s for s in esports_data.streamers(data)}
+    by_id = _all_custom_sources(data)
+    if not by_id:
+        return []
     picked, seen = [], set()
     for part in str(raw_ids).split(","):
         pid = part.strip()
@@ -1123,26 +1228,29 @@ def status_view(got):
             "avatar": safe_image(got["avatar"]), "unreachable": bool(got.get("unreachable"))}
 
 
-def watch_page_data(data, members, selected, status_url, custom=False):
+def watch_page_data(data, members, selected, status_url, custom=False, initial_grid=None):
     """看直播页里的脚本要的东西（赛事的和主播的一样）。"""
     proxy = watch_proxy.view()
-    return {"players": members, "platforms": data["platforms"], "selected": selected,
-            "status_url": status_url, "game_url": url_for("esports.game"),
-            "mpegts_url": url_for("static", filename="vendor/mpegts.js"), "token": current_app.config["TOKEN"],
-            "failed_url": url_for("esports.play_failed", player_id="_").rsplit("/", 1)[0] + "/",  # 后面接选手 id
-            "follow": follow_config(data),  # 关注（星星按钮、名单最上面"我关注的"一组）
-            "proxy": {"enabled": proxy["enabled"], "valid": proxy["valid"], "display": proxy["display"],
-                      "settings_url": url_for("settings.page") + "#h-follow"},
-            "custom": bool(custom),  # 是否自选多视角视图
-            "max_custom": CUSTOM_MAX,  # 自选多视角主播上限
-            "status_seed": _status_seed(members),  # 缓存内未过期的状态首屏直出
-            # 账号登录态只读本地缓存 避免打开看直播页同步联网阻塞
-            "accounts": {key: module.account(check=False) for key, module in {**LOGINS, **WINDOW_LOGINS}.items()},
-            # window：登录是可选的、在另开的小窗口里登录（斗鱼）；没有这一项的是扫码登录、登录了才用 Evo 自己的播放器（B站）
-            "login": {**{key: {step: url_for(f"esports.login_{step}", platform=key) for step in ("start", "poll", "logout")}
-                         for key in LOGINS},
-                      **{key: {"window": True, "state": url_for("esports.login_state", platform=key),
-                               "logout": url_for("esports.login_logout", platform=key)} for key in WINDOW_LOGINS}}}
+    out = {"players": members, "platforms": _platforms_map(data), "selected": selected,
+           "status_url": status_url, "game_url": url_for("esports.game"),
+           "mpegts_url": url_for("static", filename="vendor/mpegts.js"), "token": current_app.config["TOKEN"],
+           "failed_url": url_for("esports.play_failed", player_id="_").rsplit("/", 1)[0] + "/",  # 后面接选手 id
+           "follow": follow_config(data),  # 关注（星星按钮、名单最上面"我关注的"一组）
+           "proxy": {"enabled": proxy["enabled"], "valid": proxy["valid"], "display": proxy["display"],
+                     "settings_url": url_for("settings.page") + "#h-follow"},
+           "custom": bool(custom),  # 是否自选多视角视图
+           "max_custom": CUSTOM_MAX,  # 自选多视角主播上限
+           "status_seed": _status_seed(members),  # 缓存内未过期的状态首屏直出
+           # 账号登录态只读本地缓存 避免打开看直播页同步联网阻塞
+           "accounts": {key: module.account(check=False) for key, module in {**LOGINS, **WINDOW_LOGINS}.items()},
+           # window：登录是可选的、在另开的小窗口里登录（斗鱼）；没有这一项的是扫码登录、登录了才用 Evo 自己的播放器（B站）
+           "login": {**{key: {step: url_for(f"esports.login_{step}", platform=key) for step in ("start", "poll", "logout")}
+                        for key in LOGINS},
+                     **{key: {"window": True, "state": url_for("esports.login_state", platform=key),
+                              "logout": url_for("esports.login_logout", platform=key)} for key in WINDOW_LOGINS}}}
+    if initial_grid is not None:
+        out["initial_grid"] = initial_grid
+    return out
 
 
 @bp.route("/esports/streamers")
@@ -1181,7 +1289,9 @@ def custom_watch():
     if not picked:
         flash("请先勾选至少一位主播。", "error")
         return redirect(url_for("esports.page"))
-    members = [member(s, s.get("team", "")) for s in picked]
+    raw_grid = request.args.get("grid", "").strip()
+    initial_grid = int(raw_grid) if raw_grid in ("1", "2", "3", "4") else 1
+    members = [member(s, s.get("team", ""), main=(s.get("role") == "ob")) for s in picked]
     member_ids = {m["id"] for m in members}
     wanted = request.args.get("p")
     selected = wanted if wanted in member_ids else None
@@ -1191,7 +1301,7 @@ def custom_watch():
         "esports_watch.html", solo=True, custom=True, noun="主播", teams=[], team_count=len(members), total=len(members),
         selected=selected, event={"name": "自选多视角", "stage": f"{len(members)} 位", "state": None, "mark": None},
         members=members, rec=None,
-        page_data={**watch_page_data(data, members, selected, status_url, custom=True),
+        page_data={**watch_page_data(data, members, selected, status_url, custom=True, initial_grid=initial_grid),
                    "solo": True, "noun": "主播", "custom_ids": clean_ids,
                    "custom_status_base": url_for("esports.custom_status"), "esports_url": url_for("esports.page")})
 
@@ -1203,7 +1313,7 @@ def custom_status():
     if not picked:
         return jsonify(error="gone"), 404
     found = players_status(picked, _status_age())
-    return jsonify(checked=time.time(), platforms=data["platforms"],
+    return jsonify(checked=time.time(), platforms=_platforms_map(data),
                    players={pid: status_view(got) for pid, got in found.items()})
 
 
@@ -1261,7 +1371,10 @@ def _player(player_id):
     saved = esports_data.cached()
     data = saved["data"] if saved else None
     player = esports_data.find_stream(data, player_id) if data else None  # 名单里的选手，或者主舞台的一路
-    if player is None or player["platform"] not in PLAYERS or data["platforms"].get(player["platform"]) is False:
+    if player is None:
+        player = next((r for r in _ob_rooms() if r["id"] == player_id), None)
+    platforms = _platforms_map(data)
+    if player is None or player["platform"] not in PLAYERS or platforms.get(player["platform"]) is False:
         return None
     login = LOGINS.get(player["platform"])
     if login is not None and not login.account()["logged_in"]:

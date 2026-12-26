@@ -1,0 +1,97 @@
+{# 副屏 OB 录制状态胶囊 仅 ob_edition 为真时由 _side.html 与 esports_watch.html 弱引入 普通版可 0 字节剔除
+   前端红线：全程仅使用 textContent（零 innerHTML） 定时器与 fetch 严格接入 __evoPageSignal 与 __evoPageCleanup #}
+{% if ob_edition %}
+<div class="ob-status-capsule" data-ob-capsule data-status-url="{{ url_for('observer.observer_status') }}" role="status" aria-live="polite" title="赛事 OB 专版实时录制状态">
+  <span class="ob-capsule-dot" aria-hidden="true"></span>
+  <span class="ob-capsule-text" data-ob-capsule-text>赛事 OB 专版 · 待机</span>
+</div>
+<style>
+  .ob-edition-badge { display: inline-flex; align-items: center; gap: 5px; margin: 0 12px 6px; padding: 3px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--card); background: var(--accent); width: fit-content; }
+  .side-collapsed .ob-edition-badge, .side-collapsed .ob-status-capsule { display: none; }
+  .ob-status-capsule { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 85%, transparent); color: var(--muted);
+    font-size: 12px; line-height: 1.3; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .side .ob-status-capsule { margin: 0 12px 8px; display: flex; }
+  .watch-head .ob-status-capsule { margin-left: 6px; max-width: 320px; flex: 0 1 auto; }
+  .ob-capsule-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+  .ob-capsule-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ob-status-capsule.is-live { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--text);
+    background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+  .ob-status-capsule.is-live .ob-capsule-dot { background: var(--accent); }
+  .ob-status-capsule.is-debounce { border-color: color-mix(in srgb, #e5a00d 65%, var(--border)); color: #d98200;
+    background: color-mix(in srgb, #f5a623 14%, var(--card)); }
+  .ob-status-capsule.is-debounce .ob-capsule-dot { background: #f5a623; }
+</style>
+<script>
+(function () {
+  var nodes = Array.prototype.slice.call(document.querySelectorAll("[data-ob-capsule]")).filter(function (el) {
+    if (el.dataset.obBound === "1") return false;
+    el.dataset.obBound = "1";
+    return true;
+  });
+  if (!nodes.length) return;
+  var statusUrl = nodes[0].dataset.statusUrl || "/observer/status";
+  var pageSig = window.__evoPageSignal || undefined;
+  var disposed = false;
+  var timer = null;
+
+  function fmtElapsed(startedAt) {
+    if (!startedAt) return "00:00";
+    var ts = typeof startedAt === "number" ? startedAt * 1000 : Date.parse(String(startedAt));
+    if (isNaN(ts)) return "00:00";
+    var sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    var mm = String(Math.floor(sec / 60)).padStart(2, "0");
+    var ss = String(sec % 60).padStart(2, "0");
+    return mm + ":" + ss;
+  }
+
+  function applyRuntime(rt) {
+    nodes.forEach(function (el) {
+      var label = el.querySelector("[data-ob-capsule-text]");
+      if (!label) return;
+      el.classList.remove("is-live", "is-debounce");
+      if (!rt || !rt.active) {
+        label.textContent = "赛事 OB 专版 · 待机";
+        return;
+      }
+      var deb = Number(rt.debounce_remaining || 0);
+      if (deb > 0) {
+        el.classList.add("is-debounce");
+        label.textContent = "切屏防抖中（剩余 " + Math.ceil(deb) + "s）";
+        return;
+      }
+      el.classList.add("is-live");
+      var player = rt.current_player ? String(rt.current_player) : "—";
+      label.textContent = "OB 录制中 · " + fmtElapsed(rt.started_at) + " · 当前镜头：" + player;
+    });
+  }
+
+  function poll() {
+    if (disposed || (pageSig && pageSig.aborted)) return;
+    if (document.hidden) return;
+    fetch(statusUrl, { method: "GET", headers: { "X-Evo-Fetch": "1" }, cache: "no-store", signal: pageSig })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (!disposed && d && d.ok) applyRuntime(d.runtime); })
+      .catch(function () {});
+  }
+
+  function onVis() {
+    if (!document.hidden) poll();
+  }
+
+  timer = setInterval(poll, 5000);
+  document.addEventListener("visibilitychange", onVis, { signal: pageSig });
+  if (Array.isArray(window.__evoPageCleanup)) {
+    window.__evoPageCleanup.push(function () {
+      disposed = true;
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    });
+  }
+  poll();
+})();
+</script>
+{% endif %}

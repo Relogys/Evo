@@ -110,6 +110,14 @@ def choice():
 
 def game_window_handle():
     """Apex 的窗口句柄（它最大的那个看得见的顶层窗口），游戏没开、窗口还没出来返回 None。不打开游戏进程（原则 1）。"""
+    try:
+        import observer_testlab
+    except ImportError:
+        observer_testlab = None
+    if observer_testlab is not None:
+        target = observer_testlab.get_active_test_target()
+        if target is not None:
+            return target["hwnd"]
     return find_window(game_window.game_pid())
 
 

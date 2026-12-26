@@ -1,0 +1,76 @@
+{
+  "_说明": "赛事 OB 专版独立配置（见 code/observer_mode.py）。坐标以 1920x1080 为基准 [x, y, 宽, 高]，运行时按 layout.Mapping 缩放。参数基于 1440p60 繁中 OB 实录 31 帧标定，严禁二值化、CLAHE 或 3x 过度放大。",
+  "base_resolution": [1920, 1080],
+  "edition": {
+    "env_var": "EVO_OBSERVER_MODE",
+    "setting_key": "observer_mode_enabled",
+    "default_enabled": true
+  },
+  "detection": {
+    "anchor": ["top", "left"],
+    "debug_block_roi": [0, 29, 288, 53],
+    "debug_block_relative": [0.0, 0.026, 0.15, 0.049],
+    "line_spacing_px": 10.5,
+    "debug_keywords": ["NAME", "POS", "ANG", "VEL"],
+    "min_debug_keywords": 2,
+    "confirm_frames": 3,
+    "require_not_spectating": true,
+    "require_not_squad_out": true,
+    "team_switcher_hint": {
+      "anchor": ["bottom", "left"],
+      "y_range": [755, 855],
+      "optional": true,
+      "_说明": "左下角战队切换栏受 HUD 边距影响存在约 50px 纵向浮动且 @ 槽位并非必有 仅作辅助参考不作硬门槛"
+    }
+  },
+  "name_ocr": {
+    "anchor": ["top", "left"],
+    "roi": [0, 28, 420, 20],
+    "roi_relative": [0.0, 0.026, 0.219, 0.018],
+    "interval_seconds": 1.0,
+    "preprocess": "gray",
+    "fallback_preprocess": "inv_2x",
+    "fallback_min_score": 0.85,
+    "min_score": 0.55,
+    "prefix_pattern": "^NAME\\s*[:：;.,|\\s]*",
+    "min_name_length": 1,
+    "max_name_length": 64,
+    "_说明": "必须保留 NAME: 前缀整行裁剪 避开顶部罗盘 x>=500 主路径 gray 低置信或空读回退 inv_2x"
+  },
+  "session": {
+    "alt_tab_debounce_seconds": 30.0,
+    "end_screens": {
+      "champion": {
+        "enabled": true,
+        "anchor": "top",
+        "roi": [560, 330, 800, 330],
+        "template": "observer/champion_zh_tw.png",
+        "min_similarity": 0.35,
+        "keywords": ["冠軍", "冠军", "CHAMPION"]
+      },
+      "bottom_rank1": {
+        "enabled": true,
+        "anchor": "bottom",
+        "roi": [870, 957, 180, 56],
+        "template": "observer/rank1_bottom.png",
+        "min_similarity": 0.45,
+        "keywords": ["排名 #1", "排名#1", "#1"]
+      },
+      "custom_scoreboard": {
+        "enabled": true,
+        "anchor": "top",
+        "roi": [0, 18, 1920, 42],
+        "template": "observer/custom_scoreboard_bar.png",
+        "min_similarity": 0.45,
+        "keywords": ["觀戰", "管理員控制", "观战", "管理员控制", "SPECTATE", "ADMIN"]
+      },
+      "lobby": {
+        "enabled": true,
+        "screens": ["lobby", "summary", "xp", "champion"]
+      }
+    }
+  },
+  "highlights": {
+    "allowed_events": ["knock", "assist_knock", "champion"]
+  }
+}

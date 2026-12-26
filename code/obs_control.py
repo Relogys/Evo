@@ -806,7 +806,12 @@ class ObsRecording:
                 self.log(f"录像：OBS 那边的空文件删不掉（{e.strerror or e}），还在 {source}")
             self.log("录像：OBS 什么都没录到（刚开始录就停了）")
             return None
-        info = info or {}
+        info = dict(info) if isinstance(info, dict) else {}
+        is_observer = bool(info.pop("observer", False))
+        camera_views = info.pop("camera_views", None)
+        observer_end_reason = info.pop("observer_end_reason", None)
+        if is_observer:
+            info.pop("account", None)
         label = "_".join(recorder.safe_name(info[k]) for k in ("mode", "legend") if info.get(k))
         folder = self.out_dir / self.started.strftime("%Y-%m")
         folder.mkdir(parents=True, exist_ok=True)
@@ -824,15 +829,27 @@ class ObsRecording:
             self.log(f"录像：OBS 录的文件转不成 MP4（{last[0]}），原文件留在 {source}")
             return None
         size_mb = out.stat().st_size / 2 ** 20
+        events = list(self.events)
+        if is_observer:
+            allowed = ("knock", "assist_knock", "champion")
+            events = [dict(e) for e in events if isinstance(e, dict) and e.get("kind") in allowed]
         meta = {
             "version": 1, "video": out.name, "started": self.started.isoformat(timespec="seconds"),
             "ended": datetime.now().isoformat(timespec="seconds"), "match": info,
             "first_frame": 0.0,  # 事件的时刻从 OBS 开始录算起，就是 MP4 里的位置
-            "events": list(self.events), "outages": [], "hud_changes": list(self.hud_changes),
+            "events": events, "outages": [], "hud_changes": list(self.hud_changes),
             "options": {"source": "obs"}, "encoder": None, "b_frames": None,
             "size": list(self.size) if self.size and all(self.size) else None, "bitrate": None, "parts": 1, "audio": None,
             "obs": {"version": self.version, "file": source.name},
         }
+        if is_observer:
+            meta.pop("account", None)
+            if isinstance(meta.get("match"), dict):
+                meta["match"].pop("account", None)
+            meta["observer"] = True
+            meta["camera_views"] = [dict(v) for v in (camera_views or ())]
+            if observer_end_reason:
+                meta["observer_end_reason"] = str(observer_end_reason)
         extra = dict(self.meta_extra())
         meta["obs"].update(extra.pop("obs", {}))
         meta.update(extra)

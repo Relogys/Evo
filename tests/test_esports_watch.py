@@ -112,7 +112,7 @@ def main():
     out["占满窗口、没有侧边栏（导航、主题按钮），有\"← 赛事\"能回去；写着赛事名、阶段和\"进行中\""] = (
         '<nav class="nav"' not in raw and 'id="theme-toggle"' not in raw and 'id="side"' not in raw
         and 'class="wrap watch-wrap"' in raw
-        and 'href="/esports"' in head and text(head).split() == ["电竞", "职业联赛", "第", "3", "周", "B", "组对", "C", "组", "进行中", "单屏", "双屏", "三屏", "四屏", "四宫格", "多屏全屏"]
+        and 'href="/esports"' in head and text(head).split() == ["电竞", "职业联赛", "第", "3", "周", "B", "组对", "C", "组", "进行中", "单屏", "双屏", "三屏", "四屏", "四宫格", "左右", "上下", "一大一小", "多屏全屏"]
         and "es-live-tag" in head)
     out["多屏同看：顶上有\"单屏 / 双屏 / 三屏 / 四屏 / 四宫格\"（默认单屏）；播放器那一块的格子由脚本画，每格问播放地址时带着是第几格"] = (
         [(m, on) for m, on in re.findall(r'aria-pressed="(true|false)" data-layout="(\d)"', head)]
@@ -129,9 +129,25 @@ def main():
         and ".watch-stage-box:is(.n3, .n4:not(.grid)) .watch-cell:not(.main-slot) { grid-column: 2; }" in css
         and ".watch-stage-box.n4.grid { max-width: calc(var(--multi-h) * 16 / 9); }" in css
         and ".watch-stage-box.n2 { aspect-ratio: 32 / 9; max-width: calc(var(--multi-h) * 32 / 9); }" in css
-        and "function big() { return st.layout === 3 || (st.layout === 4 && !st.grid); }" in raw
+        and 'function big() { return st.layout === 3 || (st.layout === 4 && !st.grid) || (st.layout === 2 && st.dualMode === "focus"); }' in raw
         and 'if (big() && e.target.closest && e.target.closest(".watch-controls")) return;' in raw
         and 'big() ? "换到大屏" : "选这一格"' in raw)
+    out["双屏排版切换（左右/上下/一大一小）、可拖拽分隔条与防 iframe 吞事件 CSS 与模板契约"] = (
+        'id="watch-dual-head" role="group" aria-label="双屏排版" hidden' in head
+        and 'id="watch-dual-side" role="group" aria-label="双屏排版" hidden' in raw
+        and raw.count('data-dual="side"') == 2
+        and raw.count('data-dual="stack"') == 2
+        and raw.count('data-dual="focus"') == 2
+        and 'var DUAL_MODE_KEY = "evo-watch-dual-mode";' in raw
+        and 'var DUAL_SPLIT_KEY = "evo-watch-dual-split";' in raw
+        and 'dualResizer.setAttribute("role", "separator");' in raw
+        and 'dualResizer.setAttribute("tabindex", "0");' in raw
+        and ".watch-stage-box.is-resizing iframe { pointer-events: none; }" in css
+        and ".watch-stage-box.n2.dual-stack { aspect-ratio: auto; height: var(--multi-h);" in css
+        and ".watch-stage-box.n2.dual-focus .watch-cell.main-slot { grid-column: 1; grid-row: 1; }" in css
+        and ".watch.side-off:not(:fullscreen) .watch-stage-box.n2.dual-stack:not(:fullscreen) { height: var(--stage-h);" in css
+        and ".watch:fullscreen .watch-stage-box.n2.dual-stack {" in css
+        and ".watch:fullscreen .watch-seg.watch-side-dual:not([hidden]) { display: flex; }" in css)
     out["四宫格（2×2，四格一样大：原来的四屏）还留着，和四屏（一大三小）是两个按钮"] = (
         ".watch-stage-box.n2 .watch-screen, .watch-stage-box.n4.grid .watch-screen { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in css
         and 'st.grid = count === 4 && !!grid;' in raw and '(st.grid ? " grid" : "")' in raw
@@ -432,7 +448,7 @@ def main():
         and side.count("<details") == 1 and 'id="watch-fav" data-fav' in side  # 只有"我关注的"那一组能折叠
         and 'data-solo' in side and len(rows) == 3 and all(" disabled" in row for row in rows)
         and [text(row).split()[-2] for row in rows] == ["斗鱼", "虎牙", "B站"] and "<i>二主播</i>" not in side
-        and text(side).startswith("单屏 双屏 三屏 四屏 四宫格 主播 正在看谁在播… 全部 3 位 在播的") and "现在没有主播在播。" in side)  # 前五个只在多屏全屏时显示
+        and text(side).startswith("单屏 双屏 三屏 四屏 四宫格 左右 上下 一大一小 主播 正在看谁在播… 全部 3 位 在播的") and "现在没有主播在播。" in side)  # 前八个只在多屏全屏时显示
     out["给脚本的数据：是主播名单（solo）、页面上称呼\"主播\"、问状态的地址是主播的；网址里的 p 是名单里的主播才选中；能播的平台带着问播放地址的接口"] = (
         info.get("solo") is True and info.get("noun") == "主播" and info.get("status_url") == "/esports/streamers/status"
         and info.get("selected") == "huya-902" and [p["id"] for p in info["players"]] == [s["id"] for s in STREAMERS]
@@ -900,6 +916,7 @@ function runScenario(opts) {
         if (k === "data-remove") this.dataset.remove = String(v);
         if (k === "data-layout") this.dataset.layout = String(v);
         if (k === "data-grid") this.dataset.grid = String(v);
+        if (k === "data-dual") this.dataset.dual = String(v);
       },
       getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
       removeAttribute(k) { delete this.attrs[k]; },
@@ -1010,6 +1027,7 @@ function runScenario(opts) {
     if (sel === ".watch-custom-back") return el.classList.contains("watch-custom-back");
     if (sel === ".watch-cell") return el.classList.contains("watch-cell");
     if (sel === ".watch-cell-btn") return el.classList.contains("watch-cell-btn");
+    if (sel === ".watch-dual-resizer") return el.classList.contains("watch-dual-resizer");
     if (sel === ".watch-player") return el.classList.contains("watch-player");
     if (sel === ".watch-video") return el.classList.contains("watch-video");
     if (sel === "button") return el.tagName === "BUTTON";
@@ -1019,6 +1037,7 @@ function runScenario(opts) {
     if (sel === "[data-time]") return el.hasAttribute("data-time");
     if (sel === "[data-act=\"remove\"]") return el.getAttribute("data-act") === "remove";
     if (sel === "[data-layout]") return el.hasAttribute("data-layout");
+    if (sel === "[data-dual]") return el.hasAttribute("data-dual");
     if (sel === "[data-filter]") return el.hasAttribute("data-filter");
     if (sel === "[data-main-more]") return el.hasAttribute("data-main-more");
     if (sel === ".watch-team-logo img") return el.tagName === "IMG" && el.parentNode && el.parentNode.classList.contains("watch-team-logo");
@@ -1047,7 +1066,12 @@ function runScenario(opts) {
   const rootWatch = reg("div", "watch", "watch");
   const stageBox = makeEl("div");
   stageBox.className = "watch-stage-box n1";
+  const stageStyleProps = {};
+  stageBox.style.setProperty = (k, v) => { stageStyleProps[k] = String(v); };
+  stageBox.style.getPropertyValue = (k) => stageStyleProps[k] || "";
+  stageBox.style.removeProperty = (k) => { delete stageStyleProps[k]; };
   const screen = reg("div", "watch-screen", "watch-screen");
+  screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600 });
   stageBox.appendChild(screen);
   rootWatch.appendChild(stageBox);
   reg("span", "watch-stage", "watch-stage");
@@ -1065,6 +1089,22 @@ function runScenario(opts) {
   reg("button", "watch-follow");
   reg("button", "watch-login");
   reg("button", "watch-wall-full");
+  const dualHead = reg("div", "watch-dual-head", "watch-seg watch-dual-layout");
+  dualHead.hidden = true;
+  const dualSide = reg("div", "watch-dual-side", "watch-seg watch-side-dual");
+  dualSide.hidden = true;
+  const dualBtns = ["side", "stack", "focus"].map((m) => {
+    const b = makeEl("button");
+    b.setAttribute("data-dual", m);
+    dualHead.appendChild(b);
+    return b;
+  });
+  const dualSideBtns = ["side", "stack", "focus"].map((m) => {
+    const b = makeEl("button");
+    b.setAttribute("data-dual", m);
+    dualSide.appendChild(b);
+    return b;
+  });
   reg("div", "watch-edge");
   const side = reg("aside", "watch-side", "watch-side");
   reg("span", "watch-count", "watch-count");
@@ -1184,6 +1224,7 @@ function runScenario(opts) {
     },
     querySelectorAll: (sel) => {
       if (sel === "[data-layout]") return layoutBtns;
+      if (sel === "[data-dual]") return dualBtns.concat(dualSideBtns);
       if (sel === ".watch-team-box") return [soloBox];
       if (sel === ".watch-p") return listWrap.querySelectorAll(".watch-p");
       if (sel === "#watch-list .watch-p") return listWrap.querySelectorAll(".watch-p");
@@ -1250,6 +1291,9 @@ function runScenario(opts) {
     cancelAnimationFrame: () => {},
     performance: { now: () => 1000 },
     addEventListener: (t, fn) => { (listeners.win[t] = listeners.win[t] || []).push(fn); },
+    removeEventListener: (t, fn) => {
+      if (listeners.win[t]) listeners.win[t] = listeners.win[t].filter((f) => f !== fn);
+    },
     setTimeout: (fn, ms) => {
       const id = timerSeq++;
       createdTimers.push({ id, ms, fn });
@@ -1274,10 +1318,14 @@ function runScenario(opts) {
   const ctx = vm.createContext(win);
   vm.runInContext(scriptCode, ctx);
 
+  function dispatchWin(type, evt) {
+    const e = Object.assign({ type, target: win, preventDefault() {}, stopPropagation() {} }, evt || {});
+    (listeners.win[type] || []).slice().forEach((fn) => fn.call(win, e));
+  }
   return {
-    doc, win, side, menuEl, menuBtn, rootWatch, stageBox, byIdEl, screen, listWrap, layoutBtns,
+    doc, win, side, menuEl, menuBtn, rootWatch, stageBox, byIdEl, screen, listWrap, layoutBtns, dualHead, dualSide, dualBtns, dualSideBtns,
     fetchCalls, replaceCalls, sessionMap, localMap, createdTimers, clearedTimers, createdImgs, pendingFetches,
-    dispatchDoc,
+    dispatchDoc, dispatchWin,
     advanceNow: (ms) => { fakeNow += ms; },
     getSortCalls: () => sortCalls,
     resetSortCalls: () => { sortCalls = 0; },
@@ -1728,6 +1776,81 @@ function runScenario(opts) {
     && sDowngrade.stageBox.classList.contains("grid") === false
     && sDowngrade.localMap["evo-watch-layout"] === savedLayoutStr;
 
+  // 场景 11: 双屏排版切换（左右/上下/一大一小）、主副互换、拖拽/键盘/双击重置、防 iframe 吞事件与不断流不重载
+  const sDual = runScenario({
+    pathname: "/esports/custom/watch",
+    pageData: {
+      solo: true, custom: true, noun: "主播", initial_grid: 2,
+      players: [mkPlayer("bilibili-901", "OB1", "bilibili"), mkPlayer("bilibili-902", "OB2", "bilibili")],
+      custom_ids: ["bilibili-901", "bilibili-902"], custom_status_base: "/esports/custom/status",
+      esports_url: "/esports", selected: "bilibili-901",
+      status_seed: {
+        "bilibili-901": { state: "live", loop: false, title: "OB1", since: 1794900000, avatar: "", unreachable: false },
+        "bilibili-902": { state: "live", loop: false, title: "OB2", since: 1794900000, avatar: "", unreachable: false },
+      },
+      status_url: "/esports/custom/status?ids=bilibili-901,bilibili-902", game_url: "/esports/game",
+      failed_url: "/esports/failed/", mpegts_url: "/static/vendor/mpegts.js",
+      platforms: { douyu: true, bilibili: true }, accounts: {}, login: { bilibili: { start: "/s", poll: "/p", logout: "/l", state: "/st" } }, token: "tok", follow: { ids: [] },
+    },
+  });
+  const dualFramesBefore = sDual.screen.querySelectorAll("iframe");
+  const resizer = sDual.screen.querySelector(".watch-dual-resizer");
+  const dualInitOk = dualFramesBefore.length === 2
+    && sDual.dualHead.hidden === false
+    && sDual.dualSide.hidden === false
+    && !!resizer && resizer.hidden === false
+    && resizer.getAttribute("role") === "separator"
+    && resizer.getAttribute("aria-orientation") === "vertical"
+    && resizer.getAttribute("aria-valuenow") === "50"
+    && sDual.stageBox.classList.contains("dual-side")
+    && sDual.stageBox.style.getPropertyValue("--dual-split") === "50%";
+  // 切换上下模式：垂直堆叠且不重载 iframe
+  sDual.dualBtns[1].dispatch("click");
+  const dualStackOk = sDual.stageBox.classList.contains("dual-stack")
+    && resizer.getAttribute("aria-orientation") === "horizontal"
+    && sDual.localMap["evo-watch-dual-mode"] === "stack"
+    && sDual.screen.querySelectorAll("iframe")[0] === dualFramesBefore[0]
+    && sDual.screen.querySelectorAll("iframe")[1] === dualFramesBefore[1];
+  // 切换一大一小模式：默认 70%，big() 生效并给主屏加 main-slot，点副屏一键切主副且不重载 iframe
+  sDual.dualBtns[2].dispatch("click");
+  const dualCells = sDual.screen.querySelectorAll(".watch-cell");
+  const dualFocusBeforeSwap = sDual.stageBox.classList.contains("dual-focus")
+    && sDual.stageBox.style.getPropertyValue("--dual-split") === "70%"
+    && dualCells[0].classList.contains("main-slot") === true
+    && dualCells[1].classList.contains("main-slot") === false
+    && dualCells[1].querySelectorAll(".watch-cell-btn")[0].title === "换到大屏（声音跟着这一格）";
+  dualCells[1].querySelectorAll(".watch-cell-btn")[0].dispatch("click");
+  const dualFocusSwapped = dualCells[0].classList.contains("main-slot") === false
+    && dualCells[1].classList.contains("main-slot") === true
+    && sDual.byIdEl["watch-name"].textContent === "OB2"
+    && sDual.screen.querySelectorAll("iframe")[0] === dualFramesBefore[0]
+    && sDual.screen.querySelectorAll("iframe")[1] === dualFramesBefore[1];
+  // 拖拽分隔条：pointerdown 加 is-resizing，pointermove 限幅 25%-75%，pointerup 移除 is-resizing 并持久化
+  resizer.dispatch("pointerdown", { button: 0, pointerType: "mouse", pointerId: 1 });
+  const resizingDuringDrag = sDual.stageBox.classList.contains("is-resizing") === true;
+  sDual.dispatchWin("pointermove", { clientX: 900, clientY: 100 });
+  const clampedMaxOk = sDual.stageBox.style.getPropertyValue("--dual-split") === "75%"
+    && resizer.getAttribute("aria-valuenow") === "75";
+  sDual.dispatchWin("pointermove", { clientX: 100, clientY: 100 });
+  const clampedMinOk = sDual.stageBox.style.getPropertyValue("--dual-split") === "25%"
+    && resizer.getAttribute("aria-valuenow") === "25";
+  sDual.dispatchWin("pointermove", { clientX: 620, clientY: 100 });
+  sDual.dispatchWin("pointerup", {});
+  const dragReleasedOk = sDual.stageBox.classList.contains("is-resizing") === false
+    && sDual.stageBox.style.getPropertyValue("--dual-split") === "62%"
+    && sDual.localMap["evo-watch-dual-split"] === "62";
+  // 方向键微调 ±5% 与双击恢复默认 70%
+  resizer.dispatch("keydown", { key: "ArrowRight" });
+  const keyStepOk = sDual.stageBox.style.getPropertyValue("--dual-split") === "67%";
+  resizer.dispatch("dblclick");
+  const dblclickResetOk = sDual.stageBox.style.getPropertyValue("--dual-split") === "70%"
+    && sDual.localMap["evo-watch-dual-split"] === "70";
+  // 切回单屏时隐藏双屏切换组与分隔条
+  sDual.layoutBtns[0].dispatch("click");
+  const dualHiddenOnSingle = sDual.dualHead.hidden === true
+    && sDual.dualSide.hidden === true
+    && resizer.hidden === true;
+
   const result = {
     seededImmediate, layoutUrlOk, activeOnlyOk, layoutBackUrlOk, unseededWaits, unseededHydrated,
     afterOneRm, afterAllRm, removePlayingOk,
@@ -1737,6 +1860,9 @@ function runScenario(opts) {
     partialSeedFailOk,
     autoExpandOk, autoPickBOk, autoPickCOk, autoPickDOk, autoFocusExistingOk, bigSlotOk,
     restoreFullOk, clickFocusDiffAudioOk, expandKeepAudioOk, floatSafeBootOk, urlFullFocusOk, downgradeOk,
+    dualInitOk, dualStackOk, dualFocusBeforeSwap, dualFocusSwapped,
+    resizingDuringDrag, clampedMaxOk, clampedMinOk, dragReleasedOk,
+    keyStepOk, dblclickResetOk, dualHiddenOnSingle,
   };
   console.log(JSON.stringify(result));
   if (!Object.values(result).every(Boolean)) process.exit(1);

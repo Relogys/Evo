@@ -72,6 +72,10 @@ try:  # 账户页"微信小程序"一块（2026-12-01 以前在设置页）。�
     import panel_cloud  # ：没有就不显示这一块
 except ImportError:
     panel_cloud = None
+try:  # 赛事 OB 专版测试台与运行态接口（打包普通版 WITH_OBSERVER=False 时整文件剔除）
+    import panel_observer
+except ImportError:
+    panel_observer = None
 from panel_common import NAV, account_view, autosave, back_to_page, db, db_path, is_demo_db, time_text
 from panel_ranges import DEFAULT_RANGE
 from panel_settings import FEEDBACK_GROUP, season_countdown, sidebar_auto_seconds
@@ -114,6 +118,8 @@ app.config["DB"] = storage.DB_PATH
 panel_common.app = app
 if panel_cloud is not None:
     app.register_blueprint(panel_cloud.bp)  # 账户页"微信小程序"：绑定、解绑、立即同步（panel_cloud.py）
+if panel_observer is not None:
+    app.register_blueprint(panel_observer.bp)  # 赛事 OB 专版测试台：运行态、离线 MP4 回放与窗口实机联测（panel_observer.py）
 app.register_blueprint(panel_seasons.bp)  # 数据页的「赛季」标签：录入历史赛季数据（panel_seasons.py）
 app.register_blueprint(panel_packs.bp)  # 开箱流水、凭证和火花保底进度
 app.register_blueprint(panel_account.bp)  # 账户页：Evo 账户、云备份、游戏账号、换头像（panel_account.py；从侧边栏的账户块进）
@@ -318,6 +324,8 @@ def template_globals():
         "partner_icon": PARTNER_ICON,
         # QQ 群号：设置页"关于 Evo"、反馈页连不上时写
         "feedback_group": FEEDBACK_GROUP,
+        # 赛事 OB 专版开关：普通版或未挂载 panel_observer 时恒为 False
+        "ob_edition": panel_observer.ob_edition_enabled() if panel_observer is not None else False,
     }
 
 

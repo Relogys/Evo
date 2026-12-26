@@ -59,7 +59,23 @@
 .rec-duration { position: absolute; right: 8px; bottom: 8px; padding: 2px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.72); color: #FFFFFF; font-size: 12px; }
 .rec-tag { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px;
   background: var(--warn-pill-bg); border: 1px solid var(--warn-pill-border); color: var(--warn-text); }
+.rec-tag-observer { background: color-mix(in srgb, var(--accent) 16%, var(--card)); border-color: var(--accent); color: var(--accent); }
 .rec-tag.inline { position: static; vertical-align: middle; font-weight: 400; }
+.rec-tag.inline.rec-tag-observer { margin-left: 6px; }
+.rec-ob-views { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--border); border-left: 3px solid var(--accent); background: var(--inset); }
+.rec-ob-views-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 10px; }
+.rec-ob-views-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.rec-ob-views-head .note { margin: 0; font-size: 12px; }
+.rec-ob-players { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.rec-ob-player { font: inherit; font-size: 12px; padding: 4px 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; }
+.rec-ob-player:hover:not(.on) { border-color: var(--muted); }
+.rec-ob-player.on { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+.rec-ob-player:focus-visible, .rec-ob-seg:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.rec-ob-segments { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.rec-ob-segments li[hidden] { display: none; }
+.rec-ob-seg { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.rec-ob-seg:hover, .rec-ob-seg.active { border-color: var(--accent); color: var(--accent); }
+.rec-ob-seg-time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 /* 播放页暂停侧栏彩灯动画，减少视频播放时的合成开销 */
 html:has(.rec-watch) .side-holiday-lights span { animation: none; }
 /* 播放页：录出来整段全黑时播放器上面的说明（只是说明、点不了：不要 .banner-warn 悬停时的描边） */

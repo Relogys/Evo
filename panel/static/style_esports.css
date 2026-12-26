@@ -298,3 +298,8 @@
 @media (prefers-reduced-motion: reduce) { .sc-event, .pw-badge, .pw-go, .sc-chev, .wk-chip { transition: none; } .pw-badge:hover .pw-go { transform: none; }
   .sc-table tr.sc-player:not([hidden]) { animation: none; } }
 
+/* 赛事 OB 顶部条与徽章 */
+.es-ob-badge { display: inline-flex; align-items: center; padding: 1px 6px; margin-right: 5px; border-radius: 4px;
+  background: var(--accent); color: var(--card); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; flex: none; }
+.es-pick-ob-btn { height: 32px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+

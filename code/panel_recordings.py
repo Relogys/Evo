@@ -336,6 +336,47 @@ def _thumb_url(rid, thumb_mtime):
     return f"{base}&t={thumb_mtime}" if thumb_mtime is not None else base
 
 
+def _is_observer_meta(meta):
+    """判断录像 sidecar 是否为赛事 OB 录像 兼容顶层与 match 嵌套标记"""
+    if not isinstance(meta, dict):
+        return False
+    if meta.get("observer"):
+        return True
+    match_meta = meta.get("match")
+    return isinstance(match_meta, dict) and bool(match_meta.get("observer"))
+
+
+def _parse_camera_views(raw):
+    """规范化赛事 OB 镜头视角区间列表 过滤非法条目并按起始秒排序"""
+    if not isinstance(raw, list):
+        return []
+    views = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        start = entry.get("from")
+        end = entry.get("to")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if not isinstance(start, (int, float)) or isinstance(start, bool):
+            continue
+        if not isinstance(end, (int, float)) or isinstance(end, bool):
+            end = start
+        start_f = max(0.0, float(start))
+        end_f = max(start_f, float(end))
+        views.append({
+            "from": round(start_f, 3),
+            "to": round(end_f, 3),
+            "from_clock": clock(start_f),
+            "to_clock": clock(end_f),
+            "name": name.strip(),
+            "source": str(entry.get("source") or "camera_view"),
+        })
+    views.sort(key=lambda item: (item["from"], item["to"]))
+    return views
+
+
 def load(video, *, video_stat=None, thumb_mtime=None):
     """一个录像的信息（字典）。"""
     st = video_stat if video_stat is not None else video.stat()
@@ -369,7 +410,9 @@ def load(video, *, video_stat=None, thumb_mtime=None):
             if duration and b > a:
                 outages.append({"left": a / duration * 100, "width": max(0.4, (b - a) / duration * 100), "seconds": b - a})
     match_meta = meta.get("match") if isinstance(meta.get("match"), dict) else {}
-    legend = match_meta.get("legend")
+    is_observer = _is_observer_meta(meta)
+    camera_views = _parse_camera_views(meta.get("camera_views")) if is_observer else []
+    legend = None if is_observer else match_meta.get("legend")
     # 高光片段 开始时刻和哪一局都按整局算
     hl_raw = meta.get("highlight") if isinstance(meta.get("highlight"), dict) else None
     hl = meta["highlight"] if highlights.is_clip(meta) and hl_raw is not None else None
@@ -397,11 +440,12 @@ def load(video, *, video_stat=None, thumb_mtime=None):
         "end": started + timedelta(seconds=first_frame + span),
         "when": when_text(started), "duration": duration, "clock": clock(duration),
         "size": size, "size_text": size_text(size),
-        "legend": legend, "title": legend or "录像", "unfinished": "_未完成" in video.stem,
+        "legend": legend, "title": "赛事 OB" if is_observer else (legend or "录像"), "unfinished": "_未完成" in video.stem,
+        "observer": is_observer, "camera_views": camera_views,
         "black": bool(meta.get("black")),  # 录完抽帧看出整段全黑（obs_control.ObsRecording.finish）
         "embedded": bool(isinstance(meta.get("obs"), dict) and meta["obs"].get("embedded")),  # 内置 OBS 录的（黑屏时说的话不一样）
         "events": events, "marks": marks, "outages": outages, "match": None,
-        "sidecar_account": recording_accounts.extract_sidecar_account(meta), "match_account": None,
+        "sidecar_account": None if is_observer else recording_accounts.extract_sidecar_account(meta), "match_account": None,
         "sidecar_stat": sidecar_stat, "full_path": full,
         "protect_group": protect_group, "is_edit": is_edit,
         "thumb_mtime": thumb_mtime, "thumb_url": _thumb_url(rid, thumb_mtime),
@@ -516,14 +560,17 @@ def attach_matches(items):
     """给每个录像找战绩里的那一局（结束时刻落在录像里，往后留 MATCH_SLACK），找到的放进 item["match"]。"""
     if not items:
         return items
-    lo = min(r["started"] for r in items)
-    hi = max(r["end"] for r in items) + MATCH_SLACK
+    personal = [r for r in items if not r.get("observer")]
+    if not personal:
+        return items
+    lo = min(r["started"] for r in personal)
+    hi = max(r["end"] for r in personal) + MATCH_SLACK
     rows = _db().execute(
         "SELECT match_id, placement, kills, damage, mode, map, legend, edited, ended_at, account_id, player_name FROM matches "
         "WHERE ended_at BETWEEN ? AND ? ORDER BY ended_at",
         (f"{lo:%Y-%m-%d %H:%M:%S}", f"{hi:%Y-%m-%d %H:%M:%S}")).fetchall()
     ended_at = [(datetime.strptime(m["ended_at"], "%Y-%m-%d %H:%M:%S"), m) for m in rows]  # 点一次星标也要找一遍，别每个录像都重新换算
-    for r in items:
+    for r in personal:
         best = None
         for ended, m in ended_at:
             if r["started"] <= ended <= r["end"] + MATCH_SLACK:
@@ -757,6 +804,8 @@ def _account_scope_cards(cards, *, only_unowned=False, view=None, path_stamp=Non
 def _single_match_account(video, meta):
     """按单个录像起止时间窗查匹配战绩 避免缩略图和视频流扫描整目录"""
     meta = meta if isinstance(meta, dict) else {}
+    if _is_observer_meta(meta):
+        return None
     started = _started(video, meta)
     duration = meta.get("duration") if isinstance(meta.get("duration"), (int, float)) else None
     if duration is None:

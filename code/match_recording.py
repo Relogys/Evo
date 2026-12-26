@@ -66,6 +66,7 @@ from paths import DATA_DIR
 
 SETTING = "recording_enabled"
 DEFAULT_LIMIT_GB = 30
+OBSERVER_ALLOWED_EVENTS = frozenset({"knock", "assist_knock", "champion"})
 PENDING_DIR = "recording_pending"  # 数据文件夹里：停止记录时还没读完击杀的几局（下次记录时接着读，见 _save_pending）
 CLOSE_SECONDS = 30  # 停止记录时最多读多久（config 的 kills.close_seconds；托盘等记录程序 100 秒就强制结束它）
 MAX_PENDING_SNIPS = 800  # 连续多局未回大厅时待读击杀块全局上限（约 32 MB）
@@ -211,6 +212,7 @@ class MatchRecorder:
         self.match_account = None
         self.match_place = None
         self.rec = None
+        self.observer_active = False
         self.rules = None
         self.covered = None  # 已经录过（或正在录）的那一局：InMatchWatcher.started，或开局画面的 "start"
         self.state = None
@@ -315,7 +317,10 @@ class MatchRecorder:
         deadline = time.monotonic() + kills.get("close_seconds", CLOSE_SECONDS)
         self._drain_start()
         if self.rec is not None:
-            self._finish()
+            if self.observer_active:
+                self.finish_observer(end_reason="stop")
+            else:
+                self._finish()
         else:
             self._cancel_pending_start()
         for worker in list(self.workers):
@@ -599,6 +604,7 @@ class MatchRecorder:
             else:
                 self.log(msg)
         if cleared:
+            self.observer_active = False
             self.state = None
             self.top = None
             self.stop_at = None
@@ -1118,3 +1124,173 @@ class MatchRecorder:
                 job["finished"].set()
 
         self._background(work, "录像拼 MP4")
+
+    # ---------- 赛事 OB 独立会话（豁免靶场删片、模式过滤、高光裁剪、个人账号快照与击杀 OCR 队列） ----------
+
+    def start_observer(self):
+        """开启赛事 OB 独立录制会话 自动豁免 genuine wanted_modes keep_only keep_rules 且不写个人 account"""
+        self._drain_start()
+        if self.rec is not None:
+            return self.observer_active
+        settings = self.settings()
+        self.warm_at = None
+        if not settings.get(SETTING, False):
+            return False
+        self.rules = self.rules or recorder.load_rules()
+        ffmpeg = recorder.find_ffmpeg(self.data_dir)
+        out_dir = Path(settings.get("recording_dir") or self.data_dir / "recordings")
+        if obs_control.strategy(settings) == "obs":
+            ready = self._ensure_obs(settings)
+            if ready != "running":
+                if ready == "launched":
+                    self.log("录像：OBS 刚打开，本场赛事 OB 稍后再试")
+                return False
+            rec = self.obs_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules, settings=settings)
+        else:
+            rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
+        cutoff = time.time()
+        with self._lock:
+            self.rec = rec
+            self.knock_event = None
+            self.knocked_event, self.knocked_at = None, None
+            self.kp_snips = []
+        self.observer_active = True
+        self.state, self.top, self.stop_at = None, None, None
+        self.match_account = None
+        self.match_place = None
+        self.legend_name = None
+        self.genuine = True
+        self.mode_ok = True
+        self.keep_only = None
+        self.keep_rules = None
+        self.knock_seen, self.knock_x = None, None
+        self.kp_last = {}
+        self.limit = float(settings.get("recording_limit_gb", DEFAULT_LIMIT_GB)) * 2 ** 30
+        self.next_poll = self.clock() + POLL_SECONDS
+        if not self.recovered and ffmpeg:
+            self.recovered = True
+            self._background(lambda: self.engine.recover_leftovers(ffmpeg, out_dir, log=self.log, before=cutoff),
+                             "录像拼回上次的")
+        cancel = threading.Event()
+        job = {"rec": rec, "done": threading.Event(), "cancel": cancel, "ok": False, "cancelled": False,
+               "error": None, "events": [], "hud_changes": [], "kp_snips": []}
+        with self._lock:
+            self._starting = job
+
+        def run_start():
+            if cancel.is_set():
+                with self._lock:
+                    job["done"].set()
+                rec.abort()
+                return
+            try:
+                target_pid = None
+                try:
+                    import observer_testlab
+                except ImportError:
+                    observer_testlab = None
+                if observer_testlab is not None:
+                    target = observer_testlab.get_active_test_target(data_dir=self.data_dir, settings=settings)
+                    if target is not None:
+                        target_pid = target["pid"]
+                _start_recording(rec, target_pid if target_pid is not None else self.find_pid(), cancel)
+            except recorder.RecordingUnavailable as e:
+                with self._lock:
+                    cancelled = job["cancelled"] or cancel.is_set()
+                    if not cancelled:
+                        job["error"] = ("unavailable", f"录像：录不了（{e}）")
+                    job["done"].set()
+                if cancelled:
+                    rec.abort()
+                return
+            except Exception as e:  # noqa: BLE001 后台开录意外异常不挂死状态机
+                with self._lock:
+                    cancelled = job["cancelled"] or cancel.is_set()
+                    if not cancelled:
+                        job["error"] = ("error", f"录像：后台开录出错（{type(e).__name__}: {e}）")
+                    job["done"].set()
+                if cancelled:
+                    rec.abort()
+                return
+            while True:
+                with self._lock:
+                    if job["cancelled"] or cancel.is_set():
+                        job["done"].set()
+                        cancelled = True
+                        break
+                    pending_events = list(job["events"])
+                    job["events"].clear()
+                    pending_hud = list(job["hud_changes"])
+                    job["hud_changes"].clear()
+                    pending_kp = list(job["kp_snips"])
+                    job["kp_snips"].clear()
+                    if not pending_events and not pending_hud and not pending_kp:
+                        job["ok"] = True
+                        job["done"].set()
+                        cancelled = False
+                        break
+                self._flush_early(rec, pending_events, pending_hud, pending_kp)
+            if cancelled:
+                rec.abort()
+
+        self._background(run_start, "赛事 OB 后台开录")
+        return True
+
+    def mark_observer_event(self, kind, **info):
+        """记录赛事 OB 白名单高光事件 拒绝非白名单事件与个人击杀入队"""
+        if self.rec is None or not self.observer_active or kind not in OBSERVER_ALLOWED_EVENTS:
+            return None
+        return self._mark(kind, **info)
+
+    def watch_observer_knock(self, hud, frame, tick):
+        """复用 hud.knock 记录 OB 画面中的标准击倒高光事件"""
+        if self.rec is None or not self.observer_active or frame is None or hud is None:
+            return
+        x = hud.knock(frame)
+        self._watch_knock(x, x is not None and hud.knock_assist(frame, x), hud.cfg.get("knock") or {}, tick)
+
+    def poll_observer(self, tick=None):
+        """在 OB 录制活跃或防抖期间持续轮询底层 OBS 录制状态"""
+        self._drain_start()
+        if self.rec is None or not self.observer_active:
+            return
+        now = self.clock() if tick is None else tick
+        if self._starting is None and now >= self.next_poll:
+            self.next_poll = now + POLL_SECONDS
+            self._poll(self.rec)
+
+    def finish_observer(self, *, camera_views=None, end_reason=None):
+        """收尾赛事 OB 录像 跳过靶场删片、击杀队列、高光裁剪与个人账号快照"""
+        self._drain_start()
+        with self._lock:
+            rec, self.rec = self.rec, None
+            self.knock_event = None
+            self.knocked_event, self.knocked_at = None, None
+            self.kp_snips = []
+        was_observer, self.observer_active = self.observer_active, False
+        self.legend_name, self.stop_at, self.match_account, self.match_place = None, None, None, None
+        self.kp_last = {}
+        self.knock_seen, self.knock_x = None, None
+        if rec is None or not was_observer:
+            return
+        cancelled = self._cancel_pending_start(rec)
+        if cancelled:
+            if cancelled == "cancelled":
+                self.log("赛事 OB：录制在开录完成前已结束，未生成文件")
+            return
+        info = {
+            "observer": True,
+            "camera_views": [dict(v) for v in (camera_views or ())],
+        }
+        if end_reason:
+            info["observer_end_reason"] = str(end_reason)
+        out_dir = rec.out_dir
+        limit = getattr(self, "limit", DEFAULT_LIMIT_GB * 2 ** 30)
+
+        def work():
+            self._wait_poll()
+            path = rec.finish(info)
+            if path is not None:
+                recorder.enforce_limit(out_dir, limit, log=self.log)
+
+        self._background(work, "赛事 OB 拼 MP4")

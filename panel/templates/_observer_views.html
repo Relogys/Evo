@@ -1,0 +1,64 @@
+{# 赛事 OB 录像「镜头视角」选手筛选与点击跳播条（独立局部模板，便于构建期按 WITH_OBSERVER=False 整文件裁剪） #}
+{% if item.observer and item.camera_views %}
+{% set ob_players = [] %}
+{% for v in item.camera_views %}
+  {% if v.name not in ob_players %}{% set _ = ob_players.append(v.name) %}{% endif %}
+{% endfor %}
+<section class="rec-ob-views" id="rec-ob-views" aria-labelledby="h-ob-views">
+  <div class="rec-ob-views-head">
+    <h3 id="h-ob-views">镜头视角 <span class="num muted">{{ item.camera_views | length }}</span></h3>
+    <p class="note">仅表示 OB 镜头切换到的观察选手，不代表个人击杀归属，点击区间即可跳播。</p>
+  </div>
+  <div class="rec-ob-players" role="group" aria-label="按观察选手筛选镜头区间">
+    <button type="button" class="rec-ob-player on" data-player="" aria-pressed="true">全部选手 <span class="num">{{ item.camera_views | length }}</span></button>
+    {% for pname in ob_players %}
+    <button type="button" class="rec-ob-player" data-player="{{ pname }}" aria-pressed="false">{{ pname }}</button>
+    {% endfor %}
+  </div>
+  <ol class="rec-ob-segments" id="rec-ob-segments" aria-label="镜头视角时间区间">
+    {% for v in item.camera_views %}
+    <li data-player="{{ v.name }}">
+      <button type="button" class="rec-ob-seg" data-t="{{ v['from'] }}" data-player="{{ v.name }}">
+        <span class="rec-ob-seg-time num">{{ v.from_clock }}–{{ v.to_clock }}</span>
+        <span class="rec-ob-seg-name">{{ v.name }}</span>
+      </button>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+<script>
+  (function () {
+    var root = document.getElementById("rec-ob-views");
+    var video = document.getElementById("rec-video");
+    if (!root) return;
+    var filterBtns = Array.prototype.slice.call(root.querySelectorAll(".rec-ob-player"));
+    var segItems = Array.prototype.slice.call(root.querySelectorAll("#rec-ob-segments > li"));
+    var segBtns = Array.prototype.slice.call(root.querySelectorAll(".rec-ob-seg"));
+    function applyPlayer(name) {
+      filterBtns.forEach(function (btn) {
+        var on = (btn.dataset.player || "") === name;
+        btn.classList.toggle("on", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      segItems.forEach(function (li) {
+        li.hidden = Boolean(name) && li.dataset.player !== name;
+      });
+    }
+    filterBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        applyPlayer(btn.dataset.player || "");
+      });
+    });
+    segBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var t = parseFloat(btn.dataset.t);
+        if (!video || !isFinite(t)) return;
+        var dur = isFinite(video.duration) && video.duration > 0 ? video.duration : t + 1;
+        video.currentTime = Math.max(0, Math.min(t, Math.max(0, dur - 0.1)));
+        video.play().catch(function () {});
+        segBtns.forEach(function (other) { other.classList.toggle("active", other === btn); });
+      });
+    });
+  })();
+</script>
+{% endif %}
