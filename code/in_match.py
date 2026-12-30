@@ -158,6 +158,9 @@ class InMatchWatcher:
             if stale_end and screen != "lobby":
                 # 此处有意为之 仅在旧局超窗交接后推进 done_at 避免新局结算页期间偶发误认 HUD 立即触发 finish
                 self.done_at = now
+            if not self.done:
+                # 未进局即离开开局阶段时清零开局标记 避免后续靶场误判为正式对局
+                self.saw_start = False
             self.active = self.spectator_view = False
             return
         if screen is not None:
@@ -289,6 +292,8 @@ class InMatchWatcher:
         if self.pending:
             self._end(now, "stop")
         self._hand_over(now)
+        if not self.done:
+            self.saw_start = False
         self.active = False
 
     def _set_state(self, state, now):

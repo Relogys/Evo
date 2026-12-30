@@ -19,6 +19,8 @@ import recording_share_pack
 from recording_duo_vlan_net import (
     DIAGNOSTIC_MESSAGES,
     HEARTBEAT_INTERVAL,
+    MAX_JSON_BYTES,
+    MAX_PART_BYTES,
     VALID_SYNC_ACTIONS,
     VlanError,
     _default_sync,
@@ -179,6 +181,7 @@ class GuestSession:
         headers: dict[str, str] | None = None,
         paced: bool = False,
         timeout: float | None = None,
+        max_bytes: int | None = MAX_JSON_BYTES,
     ) -> tuple[int, dict[str, str], bytes]:
         with self._lock:
             token, closed = self._token, self._closed_event.is_set()
@@ -187,6 +190,7 @@ class GuestSession:
         for attempt in range(2):
             sock, reused = self._acquire_socket(timeout=timeout)
             keep_sock = False
+            body_too_large = False
             try:
                 req_headers = {
                     "Host": f"{self.ip}:{self.port}",
@@ -213,27 +217,41 @@ class GuestSession:
                     data = b""
                 elif cl_raw is not None and cl_raw.isdigit():
                     target = int(cl_raw)
+                    if max_bytes is not None and (target > max_bytes or total > max_bytes):
+                        body_too_large = True
+                        raise VlanError("对方响应体过大，已断开连接。", code="refused")
                     while total < target:
                         chunk = sock.recv(min(32768, target - total))
                         if not chunk:
                             break
-                        chunks.append(chunk)
                         total += len(chunk)
+                        if max_bytes is not None and total > max_bytes:
+                            body_too_large = True
+                            raise VlanError("对方响应体过大，已断开连接。", code="refused")
+                        chunks.append(chunk)
                     if total < target:
                         raise OSError("Incomplete response body")
                     data = b"".join(chunks)
                 else:
+                    if max_bytes is not None and total > max_bytes:
+                        body_too_large = True
+                        raise VlanError("对方响应体过大，已断开连接。", code="refused")
                     while True:
                         chunk = sock.recv(32768)
                         if not chunk:
                             break
+                        total += len(chunk)
+                        if max_bytes is not None and total > max_bytes:
+                            body_too_large = True
+                            raise VlanError("对方响应体过大，已断开连接。", code="refused")
                         chunks.append(chunk)
                     data = b"".join(chunks)
                 conn_hdr = resp_headers.get("connection", "").lower()
                 keep_sock = cl_raw is not None and cl_raw.isdigit() and "close" not in conn_hdr
                 return status, resp_headers, data
             except VlanError:
-                if reused and attempt == 0 and not self._closed_event.is_set():
+                # 明确触发响应体超限保护时直接断连抛出 不对复用连接重复发起二次请求
+                if reused and attempt == 0 and not body_too_large and not self._closed_event.is_set():
                     continue
                 raise
             except (socket.timeout, TimeoutError):
@@ -249,7 +267,9 @@ class GuestSession:
     def _request_json(self, method: str, path: str, payload: dict | None = None, *, timeout: float | None = None) -> dict:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         headers = {"Content-Type": "application/json; charset=utf-8"} if body is not None else None
-        status, _resp_headers, data = self._request_raw(method, path, body=body, headers=headers, timeout=timeout)
+        status, _resp_headers, data = self._request_raw(
+            method, path, body=body, headers=headers, timeout=timeout, max_bytes=MAX_JSON_BYTES,
+        )
         parsed = {}
         if data:
             try:
@@ -372,6 +392,7 @@ class GuestSession:
                     headers={"Content-Type": "video/mp4", "X-Part-Hash": part["hash"]},
                     paced=True,
                     timeout=30.0,
+                    max_bytes=MAX_JSON_BYTES,
                 )
                 if status >= 400 and status not in (409,):
                     raise VlanError("推送分段给房主失败。", code="refused")
@@ -477,6 +498,7 @@ class GuestSession:
             "GET",
             f"/vlan/part/host?gen={int(gen)}&index={int(index)}&rate={int(rate)}&serial={int(serial)}",
             timeout=30.0,
+            max_bytes=MAX_PART_BYTES,
         )
         if not (200 <= status < 300):
             parsed = {}

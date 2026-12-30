@@ -233,12 +233,13 @@ class LobbyWatcher:
     def _confirm_name(self, name, now):
         if self._name_reported:
             return
-        if not name:
+        key = storage.name_key(name) if name else ""
+        if not key:
             self._name_candidate = None
             return
-        if self._name_candidate is not None and storage.name_key(name) == storage.name_key(self._name_candidate):
-            self.post.on_player_name(name, now, "大厅")
+        if self._name_candidate is not None and key == storage.name_key(self._name_candidate):
             self._name_reported = True
+            self.post.on_player_name(name, now, "大厅")
             return
         self._name_candidate = name
 
@@ -302,8 +303,8 @@ class LobbyWatcher:
     def _save(self, r, now):
         self._blank_streak, self._blank_env = 0, None
         if r["name"] and not self._name_reported:
-            self.post.on_player_name(r["name"], now, "大厅")
             self._name_reported = True
+            self.post.on_player_name(r["name"], now, "大厅")
         reading = {"read_at": f"{now:%Y-%m-%d %H:%M:%S}", "player_name": self.post.player_name or r["name"],
                    "account_id": self.post.account_id,
                    "rank_tier": r["tier"], "rank_division": r["division"], "rank_progress": r["progress"],

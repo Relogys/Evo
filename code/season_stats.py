@@ -114,9 +114,10 @@ class SeasonPage:
         raw = "".join(t for t, score, *_ in self._texts(piece) if score >= min_score)
         m = re.match(spec["pattern"], raw)
         ranked = spec["ranked"] if isinstance(spec["ranked"], list) else [spec["ranked"]]  # 繁体有几种读法
+        ranked_lower = {r.lower() for r in ranked}
         if not m:
             found = (None, None, None, raw)
-        elif m[2] in ranked:  # 排位的赛季名一律存"排位"（繁体是"積分賽"，引擎有时读成"積分赛"）
+        elif m[2].lower() in ranked_lower:  # 排位的赛季名一律存"排位"（繁体是"積分賽"，引擎有时读成"積分赛"）
             found = (int(m[1]), KIND_RANKED, RANKED_NAME, raw)
         else:
             found = (int(m[1]), KIND_ALL, m[2], raw)
@@ -127,7 +128,7 @@ class SeasonPage:
     def _number(self, text):
         """这段文字是不是单独一个数，是就返回去掉"前5名"这类带数字的名字以后的文字，不是返回 None。"""
         for word in self.cfg["not_numbers"]:
-            text = text.replace(word, "")
+            text = re.sub(re.escape(word), "", text, flags=re.IGNORECASE)
         return text if NUMBER.fullmatch(text.replace("，", ",")) else None
 
     def _by_line(self, texts, names):
@@ -137,15 +138,17 @@ class SeasonPage:
         一个名字只要离它最近的那个数：同一行右边那一项的名字没读出来（繁体"重生隊友次數"读成"重生隊友次数"）时，
         它的数不能挤掉左边那一项的数（2026-11-13 以前"助攻 3,437"被换成了 74），宁可那一项空着、核对时标"没读到"。"""
         min_score = self._min_score()
+        lowered = {k.lower(): v for k, v in names.items()}
         found, spots, rest = [], [], []
         for text, score, cx, cy in texts:
             if score < min_score:
                 continue
-            head = next((n for n in names if text.startswith(n) and text != n), None)
+            text_lower = text.lower()
+            head = next((n for n in lowered if text_lower.startswith(n) and text_lower != n), None)
             if head is not None and self._number(text[len(head):]):
-                found.append((names[head], text[len(head):]))
-            elif text in names:
-                spots.append((names[text], cx, cy))
+                found.append((lowered[head], text[len(head):]))
+            elif text_lower in lowered:
+                spots.append((lowered[text_lower], cx, cy))
             elif self._number(text):
                 rest.append((text, cx, cy))
         unsure, closest = [], {}  # closest：项 → (离名字多远, 数)

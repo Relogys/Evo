@@ -48,6 +48,7 @@ class Snip:
         self.map = Mapping(frame.shape, base, anchor)
         self.map.dx += offset_x
         self.custom = False
+        self.custom_roi = pixel_roi is not None
         if pixel_roi is not None:
             x, y, w, h = pixel_roi
             bx, by, bw, bh = box
@@ -561,7 +562,8 @@ def read_name(engine, snip, left_range=None, min_score=0.9, length=(2, 32)):
     found = pick_name(result.boxes, result.txts, result.scores, min_score)
     if found is None or not length[0] <= len(name_key(found[0])) <= length[1]:
         return None
-    if left_range is not None:
+    # 此处有意为之 自定义 pixel_roi 已限定文字边界 不再套用默认基准框 left_range 过滤
+    if left_range is not None and not getattr(snip, "custom_roi", False):
         left = min(float(b[:, 0].min()) for b in result.boxes) / 2 + snip.box[0]
         if not left_range[0] <= left <= left_range[1]:
             return None

@@ -7,11 +7,15 @@ import sys
 import unittest
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
-import _bootstrap  # noqa: F401
-import lobby
-import storage
-from post_match import PostMatch
+from _bootstrap import CODE, ensure_path
+
+ensure_path(CODE)
+
+import lobby  # noqa: E402
+import storage  # noqa: E402
+from post_match import PostMatch  # noqa: E402
 
 
 def _insert_match(conn, when, player_name=None, edited=None):
@@ -185,8 +189,167 @@ class LobbyPlayerNameAuthorityTests(unittest.TestCase):
             conn.close()
 
 
+class PlayerNameAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = storage.connect(":memory:")
+        self.logs = []
+        self.post = PostMatch(self.conn, log=self.logs.append)
+        self.t0 = datetime(2026, 12, 20, 20, 0, 0)
+
+    def tearDown(self):
+        self.conn.close()
+
+    def _save_summary_match(self, player_name, offset_seconds=0):
+        when = self.t0 + timedelta(seconds=offset_seconds)
+        match_id = storage.insert_match(self.conn, {"ended_at": f"{when:%Y-%m-%d %H:%M:%S}"})
+        self.post.on_summary_saved(match_id, {"placement": 5}, when, player_name)
+        return match_id
+
+    def test_lobby_overrides_similar_summary_misread_and_updates_saved_match(self):
+        match_id = self._save_summary_match("Komaeda301")
+        self.assertEqual(self.post.player_name, "Komaeda301")
+        self.assertEqual(storage.get_match(self.conn, match_id)["player_name"], "Komaeda301")
+
+        self.post.on_player_name("Komaeda307", self.t0 + timedelta(seconds=30), "大厅")
+
+        self.assertEqual(self.post.player_name, "Komaeda307")
+        self.assertEqual(storage.get_match(self.conn, match_id)["player_name"], "Komaeda307")
+
+    def test_lobby_name_blocks_similar_summary_and_hud_misreads(self):
+        self.post.on_player_name("Komaeda307", self.t0, "大厅")
+        match_id = self._save_summary_match("Komaeda301", offset_seconds=60)
+        self.post.on_player_name("Komaeda301", self.t0 + timedelta(seconds=90), "对局中")
+
+        self.assertEqual(self.post.player_name, "Komaeda307")
+        self.assertEqual(storage.get_match(self.conn, match_id)["player_name"], "Komaeda307")
+
+    def test_summary_overrides_similar_hud_misread_and_lobby_confirms_authority(self):
+        self.post.on_player_name("Komaeda301", self.t0, "对局中")
+        self.post.on_player_name("Komaeda307", self.t0 + timedelta(seconds=10), "总结页")
+        self.assertEqual(self.post.player_name, "Komaeda307")
+
+        # 大厅同名确认后权威度升至大厅 后续总结页相似误读应被拦截
+        self.post.on_player_name("Komaeda307", self.t0 + timedelta(seconds=20), "大厅")
+        self.post.on_player_name("Komaeda301", self.t0 + timedelta(seconds=30), "总结页")
+        self.assertEqual(self.post.player_name, "Komaeda307")
+
+    def test_lobby_override_respects_manually_edited_match(self):
+        match_id = self._save_summary_match("Komaeda301")
+        storage.update_match(self.conn, match_id, {"player_name": "Komaeda301", "edited": "player_name"})
+
+        self.post.on_player_name("Komaeda307", self.t0 + timedelta(seconds=30), "大厅")
+
+        self.assertEqual(self.post.player_name, "Komaeda307")
+        self.assertEqual(storage.get_match(self.conn, match_id)["player_name"], "Komaeda301")
+
+
+class LobbyNameDecoupleTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = storage.connect(":memory:")
+        self.logs = []
+        self.post = PostMatch(self.conn, log=self.logs.append)
+        self.t0 = datetime(2026, 12, 20, 21, 0, 0)
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_non_ranked_lobby_reports_stable_name_after_two_frames(self):
+        blank_with_name = {
+            "tier": None, "division": None, "progress": None, "score": None,
+            "name": "Komaeda307", "text_division": None, "emblem": None,
+        }
+        reader = SimpleNamespace(
+            cfg={"give_up_blank_reads": 2, "max_reads": 6, "language": "zh-CN"},
+            read=lambda _frame, **_kw: dict(blank_with_name),
+        )
+        watcher = lobby.LobbyWatcher(reader, self.post, self.conn, self.logs.append)
+
+        # 第 1 帧仅缓存 未达到 2 帧防抖不上报
+        watcher.update("lobby", "frame", self.t0)
+        self.assertIsNone(self.post.player_name)
+
+        # 第 2 帧同名防抖通过 即使无段位触发 give_up 也能上报大厅玩家名
+        watcher.update("lobby", "frame", self.t0 + timedelta(seconds=1))
+        self.assertEqual(self.post.player_name, "Komaeda307")
+        self.assertTrue(watcher.done)
+        self.assertEqual(watcher.saved, 0)
+
+    def test_non_ranked_lobby_single_frame_glitch_does_not_report(self):
+        readings = iter([
+            {"tier": None, "division": None, "progress": None, "score": None, "name": "Komaeda301"},
+            {"tier": None, "division": None, "progress": None, "score": None, "name": "Komaeda307"},
+        ])
+        reader = SimpleNamespace(
+            cfg={"give_up_blank_reads": 2, "max_reads": 6, "language": "zh-CN"},
+            read=lambda _frame, **_kw: next(readings),
+        )
+        watcher = lobby.LobbyWatcher(reader, self.post, self.conn, self.logs.append)
+
+        watcher.update("lobby", "frame", self.t0)
+        watcher.update("lobby", "frame", self.t0 + timedelta(seconds=1))
+        self.assertIsNone(self.post.player_name)
+
+    def test_rank_failure_lobby_reports_stable_name_once_and_overrides_summary(self):
+        self.post.on_player_name("Komaeda301", self.t0, "总结页")
+        partial = {
+            "tier": "钻石", "division": None, "progress": None, "score": None,
+            "name": "Komaeda307", "text_division": None, "emblem": None,
+        }
+        calls = []
+        orig_on_name = self.post.on_player_name
+
+        def spy(name, when, where):
+            calls.append((name, where))
+            return orig_on_name(name, when, where)
+
+        self.post.on_player_name = spy
+        reader = SimpleNamespace(
+            cfg={"give_up_blank_reads": 2, "max_reads": 4, "language": "zh-CN"},
+            read=lambda _frame, **_kw: dict(partial),
+        )
+        watcher = lobby.LobbyWatcher(reader, self.post, self.conn, self.logs.append)
+
+        for i in range(4):
+            watcher.update("lobby", "frame", self.t0 + timedelta(seconds=10 + i))
+
+        self.assertEqual(self.post.player_name, "Komaeda307")
+        self.assertEqual(calls, [("Komaeda307", "大厅")])
+        self.assertEqual(watcher.saved, 0)
+
+    def test_ranked_lobby_save_does_not_duplicate_on_player_name(self):
+        good = {
+            "tier": "白金", "division": "IV", "progress": 142, "score": 9142,
+            "name": "Komaeda307", "text_division": "IV", "emblem": "IV",
+        }
+        calls = []
+        orig_on_name = self.post.on_player_name
+
+        def spy(name, when, where):
+            calls.append((name, where))
+            return orig_on_name(name, when, where)
+
+        self.post.on_player_name = spy
+        reader = SimpleNamespace(
+            cfg={"give_up_blank_reads": 2, "max_reads": 6, "language": "zh-CN"},
+            read=lambda _frame, **_kw: dict(good),
+        )
+        watcher = lobby.LobbyWatcher(reader, self.post, self.conn, self.logs.append)
+
+        with patch("lobby.storage.save_lobby") as save_lobby, patch("calibration.calibrate"):
+            watcher.update("lobby", "frame", self.t0)
+            watcher.update("lobby", "frame", self.t0 + timedelta(seconds=1))
+
+        self.assertEqual(calls, [("Komaeda307", "大厅")])
+        self.assertEqual(watcher.saved, 1)
+        self.assertEqual(save_lobby.call_args[0][1]["player_name"], "Komaeda307")
+
+
 def main():
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(LobbyPlayerNameAuthorityTests)
+    loader = unittest.defaultTestLoader
+    suite = unittest.TestSuite(
+        loader.loadTestsFromTestCase(case)
+        for case in (LobbyPlayerNameAuthorityTests, PlayerNameAuthorityTests, LobbyNameDecoupleTests)
+    )
     return unittest.TextTestRunner(verbosity=2, stream=sys.stdout).run(suite).wasSuccessful()
 
 

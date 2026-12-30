@@ -2117,6 +2117,123 @@ def hud_kp_right_edge_and_crop_bounds_checks():
     return out
 
 
+def aborted_match_start_saw_start_reset_checks():
+    """未进局即离开开局阶段重置 saw_start 拦截后续靶场并保护正常对局交接契约"""
+    out = {}
+    legends = mock.Mock()
+    legends.scaled.return_value = {}
+    legends.identify.return_value = "wraith"
+    legends.name.side_effect = lambda key: {"wraith": "恶灵"}.get(key, key)
+    hud = Hud(None, legends=legends)
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    names_cfg = {"places": {"hud": {"roi": [0, 0, 1, 1]}}, "max_hud_reads": 0}
+    top_values = {"squads_left": 18, "kills": 1, "assists": 0, "participation": 0, "damage": 420, "rp_delta": None}
+    t0 = datetime(2026, 12, 29, 12, 0, 0)
+
+    def make_pair():
+        conn = storage.connect(":memory:")
+        logs = []
+        post = PostMatch(conn, log=logs.append)
+        post.player_name = "Me"
+        w = InMatchWatcher(hud, post, logs.append, names_cfg, weapons=mock.Mock(cfg={"gap_seconds": 1}))
+        w.weapons = mock.Mock()
+        w.weapons.result.return_value = []
+        return conn, post, w, logs
+
+    def run_hud_frames(w, start_t, count=3):
+        for i in range(count):
+            w.update(None, frame, start_t + timedelta(seconds=i * 0.3), player_view=("wraith", False))
+
+    with mock.patch.object(hud, "knocked", return_value=False), \
+            mock.patch.object(hud, "mate_legend", return_value=None), \
+            mock.patch.object(hud, "mode_badge", return_value=None), \
+            mock.patch.object(hud, "top_snip", side_effect=lambda _f: f"top_{id(_f)}"), \
+            mock.patch.object(hud, "changed", return_value=True), \
+            mock.patch.object(hud, "read_top", return_value=(top_values, {}, {"squads_left", "kills", "damage"})):
+        # 契约测试 1a：match_start 未见 HUD 直接回 lobby 后再进靶场退 lobby，必须清零 saw_start 且 0 条入库
+        conn1, post1, w1, logs1 = make_pair()
+        w1.update("match_start", frame, t0)
+        w1.update("lobby", frame, t0 + timedelta(seconds=5))
+        post1.finish(returned_to_lobby=True)
+        saw_after_lobby = w1.saw_start
+        run_hud_frames(w1, t0 + timedelta(minutes=5))
+        w1.update("lobby", frame, t0 + timedelta(minutes=6))
+        post1.finish(returned_to_lobby=True)
+        rows1 = len(storage.all_matches(conn1))
+        dropped1 = any("可能是靶场" in line for line in logs1)
+        conn1.close()
+
+        # 契约测试 1b：match_start 未见 HUD 进入 END_SCREENS 与 stop() 分支同样清零 saw_start
+        conn2, post2, w2, logs2 = make_pair()
+        w2.update("match_start", frame, t0)
+        w2.update("summary", frame, t0 + timedelta(seconds=5))
+        saw_after_end = w2.saw_start
+        run_hud_frames(w2, t0 + timedelta(minutes=5))
+        w2.update("lobby", frame, t0 + timedelta(minutes=6))
+        post2.finish(returned_to_lobby=True)
+        rows2 = len(storage.all_matches(conn2))
+        dropped2 = any("可能是靶场" in line for line in logs2)
+        w2.update("match_start", frame, t0 + timedelta(minutes=10))
+        w2.stop(t0 + timedelta(minutes=10, seconds=5))
+        saw_after_stop = w2.saw_start
+        conn2.close()
+
+        # 契约测试 1c：上一局正常交接完毕后新开局未见 HUD 回 lobby，同样清零 saw_start 并拦截后续靶场
+        conn3, post3, w3, _ = make_pair()
+        w3.update("match_start", frame, t0)
+        run_hud_frames(w3, t0 + timedelta(seconds=10))
+        w3.update("summary", frame, t0 + timedelta(minutes=3))
+        w3.update("lobby", frame, t0 + timedelta(minutes=3, seconds=5))
+        post3.finish(returned_to_lobby=True)
+        w3.update("match_start", frame, t0 + timedelta(minutes=5))
+        w3.update("lobby", frame, t0 + timedelta(minutes=5, seconds=5))
+        post3.finish(returned_to_lobby=True)
+        saw_after_reabort = w3.saw_start
+        run_hud_frames(w3, t0 + timedelta(minutes=8))
+        w3.update("lobby", frame, t0 + timedelta(minutes=9))
+        post3.finish(returned_to_lobby=True)
+        rows3 = len(storage.all_matches(conn3))
+        conn3.close()
+
+        state_abort = (saw_after_lobby, rows1, dropped1, saw_after_end, rows2, dropped2, saw_after_stop, saw_after_reabort, rows3)
+        out[f"开局未见 HUD 返回大厅/结算页/停止记录立即清零 saw_start 并拦截后续靶场（{state_abort}）"] = (
+            state_abort == (False, 0, True, False, 0, True, False, False, 1)
+        )
+
+        # 契约测试 2：正常对局经 END_SCREENS 延迟交接至 lobby 及中途直接退 lobby 均保留 saw_start 并正常入库
+        conn4, post4, w4, _ = make_pair()
+        w4.update("match_start", frame, t0)
+        run_hud_frames(w4, t0 + timedelta(seconds=10))
+        w4.update("summary", frame, t0 + timedelta(minutes=3))
+        saw_before_delay_handover = w4.saw_start
+        w4.update("lobby", frame, t0 + timedelta(minutes=3, seconds=10))
+        post4.finish(returned_to_lobby=True)
+        rows4 = len(storage.all_matches(conn4))
+        conn4.close()
+
+        conn5, post5, w5, _ = make_pair()
+        seen_saw_on_handover = []
+        orig_on_hud_final = post5.on_hud_final
+
+        def capture_final(payload):
+            seen_saw_on_handover.append(payload.get("saw_start"))
+            return orig_on_hud_final(payload)
+
+        post5.on_hud_final = capture_final
+        w5.update("match_start", frame, t0)
+        run_hud_frames(w5, t0 + timedelta(seconds=10))
+        w5.update("lobby", frame, t0 + timedelta(minutes=1))
+        post5.finish(returned_to_lobby=True)
+        rows5 = len(storage.all_matches(conn5))
+        conn5.close()
+
+        state_normal = (saw_before_delay_handover, rows4, seen_saw_on_handover, rows5)
+        out[f"正常对局延迟交接与中途退大厅保留 saw_start 并正常写入 PostMatch（{state_normal}）"] = (
+            state_normal == (True, 1, [True], 1)
+        )
+    return out
+
+
 def main():
     print("0.3.0 新流程：对局中、一局结束、冠军、大厅校准、各来源的优先级")
     try:
@@ -2132,6 +2249,7 @@ def main():
         **hud_outline_cache_checks(),
         **hud_language_outline_compat_checks(),
         **hud_kp_right_edge_and_crop_bounds_checks(),
+        **aborted_match_start_saw_start_reset_checks(),
         **spectator_ownership_checks(),
         **next_match_checks(),
         **deleted_match_guard_checks(),

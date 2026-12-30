@@ -88,25 +88,31 @@ def fetch_json(url, room="", form=None):
 def encryption(get=None, force=False, now=None, did=None):
     """签名材料：{"key", "rand_str", "enc_time", "enc_data", "is_special", "expire_at"}。没过期、还是这个设备号的就用上次的。"""
     get, now, did = get or fetch_json, time.time() if now is None else now, did or DEVICE_ID
+    if not force:
+        with _lock:
+            fresh = (_encryption and _encryption.get("_did") == did and now - _encryption["_at"] < ENCRYPTION_SECONDS
+                     and _encryption["expire_at"] > now + ENCRYPTION_GUARD)
+            if fresh:
+                return dict(_encryption)
+    # 锁外执行签名网络请求与回包校验 避免慢网阻塞并发调用
+    got = get(CONFIG["encryption_url"].format(did=did))
+    data = got.get("data") if isinstance(got, dict) else None
+    if not isinstance(data, dict) or got.get("error") != 0:
+        raise DouyuError(f"斗鱼的签名接口回了 error={got.get('error') if isinstance(got, dict) else got}")
+    try:
+        times, expire = int(data["enc_time"]), int(data["expire_at"])
+    except (KeyError, TypeError, ValueError):
+        raise DouyuError("斗鱼的签名接口回的东西不认识") from None
+    if not (data.get("key") and data.get("rand_str") and data.get("enc_data")) or not 1 <= times <= 16:
+        raise DouyuError("斗鱼的签名接口回的东西不认识")
+    entry = dict(key=str(data["key"]), rand_str=str(data["rand_str"]), enc_time=times,
+                 enc_data=str(data["enc_data"]), is_special=data.get("is_special"), expire_at=expire, _at=now, _did=did)
     with _lock:
-        fresh = (_encryption and _encryption.get("_did") == did and now - _encryption["_at"] < ENCRYPTION_SECONDS
-                 and _encryption["expire_at"] > now + ENCRYPTION_GUARD)
-        if force or not fresh:
-            got = get(CONFIG["encryption_url"].format(did=did))
-            data = got.get("data") if isinstance(got, dict) else None
-            if not isinstance(data, dict) or got.get("error") != 0:
-                raise DouyuError(f"斗鱼的签名接口回了 error={got.get('error') if isinstance(got, dict) else got}")
-            try:
-                times, expire = int(data["enc_time"]), int(data["expire_at"])
-            except (KeyError, TypeError, ValueError):
-                raise DouyuError("斗鱼的签名接口回的东西不认识") from None
-            if not (data.get("key") and data.get("rand_str") and data.get("enc_data")) or not 1 <= times <= 16:
-                raise DouyuError("斗鱼的签名接口回的东西不认识")
+        # 同 did 不回退到更旧的签名材料
+        if not (_encryption and _encryption.get("_did") == did and _encryption["_at"] > now):
             _encryption.clear()
-            _encryption.update(key=str(data["key"]), rand_str=str(data["rand_str"]), enc_time=times,
-                               enc_data=str(data["enc_data"]), is_special=data.get("is_special"), expire_at=expire, _at=now,
-                               _did=did)
-        return dict(_encryption)
+            _encryption.update(entry)
+    return dict(entry)
 
 
 def sign(enc, room, timestamp):

@@ -141,9 +141,12 @@ def _read_piece(engine, piece, name, spec, cfg, *, strict=False):
         out.update(raw=best_txt, score=best_score, status="parse_fail")
         return out
 
-    score, txt, value = max(candidates)
+    bounds = spec.get("range")
+    # 优先从合理范围内的候选按置信度选取 避免高置信度相邻噪声覆盖合法读数
+    in_range_candidates = [c for c in candidates if in_range(c[2], bounds)]
+    score, txt, value = max(in_range_candidates or candidates, key=lambda c: c[0])
     out.update(value=value, raw=txt, score=score)
-    if not in_range(value, spec.get("range")):
+    if not in_range_candidates:
         out["status"] = "out_of_range"
     elif score < cfg["min_score"]:
         out["status"] = "low_score"
@@ -244,7 +247,8 @@ def summary_to_match(results, problems, ended_at, evidence_path=None, mode=None,
     """把总结页的识别结果整理成数据库里"一局"的格式（键和 storage.COLUMNS 的列名一致）。
     mode：这一局是哪种轮换玩法（见 detect_mode，或开局横幅认出、见 modes.is_rotational），模式写这个值；
     skip 里的项（这个玩法不写进普通字段的，如外卡的最后两行）留空、不写进去。"""
-    v = {name: r["value"] for name, r in results.items()}
+    # 仅保留 status 为 ok 的字段值 避免拒收读数经 match 与 readings 写入战绩库
+    v = {name: r["value"] if r.get("status") == "ok" else None for name, r in results.items()}
     kills, assists, knockdowns = v["kda"] if v["kda"] else (None, None, None)
     match = {
         "ended_at": ended_at,

@@ -79,6 +79,37 @@ class _FakeEncoder:
         }
 
 
+class _FakeHttpSocket:
+    def __init__(self, payload: bytes):
+        self._payload = memoryview(payload)
+        self._offset = 0
+        self.bytes_read = 0
+        self.recv_calls = 0
+        self.closed = False
+
+    def settimeout(self, timeout):
+        pass
+
+    def sendall(self, data: bytes):
+        pass
+
+    def recv(self, size: int) -> bytes:
+        self.recv_calls += 1
+        if self._offset >= len(self._payload):
+            return b""
+        end = min(len(self._payload), self._offset + size)
+        chunk = bytes(self._payload[self._offset:end])
+        self._offset = end
+        self.bytes_read += len(chunk)
+        return chunk
+
+    def shutdown(self, how):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
 def _port_open(ip: str, port: int, timeout: float = 0.4) -> bool:
     try:
         with socket.create_connection((ip, port), timeout=timeout):
@@ -296,6 +327,72 @@ class VlanUnitTests(unittest.TestCase):
         cache.clear()
         self.assertEqual(cache.stats()["parts"], 0)
         self.assertEqual(cache.stats()["bytes"], 0)
+
+    def test_guest_request_rejects_oversized_content_length_before_reading_body(self):
+        invite = vlan_net.format_invite("127.0.0.1", 43210, "a" * 64, "token_1234567890abcd")
+        guest = vlan.GuestSession(invite, allow_loopback=True)
+        self.addCleanup(guest.close, "closed")
+
+        oversized_len = vlan_net.MAX_JSON_BYTES + 1024
+        raw_resp = (
+            f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {oversized_len}\r\nConnection: keep-alive\r\n\r\n"
+        ).encode("latin-1") + (b"x" * oversized_len)
+        sock = _FakeHttpSocket(raw_resp)
+        guest._active_sockets.add(sock)
+        guest._pool.append((sock, time.monotonic()))
+
+        # 复用连接触发响应体超限时立即断连且不得二次重连重试
+        with patch.object(guest, "_open_pinned_socket", side_effect=AssertionError("超限响应不应触发重连重试")):
+            with self.assertRaises(vlan.VlanError) as ctx:
+                guest._request_json("GET", "/vlan/state")
+        self.assertEqual(ctx.exception.code, "refused")
+        self.assertTrue(sock.closed)
+        self.assertEqual(guest._pool, [])
+        self.assertNotIn(sock, guest._active_sockets)
+        self.assertLess(sock.bytes_read, vlan_net.MAX_JSON_BYTES)
+
+        # 恰好等于 MAX_JSON_BYTES 的合法响应必须放行并可复用
+        prefix = b'{"ok":true,"pad":"'
+        suffix = b'"}'
+        exact_body = prefix + (b"a" * (vlan_net.MAX_JSON_BYTES - len(prefix) - len(suffix))) + suffix
+        exact_resp = (
+            f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(exact_body)}\r\nConnection: keep-alive\r\n\r\n"
+        ).encode("latin-1") + exact_body
+        exact_sock = _FakeHttpSocket(exact_resp)
+        with patch.object(guest, "_open_pinned_socket", return_value=exact_sock):
+            res = guest._request_json("GET", "/vlan/state")
+        self.assertIs(res.get("ok"), True)
+        self.assertFalse(exact_sock.closed)
+        self.assertEqual(len(guest._pool), 1)
+
+    def test_guest_request_rejects_oversized_streaming_response_without_content_length(self):
+        invite = vlan_net.format_invite("127.0.0.1", 43210, "a" * 64, "token_1234567890abcd")
+        guest = vlan.GuestSession(invite, allow_loopback=True)
+        self.addCleanup(guest.close, "closed")
+
+        stream_body = b"y" * (vlan_net.MAX_JSON_BYTES + 256 * 1024)
+        raw_resp = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + stream_body
+        sock = _FakeHttpSocket(raw_resp)
+        with patch.object(guest, "_open_pinned_socket", return_value=sock):
+            with self.assertRaises(vlan.VlanError) as ctx:
+                guest._request_json("GET", "/vlan/state")
+        self.assertEqual(ctx.exception.code, "refused")
+        self.assertTrue(sock.closed)
+        self.assertEqual(guest._pool, [])
+        self.assertNotIn(sock, guest._active_sockets)
+        self.assertLess(sock.bytes_read, len(raw_resp))
+
+        # 响应头首包附带的 leftover 超限时必须在进入 recv 循环前直接拦截
+        leftover_resp = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + (b"z" * 64)
+        leftover_sock = _FakeHttpSocket(leftover_resp)
+        with patch.object(guest, "_open_pinned_socket", return_value=leftover_sock):
+            with self.assertRaises(vlan.VlanError) as ctx2:
+                guest._request_raw("GET", "/vlan/state", max_bytes=16)
+        self.assertEqual(ctx2.exception.code, "refused")
+        self.assertTrue(leftover_sock.closed)
+        self.assertEqual(leftover_sock.recv_calls, 1)
 
 
 class VlanTlsEndToEndTests(unittest.TestCase):

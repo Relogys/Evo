@@ -43,6 +43,8 @@ def _name_candidate(reader, frame, entry):
                 roi = window((x + offset * round(w * 0.045), y, w, h), frame.shape[1::-1],
                              0, h * 0.15 if offset else 0)
                 snip = Snip(frame, spec["roi"], cfg["base_resolution"], spec.get("anchor"), pixel_roi=roi)
+                # 此处有意为之 自动拟合用官方候选框探测宽高比 仍需保留 left 边界校验
+                snip.custom_roi = False
                 if read_name(reader.engine, snip, spec["left"], spec["min_score"]):
                     return _move(candidate, roi)
     return None

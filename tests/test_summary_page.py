@@ -40,7 +40,14 @@ else:
 
 
 import ocr  # noqa: E402
-from summary_page import _read_piece, field_value, parse, read_summary  # noqa: E402
+from summary_page import (  # noqa: E402
+    _read_piece,
+    field_value,
+    parse,
+    read_summary,
+    summary_readings,
+    summary_to_match,
+)
 
 NIGHT = "live/20261016_211452/"
 RUNS = itertools.count(1)
@@ -242,11 +249,114 @@ def duration_seconds_checks():
     }
 
 
+def range_priority_checks():
+    """离线契约测试：多行候选优先选择落在合法范围内的读数。"""
+    cfg = ocr.load_config("summary.json")
+    fields = cfg["fields"]
+
+    noise_and_valid = _read_piece(
+        _fake_ocr([("2026", 0.99), ("#3", 0.95)]),
+        None,
+        "placement",
+        fields["placement"],
+        cfg,
+    )
+    noise_and_low = _read_piece(
+        _fake_ocr([("2026", 0.99), ("#1", 0.72)]),
+        None,
+        "placement",
+        fields["placement"],
+        cfg,
+    )
+    all_out_of_range = _read_piece(
+        _fake_ocr([("2026", 0.99), ("500", 0.91)]),
+        None,
+        "placement",
+        fields["placement"],
+        cfg,
+    )
+    unbounded = _read_piece(
+        _fake_ocr([("12:05", 0.96), ("09:12", 0.91)]),
+        None,
+        "survival_time",
+        fields["survival_time"],
+        cfg,
+    )
+    return {
+        "高置信度超范围噪声与合法名次并存时优先选合法候选（2026/0.99 + #3/0.95 → ok/3）":
+            (noise_and_valid["status"], noise_and_valid["value"], noise_and_valid["raw"]) == ("ok", 3, "#3"),
+        "仅含低置信度合法候选时仍选合法候选并保留 low_score 原始值（供冠军横幅佐证）":
+            (noise_and_low["status"], noise_and_low["value"], noise_and_low["score"]) == ("low_score", 1, 0.72),
+        "全部候选均超范围时回退至最高置信度项并标 out_of_range":
+            (all_out_of_range["status"], all_out_of_range["value"], all_out_of_range["score"]) == ("out_of_range", 2026, 0.99),
+        "未配置 range 的字段继续按最高置信度选取（survival_time）":
+            (unbounded["status"], unbounded["value"]) == ("ok", "12:05"),
+    }
+
+
+def status_filter_checks():
+    """离线契约测试：summary_to_match 与 summary_readings 仅保留 status == ok 的字段值。"""
+    results = {
+        "placement": {"value": 2026, "score": 0.99, "status": "out_of_range"},
+        "squad_kills": {"value": 500, "score": 0.96, "status": "out_of_range"},
+        "kda": {"value": (3, 1, 4), "score": 0.72, "status": "low_score"},
+        "damage": {"value": 1234, "score": 0.98, "status": "ok"},
+        "survival_time": {"value": "09:12", "score": 0.78, "status": "low_score"},
+        "revives": {"value": 999, "score": 0.97, "status": "out_of_range"},
+        "respawns": {"value": 12, "score": 0.65, "status": "low_score"},
+    }
+    match = summary_to_match(results, [], "2026-12-29 12:00:00")
+    readings, scores = summary_readings(results)
+
+    rejected_cleared = (
+        match["placement"] is None
+        and match["squad_kills"] is None
+        and (match["kills"], match["assists"], match["knockdowns"]) == (None, None, None)
+        and match["survival_time"] is None
+        and match["revives"] is None
+        and match["respawns"] is None
+        and readings["placement"] is None
+        and readings["squad_kills"] is None
+        and (readings["kills"], readings["assists"], readings["knockdowns"]) == (None, None, None)
+        and readings["survival_time"] is None
+        and readings["revives"] is None
+        and readings["respawns"] is None
+    )
+    ok_and_scores_kept = (
+        match["damage"] == 1234
+        and readings["damage"] == 1234
+        and scores["placement"] == 0.99
+        and scores["squad_kills"] == 0.96
+        and scores["kills"] == 0.72
+        and scores["revives"] == 0.97
+        and scores["respawns"] == 0.65
+    )
+
+    missing_status = {
+        name: {"value": (1, 2, 3) if name == "kda" else ("10:00" if name == "survival_time" else 5), "score": 0.95}
+        for name in ("placement", "squad_kills", "kda", "damage", "survival_time", "revives", "respawns")
+    }
+    missing_match = summary_to_match(missing_status, [], None)
+    missing_readings, _ = summary_readings(missing_status)
+    missing_fail_closed = all(
+        missing_match[k] is None and missing_readings[k] is None
+        for k in ("placement", "squad_kills", "kills", "assists", "knockdowns", "damage", "survival_time", "revives", "respawns")
+    )
+
+    return {
+        "核心与非核心字段在 out_of_range / low_score 时写入 match 与 readings 均为 None": rejected_cleared,
+        "status == ok 的字段正常保留且 scores 保留原始置信度": ok_and_scores_kept,
+        "缺失 status 键时按 fail-closed 返回 None 且不抛 KeyError": missing_fail_closed,
+    }
+
+
 def main():
     print("总结页停留")
     offline_checks = {}
     offline_checks.update(numeric_token_checks())
     offline_checks.update(duration_seconds_checks())
+    offline_checks.update(range_priority_checks())
+    offline_checks.update(status_filter_checks())
     if MissingShots is None:
         print("  ⏭ 跳过截图停留测试：当前为非 Windows 环境")
         return report(offline_checks)

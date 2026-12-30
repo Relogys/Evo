@@ -180,6 +180,34 @@ def rule_checks():
         sorted(found_edge) == [("knockdowns", "557"), ("revives", "127")]
         and [t for t, *_ in left_edge] == ["19"]
         and found_fb == [("knockdowns", "557")] and left_fb == [])
+
+    en_queue = iter([
+        [("Season 31: ranked", 0.95, 120, 20)],
+        [("Season 31: Cipher", 0.95, 120, 20)],
+        [("315", 0.95, 80, 40), ("26", 0.95, 260, 40), ("Top5s", 0.95, 460, 15), ("Top5s81", 0.95, 460, 40)],
+        [("169,379", 0.95, 120, 60), ("Highest2,751", 0.95, 120, 120), ("avg", 0.95, 40, 160), ("537.71", 0.95, 160, 160)],
+        [("429", 0.95, 120, 60), ("Deaths353", 0.95, 120, 120), ("k/dr", 0.95, 40, 160), ("1.22", 0.95, 160, 160)],
+        [("highestkills", 0.95, 25, 24), ("10", 0.95, 236, 24), ("longestWinStreak4", 0.95, 330, 24),
+         ("KNOCKDOWNS", 0.95, 25, 51), ("557", 0.95, 236, 51),
+         ("teammatesrevived", 0.95, 330, 51), ("127", 0.95, 525, 51),
+         ("assists", 0.95, 25, 78), ("426", 0.95, 237, 78), ("teammatesRespawned73", 0.95, 330, 78)],
+    ])
+    en_page = SeasonPage(lambda img: ocr_result(next(en_queue)), lang="en")
+    en_ranked = en_page.label(blank)
+    en_normal = en_page.label(blank)
+    num_glued = en_page._number("Top5s42")
+    num_plain = en_page._number("Top5s")
+    num_plain_short = en_page._number("top5")
+    out[f"英文大小写归一化：label 识别排位并保留普通赛季原大小写，_number 忽略大小写剔除 not_numbers（ranked={en_ranked}，normal={en_normal}，num={num_glued}/{num_plain}/{num_plain_short}）"] = (
+        en_ranked == (31, "ranked", "排位", "Season31:ranked")
+        and en_normal == (31, "all", "Cipher", "Season31:Cipher")
+        and num_glued == "42" and num_plain is None and num_plain_short is None)
+
+    en_reading = en_page.read(blank)
+    en_values, en_approx, en_problems = check(en_reading["values"], en_reading["approx"])
+    out[f"英文大小写归一化：read 在顶部/圆圈/六行大小写偏移下完整读出全部 15 项字段（values={en_reading['values']}，problems={en_problems}）"] = (
+        not en_reading["obscured"] and en_reading["values"] == good
+        and en_values == good and en_approx == {} and en_problems == [])
     return out
 
 
