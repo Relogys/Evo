@@ -259,11 +259,16 @@ def read_xp(engine, img, cfg, known=None, field_rois=None):
     if placement is not None and not 1 <= placement <= 20:
         placement = placement_points = None
 
+    rp_closed = (rp_shown is not None and None not in (combat, bonus, placement_total)
+                 and rp_shown == combat + bonus + placement_total)
     problems = []
     if placement_total is None and placement_points is not None and fee is not None:
         placement_total = placement_points + fee  # 定级合计那一栏还没出现，用明细算
     elif None not in (placement_total, placement_points, fee) and placement_total != placement_points + fee:
-        problems.append(f"定级合计 {placement_total} ≠ 定级分 {placement_points} + 参赛花费 {fee}")
+        inferred_fee = placement_total - placement_points
+        # 此处有意为之 四格 RP 已闭环且反推入场费在合法非正区间时放行单格 entry_fee 误读
+        if not (rp_closed and placement is not None and placement_points >= 0 and -150 <= inferred_fee <= 0):
+            problems.append(f"定级合计 {placement_total} ≠ 定级分 {placement_points} + 参赛花费 {fee}")
 
     rp = None
     if None in (combat, bonus, placement_total):
