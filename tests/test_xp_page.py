@@ -234,6 +234,80 @@ class XpPageRankAndProgressTests(unittest.TestCase):
                     expected,
                 )
 
+    def test_entry_fee_misread_allowed_when_rp_four_cells_closed(self):
+        """四格 RP 闭环且反推入场费合法时放行单格 entry_fee 误读 保留正确结果。"""
+        # 典型 HDR 场景 钻石入场费 -65 误读为 -85 但顶部 RP 与三项合计四格闭环
+        hdr_known = {
+            **_base_known("282 RP ▶ 钻石 III", "718 RP"),
+            "rp_shown": "+35",
+            "combat_total": "60 RP",
+            "bonus_total": "20 RP",
+            "placement_total": "-45 RP",
+            "placement": "第5 20 RP",
+            "entry_fee": "-85 RP",
+        }
+        reading, problems = xp_page.read_xp(None, None, self.cfg_cn, known=hdr_known)
+        self.assertEqual(problems, [])
+        self.assertEqual(reading["rp_delta"], 35)
+        self.assertEqual(reading["placement"], 5)
+        self.assertEqual(
+            (reading["rank_tier"], reading["rank_division"], reading["rank_progress"]),
+            ("钻石", "IV", 718),
+        )
+
+        # 反推入场费边界值 0 与 -150 在四格闭环下同样放行
+        boundary_cases = [
+            (self.cfg_cn, "zh-CN", "+50", "20 RP", "10 RP", "20 RP", "第5 20 RP", "-20 RP", 50),
+            (self.cfg_en, "en", "-100", "20 RP", "10 RP", "-130 RP", "#5 20 RP", "-85 RP", -100),
+        ]
+        for cfg, lang, rp_shown, combat, bonus, p_total, placement, fee, expected_rp in boundary_cases:
+            with self.subTest(entry="inferred_fee_bounds_allowed", lang=lang, expected_rp=expected_rp):
+                known = {
+                    **_base_known("32 RP ▶ 黄金 III" if lang == "zh-CN" else "32 RP ▶ Gold III",
+                                  "718 RP", lang=lang),
+                    "rp_shown": rp_shown,
+                    "combat_total": combat,
+                    "bonus_total": bonus,
+                    "placement_total": p_total,
+                    "placement": placement,
+                    "entry_fee": fee,
+                }
+                r, p = xp_page.read_xp(None, None, cfg, known=known)
+                self.assertEqual(p, [])
+                self.assertEqual(r["rp_delta"], expected_rp)
+                self.assertEqual(r["placement"], 5)
+
+    def test_entry_fee_mismatch_rejected_when_unclosed_empty_or_out_of_range(self):
+        """四格未闭环 entry_fee 为空缺项 或反推入场费越界时保持严格拒收。"""
+        base_hdr = {
+            **_base_known("282 RP ▶ 钻石 III", "718 RP"),
+            "rp_shown": "+35",
+            "combat_total": "60 RP",
+            "bonus_total": "20 RP",
+            "placement_total": "-45 RP",
+            "placement": "第5 20 RP",
+            "entry_fee": "-85 RP",
+        }
+        rejected_cases = [
+            ("rp_shown_mismatch", {**base_hdr, "rp_shown": "+30"}),
+            ("rp_shown_missing", {**base_hdr, "rp_shown": ""}),
+            ("combat_missing", {**base_hdr, "combat_total": ""}),
+            ("entry_fee_empty_without_placement_total", {**base_hdr, "placement_total": "", "entry_fee": ""}),
+            ("entry_fee_empty_with_glued_placement", {**base_hdr, "placement": "第520 RP", "entry_fee": ""}),
+            # 反推入场费为正 +1 越界拒收
+            ("inferred_fee_positive", {
+                **base_hdr, "rp_shown": "+101", "placement_total": "21 RP", "placement": "第5 20 RP",
+            }),
+            # 反推入场费小于 -150 为 -151 越界拒收
+            ("inferred_fee_below_min", {
+                **base_hdr, "rp_shown": "-51", "placement_total": "-131 RP", "placement": "第5 20 RP",
+            }),
+        ]
+        for label, known in rejected_cases:
+            with self.subTest(case=label):
+                _, problems = xp_page.read_xp(None, None, self.cfg_cn, known=known)
+                self.assertTrue(problems, f"{label} 应返回非空 problems")
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
