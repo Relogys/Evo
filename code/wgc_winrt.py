@@ -16,6 +16,7 @@ import numpy as np
 from comtypes import GUID, HRESULT, IUnknown, STDMETHOD
 
 import game_window
+import hdr_tonemap
 
 WINDOW_BUILD = 18362  # 按窗口抓（CreateForWindow）要 Windows 10 1903 起
 INTERVAL_BUILD = 26100  # 限频（MinUpdateInterval）要 Windows 11 24H2 起
@@ -209,9 +210,15 @@ class WgcWindowCamera:
     grab 给 BGR 的 numpy 数组（只有客户区），没有新画面（游戏画面没变、窗口最小化了）给 None，窗口没了抛出 WindowGone。
     要在建它的那个线程里用（记录程序只有一个线程）。"""
 
-    def __init__(self, hwnd, min_update_ms=MIN_UPDATE_MS, fresh_wait=FRESH_WAIT, build=None):
+    def __init__(self, hwnd, min_update_ms=MIN_UPDATE_MS, fresh_wait=FRESH_WAIT, build=None,
+                 log=None, hdr_probe=None, clock=time.monotonic):
         self.hwnd, self.fresh_wait = hwnd, fresh_wait
         self.notes = []  # 建的时候哪些设置没设上（写进日志）
+        self._hdr_log = log
+        self._hdr_probe = hdr_tonemap.is_windows_hdr_enabled if hdr_probe is None else hdr_probe
+        self._hdr_clock = clock
+        self._hdr_enabled = None
+        self._hdr_next_check = None
         d3d = self._d3d = _load_d3d()
         # 显卡设备：默认显卡；WGC 会把窗口的画面送到这块显卡上（屏幕接在别的显卡上也行，本机 N 卡 + AMD 核显实测）
         self.device = POINTER(d3d.ID3D11Device)()
@@ -243,6 +250,36 @@ class WgcWindowCamera:
         self.session.StartCapture()
         self.staging, self.staging_size = None, None
         self.width, self.height = self._client_size() or self.pool_size
+        self._sync_hdr_state(initial=True)
+
+    def _sync_hdr_state(self, initial=False):
+        probe = getattr(self, "_hdr_probe", None)
+        if probe is None:
+            return
+        clock = getattr(self, "_hdr_clock", time.monotonic)
+        now = clock()
+        next_check = getattr(self, "_hdr_next_check", None)
+        if not initial and next_check is not None and now < next_check:
+            return
+        self._hdr_next_check = now + hdr_tonemap.DEFAULT_CHECK_SECONDS
+        try:
+            enabled = bool(probe())
+        except Exception:  # noqa: BLE001 查询显示 HDR 状态失败时保持原状
+            return
+        prev = getattr(self, "_hdr_enabled", None)
+        if initial:
+            self._hdr_enabled = enabled
+            if enabled:
+                self.notes.append("检测到 Windows HDR（B8G8R8A8）")
+                if callable(self._hdr_log):
+                    self._hdr_log("截屏：WGC 检测到显示器已开启 Windows HDR（保持 B8G8R8A8 帧池）")
+            return
+        if enabled != prev:
+            self._hdr_enabled = enabled
+            if callable(self._hdr_log):
+                msg = ("截屏：WGC 检测到 Windows HDR 已开启（保持 B8G8R8A8 帧池）" if enabled
+                       else "截屏：WGC 检测到 Windows HDR 已关闭")
+                self._hdr_log(msg)
 
     def _set(self, interface, method, value, label):
         try:
@@ -271,6 +308,7 @@ class WgcWindowCamera:
         """new_frame_only 只为和 dxcam 一样的用法：没有新画面时总是给 None（沿用上一张由 capture.FreshFrames 做）。"""
         if not _user32.IsWindow(self.hwnd):
             raise WindowGone("Apex 的窗口没了")
+        self._sync_hdr_state()
         if _user32.IsIconic(self.hwnd):  # 最小化了：帧池里可能还有一张没用的，不要
             while (frame := self._take()) is not None:
                 self._close(frame)

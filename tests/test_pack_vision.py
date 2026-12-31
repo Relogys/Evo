@@ -13,12 +13,14 @@ import numpy as np
 import fake_game  # 先设临时数据目录
 from fake_game import BLACK, load, report
 
+import capture
+import hdr_tonemap
 import ocr
 import paths
 import storage
 from pack_heirloom import has_heirloom
 from pack_ocr import LineReader, Screen, compact_text, load_packs_config
-from pack_rewards import read_reward_currency, reward_lines
+from pack_rewards import read_reward_currency, reward_grid, reward_lines
 from pack_vision import PackScreenDetector, find_button
 from pack_watcher import PackWatcher
 from ui_calibration.geometry import image_to_normalized, normalized_to_image
@@ -568,6 +570,149 @@ def thin_crop_safety_checks(out, folder):
         rows == [(1, "稀有", "confirmed")] and not logs)
 
 
+def hdr_tonemap_and_six_row_checks(out):
+    """契约测试：未映射 HDR 帧经 FreshFrames 色调映射后恢复开箱识别、防双重映射与十连开 6 行奖励页。"""
+    class _SeqCamera:
+        def __init__(self, frames):
+            self._frames = list(frames)
+
+        def grab(self, new_frame_only=True):
+            return self._frames.pop(0) if self._frames else None
+
+    # 1. 构造 3440×1440 未映射 HDR 发灰开箱选择页（黑位 50、白点封顶 179、蓝字 V=84、悬停橙边）
+    hdr_frame = np.full((1440, 3440, 3), 50, dtype=np.uint8)
+    # 标题条带（左上方，白色封顶 179 < title.ocr_white 180）
+    for x in range(110, 470, 26):
+        hdr_frame[72:124, x:x + 14] = (179, 179, 179)
+    # 悬停橙色顶边 + 暗底边 + 按钮文字 + 升级数量文字
+    hdr_frame[1200:1204, 1712:2180] = (54, 78, 145)
+    hdr_frame[1316:1320, 1740:2152] = (138, 136, 152)
+    hdr_frame[1240:1272, 1890:2080] = (179, 179, 179)
+    hdr_frame[1115:1145, 1870:2020] = (179, 179, 179)
+    # 蓝色箱型文字带（V=84，远低于 blue_purple 下限 V>=142）
+    hdr_frame[1090:1110, 1860:1980] = (84, 58, 52)
+
+    detector = PackScreenDetector(Mock())
+    ocr_reads = {
+        "open-button": "",
+        "hold-button": "按住打开",
+        "upgrade": "升级10个",
+        "type": "稀有",
+    }
+    with (patch.object(detector.reader, "read_suffixes", return_value=["开启组合包"]),
+          patch.object(detector.reader, "read", side_effect=lambda name, *_a, **_kw: ocr_reads.get(name, ""))):
+        raw_button = find_button(hdr_frame)
+        raw_screen = detector.read(hdr_frame)
+
+        clock = [100.0]
+        hdr_on = [True]
+        logs = []
+        tonemapper = hdr_tonemap.HdrTonemapper(
+            hdr_probe=lambda: hdr_on[0],
+            clock=lambda: clock[0],
+            log=logs.append,
+            check_seconds=5.0,
+        )
+        feed = capture.FreshFrames(_SeqCamera([hdr_frame, None]), tonemapper=tonemapper)
+        mapped = feed.grab()
+        stale_copy = feed.grab()
+        mapped_button = find_button(mapped)
+        mapped_screen = detector.read(mapped)
+
+    out["未映射 HDR 帧经 FreshFrames.grab() 后恢复标题、蓝字箱型、长按橙边与按钮数量，且旧帧不二次映射"] = (
+        (raw_button is None or not raw_button.orange)
+        and raw_screen.pack_type == Screen("chooser").pack_type
+        and mapped_button is not None and mapped_button.orange
+        and mapped_screen == Screen("chooser", 10, "稀有", True)
+        and not feed.fresh and np.array_equal(stale_copy, mapped) and stale_copy is not mapped
+        and len(logs) == 1 and "启用" in logs[0])
+
+    # 2. 双重映射防线：HDR 开启但系统已完成色调映射（正常黑位与白点）时跳过 LUT；SDR 显示器零开销跳过；热切换关闭写一次停用日志
+    sdr_frame = np.full((1440, 3440, 3), 12, dtype=np.uint8)
+    sdr_frame[72:124, 110:470] = (240, 240, 240)
+    hdr_only_logs = []
+    hdr_tonemapper = hdr_tonemap.HdrTonemapper(
+        hdr_probe=lambda: hdr_on[0],
+        clock=lambda: clock[0],
+        log=hdr_only_logs.append,
+        check_seconds=5.0,
+    )
+    sdr_feed = capture.FreshFrames(_SeqCamera([sdr_frame, hdr_frame, hdr_frame]), tonemapper=hdr_tonemapper)
+    untouched_sdr = sdr_feed.grab()
+    mapped_hdr = sdr_feed.grab()
+    hdr_on[0] = False
+    clock[0] += 6.0
+    after_toggle_off = sdr_feed.grab()
+
+    sdr_display_feed = capture.FreshFrames(
+        _SeqCamera([hdr_frame]),
+        tonemapper=hdr_tonemap.HdrTonemapper(hdr_probe=lambda: False),
+    )
+    zero_overhead = sdr_display_feed.grab()
+    out["HDR 开启但画面已正常映射时跳过 LUT，热切换关闭写一次性停用日志，SDR 显示器零开销原样透传"] = (
+        untouched_sdr is sdr_frame
+        and mapped_hdr is not hdr_frame and int(mapped_hdr.max()) >= 250
+        and after_toggle_off is hdr_frame
+        and len(hdr_only_logs) == 2 and "启用" in hdr_only_logs[0] and "停用" in hdr_only_logs[1]
+        and zero_overhead is hdr_frame)
+
+    # 3. 十连开 6 行（30 格）奖励页：reward_grid 与 _batch_layout 完整覆盖 6 行并准确定位底部货币行
+    six_row = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    row_ys = (160, 275, 390, 505, 620, 735)
+    for y in row_ys:
+        for x in range(60, 60 + 5 * 115, 115):
+            cv2.rectangle(six_row, (x, y), (x + 98, y + 97), (255, 255, 255), 2)
+    # 第 6 行底部在 y=832（0.770），真实货币区紧贴其下方 y=840~910（约 0.78~0.84）
+    currency_boxes = []
+
+    def _currency_lines(area, _reader, key, _white):
+        if key == "reward-currency":
+            # 仅当裁剪框内实际画了货币像素（y >= 830 的底部区域）时返回货币读数，排除误裁到第 4 行物品格
+            if area.size and (area == (200, 210, 220)).all(axis=2).any():
+                return [("奖励货币", (20, 10, 75, 12)), ("150", (30, 30, 32, 15))]
+            return []
+        return []
+
+    six_row[855:875, 80:160] = (200, 210, 220)
+    six_detector = PackScreenDetector(Mock())
+    with patch("pack_rewards.reward_lines", side_effect=_currency_lines):
+        rois = six_detector._batch_layout(six_row, (0, 0, 1920, 1080))
+        if "pack_reward_currency" in rois:
+            currency_boxes.append(rois["pack_reward_currency"])
+        grid_box = reward_grid(six_row[round(1080 * 0.125):round(1080 * 0.82), :960])
+    out["十连开 6 行（30 格）奖励页通过 reward_grid 与 _batch_layout 完整覆盖 6 行并准确定位底部货币行"] = (
+        grid_box is not None and grid_box[3] >= 650
+        and "pack_reward_grid" in rois and "pack_reward_currency" in rois
+        and rois["pack_reward_grid"][1] + rois["pack_reward_grid"][3] >= 830
+        and currency_boxes[0][1] >= 830)
+
+    # 4. WgcWindowCamera 保持 B8G8R8A8 并记录一次性 HDR 启停日志（支持无头/跨平台依赖注入）
+    import wgc_winrt
+
+    wgc_logs = []
+    wgc_clock = [10.0]
+    wgc_hdr = [True]
+    cam = wgc_winrt.WgcWindowCamera.__new__(wgc_winrt.WgcWindowCamera)
+    cam.notes = []
+    cam._hdr_log = wgc_logs.append
+    cam._hdr_probe = lambda: wgc_hdr[0]
+    cam._hdr_clock = lambda: wgc_clock[0]
+    cam._hdr_enabled = None
+    cam._hdr_next_check = None
+    cam._sync_hdr_state(initial=True)
+    wgc_clock[0] += 6.0
+    cam._sync_hdr_state()  # 状态未变不重复写日志
+    wgc_hdr[0] = False
+    wgc_clock[0] += 6.0
+    cam._sync_hdr_state()  # 关闭写一次
+    wgc_clock[0] += 6.0
+    cam._sync_hdr_state()  # 状态未变不重复写日志
+    out["WgcWindowCamera 保持 B8G8R8A8 且记录一次性 HDR 模式启停日志"] = (
+        wgc_winrt.B8G8R8A8 == 87
+        and any("HDR" in note and "B8G8R8A8" in note for note in cam.notes)
+        and len(wgc_logs) == 2 and "开启" in wgc_logs[0] and "关闭" in wgc_logs[1])
+
+
 def main():
     print("开箱视觉、单行 OCR 和传家宝识别")
     out = {}
@@ -579,6 +724,7 @@ def main():
     currency_checks(out)
     reward_calibration_checks(out)
     thin_crop_safety_checks(out, folder)
+    hdr_tonemap_and_six_row_checks(out)
     real_sample_checks(out)
     real_reward_checks(out)
     real_video_checks(out, folder)

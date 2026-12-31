@@ -8,8 +8,9 @@ import numpy as np
 
 from pack_ocr import compact_text, trim_line, white_pixels
 
-# 奖励页探测范围以有效画面为基准，格子用边框和等距排列定位。
-GRID_SEARCH = (0.0, 0.125, 0.5, 0.52)
+# 奖励页探测范围以有效画面为基准，格子用边框和等距排列定位，覆盖十连开 6 行（30 格）。
+GRID_SEARCH = (0.0, 0.125, 0.5, 0.82)
+MAX_GRID_ROWS = 6
 ITEM_SEARCH = (0.65, 0.82, 0.985, 0.977)
 CURRENCY_LABELS = ("奖励货币", "獎勵貨幣", "REWARDCURRENCY")
 _CURRENCY_AMOUNT = r"[：:+×X]*(\d{1,3}(?:,\d{3})+|\d+)"
@@ -54,7 +55,9 @@ def reward_grid(area):
         x, y, w, h = row[0]
         height_pitch = pitch * h / w
         aligned = {0: row}
-        for offset in (-2, -1, 1, 2):
+        for offset in range(-(MAX_GRID_ROWS - 1), MAX_GRID_ROWS):
+            if offset == 0:
+                continue
             matches = [min((box for box in tiles if abs(box[0] - left) <= w * 0.13
                             and abs(box[1] - y - offset * height_pitch) <= h * 0.22
                             and abs(box[2] - w) <= w * 0.19 and abs(box[3] - h) <= h * 0.19),
@@ -63,8 +66,8 @@ def reward_grid(area):
             found = tuple(box for box in matches if box is not None)
             if len(found) >= 3 or (offset > 0 and matches[0] is not None):
                 aligned[offset] = found
-        for start in (-2, -1, 0):
-            for end in range(0, start + 3):
+        for start in range(-(MAX_GRID_ROWS - 1), 1):
+            for end in range(0, min(MAX_GRID_ROWS, start + MAX_GRID_ROWS)):
                 if not all(offset in aligned for offset in range(start, end + 1)):
                     continue
                 candidate = tuple(box for offset in range(start, end + 1) for box in aligned[offset])

@@ -22,10 +22,16 @@ Windows 11 上只抓 Apex 的窗口，Windows 10、找不到窗口、只抓窗�
 import logging
 import sys
 import time
-import winreg
 from pathlib import Path
 
+try:
+    import winreg
+except ImportError:
+    winreg = None
+
 import numpy as np
+
+import hdr_tonemap
 
 DXGI_ERROR_UNSUPPORTED = 0x887A0004  # "指定的设备接口或功能级别在此系统上不受支持"
 # Windows 的图形设置：每个程序一个值，名字是 exe 的完整路径，内容如 "GpuPreference=1;"（可能还有别的设置）。测试时换成别的位置
@@ -62,6 +68,8 @@ def _parts(value):
 
 def gpu_preference(exe):
     """Windows 图形设置里给 exe 选的："0" 让 Windows 决定、"1" 节能、"2" 高性能；没设过返回 None。"""
+    if winreg is None:
+        return None
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, GPU_PREFS_KEY) as key:
             value = winreg.QueryValueEx(key, str(exe))[0]
@@ -86,6 +94,8 @@ def with_power_saving(value):
 def set_preference(exe, pref):
     """在 Windows 图形设置里给 exe 选显卡（pref："1" 节能 / "2" 高性能；只影响当前 Windows 用户，不用管理员权限）。
     写不进去抛出 OSError。内置 OBS 跑在没接屏幕的显卡上时也用它（obs_engine.fix_adapter）。"""
+    if winreg is None:
+        raise OSError("winreg unavailable")
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, GPU_PREFS_KEY, 0,
                             winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
         try:
@@ -199,17 +209,21 @@ class FreshFrames:
     全黑的新画面另外数（black，2026-12-02 用户要的）：以前照样算"新画面"，截整个屏幕一直有新画面却一个画面都认不出时
     （反馈版 #90、#74、2FEPU3），日志里看不出截到的是不是黑屏（live_collect.BlackWatch 写日志）。"""
 
-    def __init__(self, camera):
+    def __init__(self, camera, *, tonemapper=None, log=None):
         self.camera = camera
         self.last = None  # 上一张新画面
         self.fresh = False  # 这次截到的是不是新画面
         self.dark = False  # 最近一张新画面是不是全黑
         self.stale = 0  # 一共几次没有新画面（沿用了上一张）
         self.black = 0  # 新画面里一共几张全黑
+        self.tonemapper = tonemapper if tonemapper is not None else hdr_tonemap.HdrTonemapper(
+            log=log if log is not None else getattr(camera, "log", None)
+        )
 
     def grab(self):
         frame = self.camera.grab(new_frame_only=True)
         if frame is not None:
+            frame = self.tonemapper.process(frame)
             self.last, self.fresh = frame, True
             # 截屏对象自己算过就沿用：只抓窗口时（wgc_capture.GameCamera）为了判断"Apex 一直在前台却没有画面"
             # 已经对这张图算过一遍，这里再算一遍是同一张图扫两次（2560×1440 约 46 µs）
