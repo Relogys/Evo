@@ -713,6 +713,8 @@ def js_api_facade_checks():
         "pick_folder",
         "save_image",
         "allow_foreground",
+        "reload_panel",
+        "open_panel_in_browser",
     }
     forbidden_attrs = (
         "_fail_init",

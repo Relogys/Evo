@@ -16,9 +16,12 @@
 
 import base64
 import ctypes
+import html
 import os
+import socket
 import sys
 import threading
+import webbrowser
 from ctypes import wintypes
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -33,11 +36,14 @@ import splash
 import storage
 import webview2
 from paths import DATA_DIR
-from evo_log import EVO_LOGD, EVO_LOGE, EVO_LOGI
+from evo_log import EVO_LOGD, EVO_LOGE, EVO_LOGI, EVO_LOGW
 
 INIT_TIMEOUT_SECONDS = 25.0
 SUSPEND_DELAY_SECONDS = 20.0
 PRIORITY_WATCH_INTERVAL = 5.0
+NAV_RETRY_DELAYS = (0.8, 1.6)
+MAX_NAV_RETRIES = 2
+PANEL_PROBE_TIMEOUT = 0.5
 
 
 class _PriorityWatcher:
@@ -138,7 +144,10 @@ SWP_FRAME = 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010  # FRAMECHANGED，不动�
 SW_RESTORE = 9
 FLASHW_STOP = 0
 FRAME_SUBCLASS_ID = 61
-PANEL_CONNECTION_ERRORS = {"ServerUnreachable", "Timeout", "ConnectionAborted", "ConnectionReset", "Disconnected", "CannotConnect"}
+PANEL_CONNECTION_ERRORS = {
+    "ServerUnreachable", "Timeout", "ConnectionAborted", "ConnectionReset",
+    "Disconnected", "CannotConnect", "Unknown", "UnexpectedError",
+}
 
 _user32 = ctypes.WinDLL("user32")
 _user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -190,9 +199,20 @@ class WindowApi:
         self._window = None
         panel_url = urlsplit(url)
         self._panel_origin = None
+        self._panel_url = ""
+        self._panel_host = None
+        self._panel_port = None
         if panel_url.scheme == "http" and panel_url.hostname in ("127.0.0.1", "localhost"):
             self._panel_origin = panel_url.netloc
+            self._panel_url = url
+            self._panel_host = panel_url.hostname
+            self._panel_port = panel_url.port or 80
         self._retry_panel = False
+        self._nav_lock = threading.Lock()
+        self._nav_retry_count = 0
+        self._nav_retry_timer = None
+        self._nav_retry_gen = 0
+        self._showing_fallback = False
         self._before_fullscreen = None  # 网页里的视频全屏之前窗口的样子：(WindowState, 平常的位置和大小)
         self._fullscreen_hooked = False
         self._resource_hooks_detached = False
@@ -707,15 +727,179 @@ class WindowApi:
         Windows 只让刚被点过的程序这样做，新 Evo 是后台打开的，没有这个许可窗口会被别的程序挡住。"""
         _user32.AllowSetForegroundWindow(-1)  # ASFW_ANY：到用户下一次按键、点鼠标为止
 
+    def _is_panel_source(self, source):
+        if source is None or self._panel_origin is None:
+            return False
+        return getattr(source, "Scheme", None) == "http" and getattr(source, "Authority", None) == self._panel_origin
+
+    def _source_url(self, source):
+        uri = getattr(source, "AbsoluteUri", None)
+        if isinstance(uri, str) and uri:
+            return uri
+        if self._is_panel_source(source) and self._panel_url:
+            return self._panel_url
+        return str(source) if source is not None else self._panel_url
+
+    def _cancel_nav_retry(self, *, reset_count=False):
+        with self._nav_lock:
+            self._nav_retry_gen += 1
+            timer, self._nav_retry_timer = self._nav_retry_timer, None
+            if reset_count:
+                self._nav_retry_count = 0
+        if timer is not None:
+            timer.cancel()
+
+    def _probe_panel_port(self, status):
+        host, port = self._panel_host, self._panel_port
+        if not host or not port:
+            return
+
+        def probe():
+            try:
+                with socket.create_connection((host, port), timeout=PANEL_PROBE_TIMEOUT):
+                    pass
+            except OSError as exc:
+                EVO_LOGW("app_window", "本机面板端口探活失败 %s:%s status=%s 原因=%s", host, port, status, exc)
+            else:
+                EVO_LOGI("app_window", "本机面板端口探活可达 %s:%s status=%s", host, port, status)
+
+        threading.Thread(target=probe, name="panel-probe", daemon=True).start()
+
+    def _schedule_nav_retry(self, attempt):
+        delay = NAV_RETRY_DELAYS[min(attempt - 1, len(NAV_RETRY_DELAYS) - 1)] if NAV_RETRY_DELAYS else 0.8
+        with self._nav_lock:
+            self._nav_retry_gen += 1
+            gen = self._nav_retry_gen
+            timer = threading.Timer(delay, self._run_nav_retry, args=(gen,))
+            timer.daemon = True
+            old, self._nav_retry_timer = self._nav_retry_timer, timer
+        if old is not None:
+            old.cancel()
+        timer.start()
+
+    def _run_nav_retry(self, gen):
+        if self._window is None:
+            return
+        events = getattr(self._window, "events", None)
+        closed = getattr(events, "closed", None)
+        if closed is not None and closed.is_set():
+            return
+        with self._nav_lock:
+            if gen != self._nav_retry_gen:
+                return
+            self._nav_retry_timer = None
+        try:
+            self._on_ui(lambda: self._reload_on_ui(gen=gen))
+        except Exception:  # noqa: BLE001 窗口已销毁或句柄失效时静默退出
+            pass
+
+    def _reload_on_ui(self, *, gen=None):
+        if self._window is None:
+            return
+        if gen is not None:
+            with self._nav_lock:
+                if gen != self._nav_retry_gen:
+                    return
+        wv = self._webview_control()
+        if wv is None:
+            return
+        try:
+            wv.Reload()
+        except Exception as exc:  # noqa: BLE001 自动重载失败仅记录告警不崩窗
+            EVO_LOGW("app_window", "本机面板自动重载失败：%s", exc)
+
+    def _navigate_to_panel(self, wv=None):
+        if not self._panel_url:
+            return False
+        wv = wv or self._webview_control()
+        if wv is None:
+            return False
+        core = getattr(wv, "CoreWebView2", None)
+        if core is not None and hasattr(core, "Navigate"):
+            core.Navigate(self._panel_url)
+            return True
+        if hasattr(wv, "Source"):
+            try:
+                from System import Uri
+
+                wv.Source = Uri(self._panel_url)
+                return True
+            except Exception:  # noqa: BLE001 非 CLR 环境或属性不可写时回退 Reload
+                pass
+        if hasattr(wv, "Reload"):
+            wv.Reload()
+            return True
+        return False
+
+    def _show_nav_fallback(self, sender, status, url):
+        if self._splash is not None:
+            try:
+                self._splash.remove()
+            except Exception:  # noqa: BLE001 移除启动画面失败不阻断兜底页渲染
+                pass
+        target = sender if hasattr(sender, "NavigateToString") else self._webview_control()
+        if target is None or not hasattr(target, "NavigateToString"):
+            return
+        page_html = _build_nav_fallback_html(status, url)
+        try:
+            target.NavigateToString(page_html)
+            self._showing_fallback = True
+        except Exception as exc:  # noqa: BLE001 渲染兜底页失败仅记告警不崩窗
+            EVO_LOGW("app_window", "渲染本机面板兜底页失败：%s", exc)
+
+    def reload_panel(self):
+        """重新导航至构造期固化的本机面板地址，用于无边框兜底页手动刷新。"""
+        if not self._panel_url:
+            return False
+        self._cancel_nav_retry(reset_count=True)
+        self._retry_panel = False
+        self._showing_fallback = False
+        result = [False]
+
+        def go():
+            result[0] = self._navigate_to_panel()
+
+        self._on_ui(go)
+        return result[0]
+
+    def open_panel_in_browser(self):
+        """在系统默认浏览器中打开构造期固化的本机面板地址，不接受网页传入任意 URL。"""
+        if not self._panel_url:
+            return False
+        return bool(webbrowser.open(self._panel_url))
+
     def _on_navigation_starting(self, sender, args):
         self._retry_panel = False
         self._cancel_suspend_timer()
+        self._cancel_nav_retry()
 
     def _on_navigation_completed(self, sender, args):
-        self._retry_panel = False
-        if not args.IsSuccess and str(args.WebErrorStatus) in PANEL_CONNECTION_ERRORS:
-            source = sender.Source
-            self._retry_panel = source is not None and source.Scheme == "http" and source.Authority == self._panel_origin
+        source = getattr(sender, "Source", None)
+        is_panel = self._is_panel_source(source)
+        if getattr(args, "IsSuccess", False):
+            # 此处有意为之 NavigateToString 触发 about:blank 成功时保持兜底态 仅真实面板页加载成功才重置
+            if is_panel:
+                self._retry_panel = False
+                self._showing_fallback = False
+                self._cancel_nav_retry(reset_count=True)
+            return
+        status = str(getattr(args, "WebErrorStatus", "") or "")
+        if status == "OperationCanceled" or not is_panel:
+            self._retry_panel = False
+            return
+        with self._nav_lock:
+            attempt = self._nav_retry_count
+            should_retry = attempt < MAX_NAV_RETRIES
+            if should_retry:
+                self._nav_retry_count = attempt + 1
+        url = self._source_url(source)
+        self._retry_panel = True
+        EVO_LOGW("app_window", "本机面板导航失败 status=%s url=%s retry=%d/%d", status, url, attempt, MAX_NAV_RETRIES)
+        self._probe_panel_port(status)
+        if should_retry:
+            self._schedule_nav_retry(attempt + 1)
+        else:
+            self._show_nav_fallback(sender, status, url)
 
     def _bring_to_front(self):
         def go():
@@ -732,10 +916,94 @@ class WindowApi:
                 _user32.FlashWindowEx(ctypes.byref(info))
             if self._retry_panel:
                 # 只有上一次本机面板导航因连接失败才重新加载，正常唤回保留正在看的页面。
+                self._cancel_nav_retry()
                 self._retry_panel = False
-                form.browser.webview.Reload()
+                if self._showing_fallback:
+                    self._showing_fallback = False
+                    self._navigate_to_panel(form.browser.webview)
+                else:
+                    form.browser.webview.Reload()
 
         self._on_ui(go)
+
+
+def _build_nav_fallback_html(status, url=""):
+    """生成与 splash.THEMES 深色主题一致的无边框本地兜底页，内嵌可拖动标题栏与恢复操作。"""
+    palette = splash.THEMES["dark"]
+    safe_status = html.escape(str(status or "Unknown"), quote=True)
+    safe_url = html.escape(str(url or ""), quote=True)
+    url_row = f'<div class="meta">目标地址：{safe_url}</div>' if safe_url else ""
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evo</title>
+<style>
+  *{{box-sizing:border-box;margin:0;padding:0}}
+  html,body{{height:100%;background:{palette["bg"]};color:#E6EAF2;font-family:"Microsoft YaHei UI","Segoe UI",sans-serif;overflow:hidden;user-select:none}}
+  .titlebar{{height:{splash.TITLEBAR_H}px;background:{palette["titlebar"]};border-bottom:1px solid {palette["border"]};display:flex;align-items:center}}
+  .titlebar-drag{{flex:1;height:100%;display:flex;align-items:center;padding:0 12px;font-size:12px;font-weight:700;letter-spacing:2px;color:#E6EAF2;cursor:default}}
+  .win-btn{{width:46px;height:100%;border:0;background:transparent;color:{palette["muted"]};display:flex;align-items:center;justify-content:center;cursor:pointer}}
+  .win-btn:hover{{background:{palette["track"]};color:#FFFFFF}}
+  .win-close:hover{{background:#C42B1C;color:#FFFFFF}}
+  .main{{height:calc(100% - {splash.TITLEBAR_H}px);display:flex;align-items:center;justify-content:center;padding:24px}}
+  .card{{width:100%;max-width:520px;background:{palette["titlebar"]};border:1px solid {palette["border"]};border-radius:12px;padding:28px}}
+  .badge{{display:inline-block;padding:4px 10px;border-radius:999px;background:{palette["track"]};color:{splash.BAR_COLOR};font-size:12px;font-weight:600;margin-bottom:14px}}
+  h1{{font-size:20px;font-weight:600;margin-bottom:10px;color:#F3F6FC}}
+  .desc{{font-size:13px;line-height:1.7;color:{palette["muted"]};margin-bottom:14px}}
+  .meta{{font-size:12px;color:{palette["muted"]};background:{palette["bg"]};border:1px solid {palette["border"]};border-radius:8px;padding:8px 12px;margin-bottom:10px;word-break:break-all;user-select:text}}
+  .actions{{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}}
+  .btn{{height:36px;padding:0 16px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;border:1px solid {palette["border"]};background:{palette["track"]};color:#E6EAF2}}
+  .btn:hover{{filter:brightness(1.12)}}
+  .btn-primary{{background:{splash.BAR_COLOR};border-color:{splash.BAR_COLOR};color:#08090C}}
+</style>
+</head>
+<body>
+<div class="titlebar">
+  <div class="titlebar-drag" id="titlebar-drag">EVO</div>
+  <button type="button" class="win-btn" id="btn-min" aria-label="最小化" title="最小化">
+    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5 H10" stroke="currentColor" stroke-width="1"></path></svg>
+  </button>
+  <button type="button" class="win-btn win-close" id="btn-close" aria-label="关闭" title="关闭">
+    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0 L10 10 M10 0 L0 10" stroke="currentColor" stroke-width="1"></path></svg>
+  </button>
+</div>
+<main class="main">
+  <section class="card">
+    <div class="badge">本地连接中断</div>
+    <h1>无法连接到 Evo 本地面板</h1>
+    <p class="desc">已自动重试连接本机面板但仍未恢复。请检查系统代理、VPN 或游戏加速器是否拦截了 127.0.0.1 回环地址，或稍候点击重新加载。</p>
+    <div class="meta">错误状态：{safe_status}</div>
+    {url_row}
+    <div class="actions">
+      <button type="button" class="btn btn-primary" id="btn-reload">重新加载</button>
+      <button type="button" class="btn" id="btn-browser">在浏览器中打开</button>
+    </div>
+  </section>
+</main>
+<script>
+(function () {{
+  function callApi(name) {{
+    var api = window.pywebview && window.pywebview.api;
+    if (api && typeof api[name] === "function") {{
+      api[name]();
+    }}
+  }}
+  var drag = document.getElementById("titlebar-drag");
+  if (drag) {{
+    drag.addEventListener("mousedown", function (e) {{
+      if (e.button === 0) callApi("begin_drag");
+    }});
+  }}
+  document.getElementById("btn-min").addEventListener("click", function () {{ callApi("minimize"); }});
+  document.getElementById("btn-close").addEventListener("click", function () {{ callApi("close"); }});
+  document.getElementById("btn-reload").addEventListener("click", function () {{ callApi("reload_panel"); }});
+  document.getElementById("btn-browser").addEventListener("click", function () {{ callApi("open_panel_in_browser"); }});
+}})();
+</script>
+</body>
+</html>"""
 
 
 _PUBLIC_JS_API_METHODS = (
@@ -751,6 +1019,8 @@ _PUBLIC_JS_API_METHODS = (
     "pick_folder",
     "save_image",
     "allow_foreground",
+    "reload_panel",
+    "open_panel_in_browser",
 )
 
 
@@ -798,6 +1068,12 @@ def _build_js_api_facade(api):
 
         def allow_foreground(self):
             return api.allow_foreground()
+
+        def reload_panel(self):
+            return api.reload_panel()
+
+        def open_panel_in_browser(self):
+            return api.open_panel_in_browser()
 
     return _WindowJsApiFacade()
 
@@ -942,6 +1218,7 @@ def run(url, focus=None, runtime_path=None):
         priority_watcher.stop()
         api._cancel_watchdog()
         api._cancel_suspend_timer()
+        api._cancel_nav_retry(reset_count=True)
     with api._init_lock:
         init_error, init_timeout = api._init_error, api._init_timeout
     if init_error:
