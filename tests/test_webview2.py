@@ -1514,12 +1514,268 @@ def download_feedback_and_error_checks():
     }
 
 
+def nav_retry_and_fallback_checks():
+    """本机面板导航失败契约：EVO_LOGW 告警、后台短超时探活、短退避自动重试、深色无边框兜底页与白名单门面安全。"""
+    import logging
+    import threading
+    import splash
+    from webview.event import Event
+    from webview.platforms import winforms
+
+    class _CaptureWarn(logging.Handler):
+        def __init__(self):
+            super().__init__(logging.INFO)
+            self.records = []
+
+        def emit(self, record):
+            self.records.append((record.levelno, record.getMessage()))
+
+    def make_panel_api(url="http://127.0.0.1:5000/"):
+        reloads = []
+        navigated = []
+        fallback_htmls = []
+        splash_removed = []
+        reload_event = threading.Event()
+        fallback_event = threading.Event()
+
+        def do_reload():
+            reloads.append(True)
+            reload_event.set()
+
+        def do_navigate(target):
+            navigated.append(target)
+
+        def do_nav_string(content):
+            fallback_htmls.append(content)
+            fallback_event.set()
+
+        core = SimpleNamespace(Navigate=do_navigate)
+        source = SimpleNamespace(Scheme="http", Authority="127.0.0.1:5000", AbsoluteUri=url)
+        wv = SimpleNamespace(
+            Source=source,
+            CoreWebView2=core,
+            Reload=do_reload,
+            NavigateToString=do_nav_string,
+        )
+        form = SimpleNamespace(
+            IsDisposed=False,
+            Disposing=False,
+            Visible=True,
+            Handle=SimpleNamespace(ToInt64=lambda: 1),
+            browser=SimpleNamespace(webview=wv),
+        )
+        closed = threading.Event()
+        api = app_window.WindowApi(url)
+        api._window = SimpleNamespace(native=form, events=SimpleNamespace(closed=closed))
+        api._splash = SimpleNamespace(remove=lambda: splash_removed.append(True))
+        api._on_ui = lambda fn: fn()
+        return api, wv, reloads, navigated, fallback_htmls, splash_removed, reload_event, fallback_event
+
+    evo_logger = logging.getLogger("evo")
+
+    # 1. ConnectionAborted / Unknown / UnexpectedError 立即输出 EVO_LOGW、触发非阻塞探活并短退避自动 Reload
+    errors_ok = True
+    for status_name in ("ConnectionAborted", "Unknown", "UnexpectedError"):
+        api, wv, reloads, _, fallback_htmls, _, reload_ev, _ = make_panel_api("http://127.0.0.1:5000/matches")
+        probe_calls = []
+        probe_done = threading.Event()
+
+        class _FakeConn:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        def fake_connect(addr, timeout=None):
+            probe_calls.append((addr, timeout, threading.current_thread().name))
+            probe_done.set()
+            if status_name == "Unknown":
+                raise ConnectionRefusedError("refused")
+            return _FakeConn()
+
+        cap = _CaptureWarn()
+        evo_logger.addHandler(cap)
+        try:
+            with mock.patch.object(app_window, "NAV_RETRY_DELAYS", (0.02, 0.04), create=True), \
+                 mock.patch("socket.create_connection", side_effect=fake_connect):
+                api._on_navigation_completed(wv, SimpleNamespace(IsSuccess=False, WebErrorStatus=status_name))
+                got_probe = probe_done.wait(timeout=0.2)
+                got_reload = reload_ev.wait(timeout=0.2)
+            if hasattr(api, "_cancel_nav_retry"):
+                api._cancel_nav_retry(reset_count=True)
+        finally:
+            evo_logger.removeHandler(cap)
+
+        warn_msgs = [msg for lvl, msg in cap.records if lvl == logging.WARNING]
+        logged_ok = any(status_name in m and "http://127.0.0.1:5000/matches" in m for m in warn_msgs)
+        probed_ok = (
+            got_probe
+            and len(probe_calls) == 1
+            and probe_calls[0][0] == ("127.0.0.1", 5000)
+            and probe_calls[0][1] == getattr(app_window, "PANEL_PROBE_TIMEOUT", 0.5)
+            and probe_calls[0][2] != threading.current_thread().name
+        )
+        errors_ok = errors_ok and logged_ok and probed_ok and got_reload and len(reloads) == 1 and fallback_htmls == []
+
+    # 2. OperationCanceled 与非本机/异端口 URL 失败不打告警、不探活、不重试、不渲染兜底页
+    ignored_ok = True
+    for src, status_name in (
+        (SimpleNamespace(Scheme="http", Authority="127.0.0.1:5000", AbsoluteUri="http://127.0.0.1:5000/"), "OperationCanceled"),
+        (SimpleNamespace(Scheme="https", Authority="example.com", AbsoluteUri="https://example.com/"), "ConnectionAborted"),
+        (SimpleNamespace(Scheme="http", Authority="127.0.0.1:5001", AbsoluteUri="http://127.0.0.1:5001/"), "Unknown"),
+    ):
+        api, wv, reloads, _, fallback_htmls, _, reload_ev, _ = make_panel_api("http://127.0.0.1:5000/")
+        wv.Source = src
+        probe_calls = []
+        cap = _CaptureWarn()
+        evo_logger.addHandler(cap)
+        try:
+            with mock.patch.object(app_window, "NAV_RETRY_DELAYS", (0.02, 0.04), create=True), \
+                 mock.patch("socket.create_connection", side_effect=lambda *a, **k: probe_calls.append(a)):
+                api._on_navigation_completed(wv, SimpleNamespace(IsSuccess=False, WebErrorStatus=status_name))
+                fired = reload_ev.wait(timeout=0.08)
+            if hasattr(api, "_cancel_nav_retry"):
+                api._cancel_nav_retry(reset_count=True)
+        finally:
+            evo_logger.removeHandler(cap)
+        warn_msgs = [msg for lvl, msg in cap.records if lvl == logging.WARNING]
+        ignored_ok = ignored_ok and not fired and reloads == [] and fallback_htmls == [] and probe_calls == [] and warn_msgs == []
+
+    # 3. 重试耗尽后渲染深色无边框兜底页 移除启动画面 并验证 about:blank 成功不清除兜底态 真实面板成功才重置
+    api_fb, wv_fb, reloads_fb, navigated_fb, htmls_fb, splash_rm_fb, reload_ev_fb, _ = make_panel_api("http://127.0.0.1:5000/")
+    with mock.patch.object(app_window, "NAV_RETRY_DELAYS", (0.02, 0.02), create=True), \
+         mock.patch("socket.create_connection", side_effect=OSError("down")):
+        # 第 1 次失败 -> 调度重试 1
+        api_fb._on_navigation_completed(wv_fb, SimpleNamespace(IsSuccess=False, WebErrorStatus="ConnectionAborted"))
+        r1 = reload_ev_fb.wait(timeout=0.2)
+        reload_ev_fb.clear()
+        api_fb._on_navigation_starting(wv_fb, None)
+        # 第 2 次失败 -> 调度重试 2
+        api_fb._on_navigation_completed(wv_fb, SimpleNamespace(IsSuccess=False, WebErrorStatus="Unknown"))
+        r2 = reload_ev_fb.wait(timeout=0.2)
+        reload_ev_fb.clear()
+        api_fb._on_navigation_starting(wv_fb, None)
+        # 第 3 次失败 -> 重试耗尽 渲染深色无边框兜底页
+        api_fb._on_navigation_completed(wv_fb, SimpleNamespace(IsSuccess=False, WebErrorStatus="UnexpectedError"))
+    # NavigateToString 触发 about:blank 成功 不应清除 _showing_fallback
+    blank_wv = SimpleNamespace(Source=SimpleNamespace(Scheme="about", Authority="", AbsoluteUri="about:blank"))
+    api_fb._on_navigation_completed(blank_wv, SimpleNamespace(IsSuccess=True, WebErrorStatus="Unknown"))
+    kept_fallback = getattr(api_fb, "_showing_fallback", False) is True
+    html_text = htmls_fb[0] if htmls_fb else ""
+    dark_bg = splash.THEMES["dark"]["bg"]
+    dark_tb = splash.THEMES["dark"]["titlebar"]
+    fallback_ok = (
+        r1 and r2
+        and len(reloads_fb) == 2
+        and len(htmls_fb) == 1
+        and splash_rm_fb == [True]
+        and kept_fallback
+        and dark_bg in html_text
+        and dark_tb in html_text
+        and "begin_drag" in html_text
+        and "minimize" in html_text
+        and "close" in html_text
+        and "reload_panel" in html_text
+        and "open_panel_in_browser" in html_text
+        and "UnexpectedError" in html_text
+        and "127.0.0.1" in html_text
+        and ("代理" in html_text or "加速器" in html_text)
+    )
+    # 真实面板页导航成功时重置重试计数与兜底标记
+    api_fb._on_navigation_completed(wv_fb, SimpleNamespace(IsSuccess=True, WebErrorStatus="Unknown"))
+    reset_on_success_ok = (
+        getattr(api_fb, "_nav_retry_count", -1) == 0
+        and api_fb._retry_panel is False
+        and getattr(api_fb, "_showing_fallback", None) is False
+    )
+
+    # 4. 白名单门面暴露 reload_panel / open_panel_in_browser 仅操作构造期固化 URL 且拒绝网页传参
+    facade = app_window._build_js_api_facade(api_fb)
+    opened_urls = []
+    facade_names = {name for name in dir(facade) if not name.startswith("__")}
+    if {"reload_panel", "open_panel_in_browser"}.issubset(facade_names):
+        with mock.patch("webbrowser.open", side_effect=lambda u: opened_urls.append(u) or True):
+            reloaded_now = facade.reload_panel()
+            opened_now = facade.open_panel_in_browser()
+            try:
+                facade.open_panel_in_browser("https://evil.example/")
+                rejected_open_arg = False
+            except TypeError:
+                rejected_open_arg = True
+            try:
+                facade.reload_panel("https://evil.example/")
+                rejected_reload_arg = False
+            except TypeError:
+                rejected_reload_arg = True
+        facade_ok = (
+            reloaded_now is True
+            and opened_now is True
+            and navigated_fb == ["http://127.0.0.1:5000/"]
+            and opened_urls == ["http://127.0.0.1:5000/"]
+            and rejected_open_arg
+            and rejected_reload_arg
+            and facade_names.isdisjoint({"_nav_retry_count", "_nav_retry_timer", "_nav_lock", "_showing_fallback", "_probe_panel_port"})
+        )
+    else:
+        facade_ok = False
+
+    # 5. _on_navigation_starting 与 run() 退出时取消未触发的重试定时器
+    api_cancel, wv_cancel, reloads_cancel, _, _, _, reload_ev_cancel, _ = make_panel_api("http://127.0.0.1:5000/")
+    with mock.patch.object(app_window, "NAV_RETRY_DELAYS", (0.12, 0.24), create=True), \
+         mock.patch("socket.create_connection", side_effect=OSError("down")):
+        api_cancel._on_navigation_completed(wv_cancel, SimpleNamespace(IsSuccess=False, WebErrorStatus="ConnectionAborted"))
+        had_timer = getattr(api_cancel, "_nav_retry_timer", None) is not None
+        api_cancel._on_navigation_starting(wv_cancel, None)
+        cleared_on_start = getattr(api_cancel, "_nav_retry_timer", None) is None
+    fired_after_start = reload_ev_cancel.wait(timeout=0.2)
+
+    # 验证 run() finally 退出清理取消待触发重试定时器
+    run_api_holder = {}
+    real_window_api = app_window.WindowApi
+
+    def capture_api(url=""):
+        inst = real_window_api(url)
+        run_api_holder["api"] = inst
+        return inst
+
+    fake_win = mock.Mock(native=None)
+    fake_win.events.before_show = Event(fake_win, True)
+    fake_win.events.shown = Event(fake_win, True)
+    fake_win.events.loaded = Event(fake_win, True)
+    fake_win.events.closed = threading.Event()
+
+    def fake_start(*_a, **_k):
+        inst = run_api_holder["api"]
+        if hasattr(inst, "_schedule_nav_retry"):
+            inst._schedule_nav_retry(1)
+
+    with mock.patch.object(winforms, "renderer", "edgechromium"), \
+         mock.patch.object(app_window, "_PriorityWatcher"), \
+         mock.patch.object(app_window, "WindowApi", side_effect=capture_api), \
+         mock.patch.object(app_window, "NAV_RETRY_DELAYS", (5.0,), create=True), \
+         mock.patch.object(app_window.webview, "create_window", return_value=fake_win), \
+         mock.patch.object(app_window.webview, "start", side_effect=fake_start):
+        app_window.run("http://127.0.0.1:5000/")
+    cleared_on_exit = getattr(run_api_holder["api"], "_nav_retry_timer", "missing") is None
+    cancel_ok = had_timer and cleared_on_start and (not fired_after_start) and reloads_cancel == [] and cleared_on_exit
+
+    return {
+        "本机导航失败（ConnectionAborted/Unknown/UnexpectedError）立即打 EVO_LOGW、后台探活并短退避自动 Reload": errors_ok,
+        "OperationCanceled 与非本机/异端口导航失败不触发告警、探活、重试或兜底页": ignored_ok,
+        "自动重试耗尽后渲染深色无边框兜底页（含拖动/关闭/刷新/浏览器打开与代理提示）且真实面板加载成功后重置": fallback_ok and reset_on_success_ok,
+        "JS API 白名单门面仅暴露固化本机 URL 的 reload_panel 与 open_panel_in_browser 且拒绝网页传参": facade_ok,
+        "新导航开始与窗口 run() 退出时均取消待触发重试定时器": cancel_ok,
+    }
+
+
 def main():
     print("WebView2 检查：没有时问要不要装，不装就用浏览器，不用 IE 内核")
     checks = {}
     for part in (detect_checks, install_checks, window_process_checks, tray_checks, panel_port_checks,
                  renderer_checks, mime_checks, unblock_checks, blackscreen_and_shell_checks,
-                 portable_download_checks, suspend_and_settings_checks, download_feedback_and_error_checks):
+                 portable_download_checks, suspend_and_settings_checks, download_feedback_and_error_checks,
+                 nav_retry_and_fallback_checks):
         checks.update(part())
     return report(checks)
 
