@@ -48,6 +48,15 @@
   </div>
 </section>
 
+{# 显示器开启 Windows HDR（game_window.panel_view）：开箱前紧凑提示，关闭后自动收起 #}
+<div class="screen-alert" role="alert" data-game-hdr{% if not game_screen.hdr %} hidden{% endif %}>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 L22 20 L2 20 Z"></path><path d="M12 10 L12 14"></path><path d="M12 17 L12 17.5"></path></svg>
+  <div>
+    <p class="screen-alert-title">Windows HDR 已开启，可能影响开箱识别</p>
+    <p class="screen-alert-text">截屏易过曝导致数量/箱型漏读，建议按 <span class="nowrap">Win + Alt + B</span> 关闭。<span data-game-hdr-hint>{{ game_screen.hdr_hint }}</span></p>
+  </div>
+</div>
+
 {% if summary.pending_count %}
 <a class="banner-warn" href="{{ list_url(kind=none, filter='pending') }}" data-pack-review
    data-pending-url="{{ url_for('packs.pending') }}" aria-haspopup="dialog">
@@ -862,6 +871,22 @@
       input.required = custom;
       if (custom) input.focus();
     });
+    const hdr = document.querySelector("[data-game-hdr]");
+    if (hdr) {
+      const hdrHint = hdr.querySelector("[data-game-hdr-hint]");
+      async function checkHdr() {
+        if (document.visibilityState !== "visible") return;
+        try {
+          const r = await fetch('{{ url_for("game_screen") }}', {cache: "no-store"});
+          if (!r.ok) return;
+          const s = await r.json();
+          if (hdrHint && hdrHint.textContent !== (s.hdr_hint || "")) hdrHint.textContent = s.hdr_hint || "";
+          hdr.hidden = !s.hdr;
+        } catch (e) { /* 面板正在重启等：下次再问 */ }
+      }
+      setInterval(checkHdr, 10000);
+      document.addEventListener("visibilitychange", checkHdr);
+    }
   })();
 </script>
 {% endblock %}

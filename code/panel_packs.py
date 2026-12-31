@@ -9,6 +9,7 @@ from flask import Blueprint, abort, current_app, flash, jsonify, redirect, rende
 
 import account_store
 import game_accounts
+import game_window
 import pack_storage
 import panel_common
 import paths
@@ -145,6 +146,7 @@ def page():
                            unowned_count=unowned_count, only_unowned=only_unowned,
                            default_claim_id=default_claim["id"] if default_claim else None,
                            unknown_type=pack_storage.UNKNOWN_PACK_TYPE, bulk_limit=BULK_LIMIT,
+                           game_screen=game_window.panel_view(),
                            is_demo=account_store.is_demo_db(account_store.active_db(current_app.config["DB"])))
 
 

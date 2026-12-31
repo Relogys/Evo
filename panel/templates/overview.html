@@ -64,6 +64,14 @@
     <p class="screen-alert-text">Evo 按整个屏幕找游戏界面，窗口模式下认不出。请在 Apex 的 <span class="nowrap">设置 → 视频 → 显示模式</span> 里改成全屏或无边框窗口。<span data-game-windowed-hint>{{ game_screen.windowed_hint }}</span></p>
   </div>
 </div>
+{# 显示器开启 Windows HDR（game_window.panel_view）：紧凑告警，关闭后自动收起 #}
+<div class="screen-alert" role="alert" data-game-hdr{% if not game_screen.hdr %} hidden{% endif %}>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 L22 20 L2 20 Z"></path><path d="M12 10 L12 14"></path><path d="M12 17 L12 17.5"></path></svg>
+  <div>
+    <p class="screen-alert-title">Windows HDR 已开启，截屏易过曝</p>
+    <p class="screen-alert-text">可能影响开箱与大厅识别，建议按 <span class="nowrap">Win + Alt + B</span> 关闭。<span data-game-hdr-hint>{{ game_screen.hdr_hint }}</span></p>
+  </div>
+</div>
 
 {% if review_count %}
 <a class="banner-warn" href="{{ url_for('matches', review='1') }}">
@@ -290,9 +298,11 @@
   (function () {
     const bar = document.querySelector('[data-game-screen]');
     const small = document.querySelector('[data-game-windowed]');
+    const hdr = document.querySelector('[data-game-hdr]');
     if (!bar || !small) return;
     const hint = bar.querySelector('[data-game-screen-hint]');
     const smallHint = small.querySelector('[data-game-windowed-hint]');
+    const hdrHint = hdr ? hdr.querySelector('[data-game-hdr-hint]') : null;
     async function check() {
       if (document.visibilityState !== 'visible') return;
       try {
@@ -301,8 +311,10 @@
         const s = await r.json();
         if (hint.textContent !== s.hint) hint.textContent = s.hint;
         if (smallHint.textContent !== s.windowed_hint) smallHint.textContent = s.windowed_hint;
+        if (hdrHint && hdrHint.textContent !== (s.hdr_hint || '')) hdrHint.textContent = s.hdr_hint || '';
         bar.hidden = !s.off_primary;
         small.hidden = !s.windowed;
+        if (hdr) hdr.hidden = !s.hdr;
       } catch (e) { /* 面板正在重启等：下次再问 */ }
     }
     setInterval(check, 10000);

@@ -51,7 +51,8 @@ ALONE = {"primary": True, "size": (1920, 1080), "primary_size": (1920, 1080), "m
 WIN = {"primary": True, "size": (2560, 1440), "primary_size": (2560, 1440), "monitors": 1, "fills": False,
        "game_size": (1600, 900)}  # 窗口模式：在主显示器上，游戏画面没铺满
 ICON = {**WIN, "fills": None, "game_size": None}  # 最小化了（切出去）
-QUIET = {"off_primary": False, "hint": "", "windowed": False, "windowed_hint": ""}
+QUIET = {"off_primary": False, "hint": "", "windowed": False, "windowed_hint": "",
+         "hdr": False, "hdr_status": game_window.HDR_UNKNOWN, "hdr_hint": ""}
 
 
 def windows_checks(out):
@@ -221,8 +222,9 @@ def tray_checks(out):
 
 def panel_checks(out):
     client = panel_app.app.test_client()
-    look, read = game_window.game_screen, game_window.video_mode
+    look, read, read_hdr = game_window.game_screen, game_window.video_mode, game_window.hdr_status
     try:
+        game_window.hdr_status = lambda device=None, **kw: game_window.HDR_UNKNOWN
         game_window.video_mode = lambda cfg=None: "窗口"
         game_window.game_screen = lambda names=None: OFF
         page = client.get("/").get_data(as_text=True)
@@ -236,7 +238,7 @@ def panel_checks(out):
         small_bar = small[small.find("data-game-windowed"):small.find("</div>", small.find("data-game-windowed"))]
         api_small = client.get("/game/screen").get_json()
     finally:
-        game_window.game_screen, game_window.video_mode = look, read
+        game_window.game_screen, game_window.video_mode, game_window.hdr_status = look, read, read_hdr
     out["总览页：开在副屏上时最上面有提示条（没有对局时也有），写着怎么办和是哪块屏幕"] = (
         'role="alert" data-game-screen>' in page and "Apex 开在了副屏上，Evo 现在记不到战绩" in bar
         and "设为主显示器" in bar and "1920×1080" in bar and page.find("data-game-screen") < page.find("还没有任何对局"))
@@ -450,6 +452,87 @@ def offset_and_shifted_fullscreen_checks(out):
     )
 
 
+def hdr_checks(out):
+    paths_map = {
+        r"\\.\DISPLAY1": {"hdr": "开"},
+        r"\\.\DISPLAY2": {"hdr": "关（支持 HDR）"},
+        r"\\.\DISPLAY3": {"hdr": "不支持"},
+        r"\\.\DISPLAY4": {"hdr": "读不到"},
+    }
+    read_map = lambda: paths_map
+    out["Windows HDR 三态归一化：开/关/不支持/读不到与异常绝不把未知误判为关闭"] = (
+        game_window.hdr_status(r"\\.\DISPLAY1", paths_fn=read_map) == game_window.HDR_ON
+        and game_window.hdr_status(r"\\.\DISPLAY2", paths_fn=read_map) == game_window.HDR_OFF
+        and game_window.hdr_status(r"\\.\DISPLAY3", paths_fn=read_map) == game_window.HDR_OFF
+        and game_window.hdr_status(r"\\.\DISPLAY4", paths_fn=read_map) == game_window.HDR_UNKNOWN
+        and game_window.hdr_status(r"\\.\DISPLAY9", paths_fn=read_map) == game_window.HDR_UNKNOWN
+        and game_window.hdr_status(r"\\.\DISPLAY1", paths_fn=lambda: (_ for _ in ()).throw(OSError("denied")))
+        == game_window.HDR_UNKNOWN
+    )
+
+    on_hdr = {**ON, "size": (3440, 1440), "hdr": game_window.HDR_ON}
+    off_hdr = {**OFF, "hdr": game_window.HDR_ON}
+    sdr = {**ON, "hdr": game_window.HDR_OFF}
+    unk = {**ON, "hdr": game_window.HDR_UNKNOWN}
+    v_on = game_window.panel_view(lambda: on_hdr)
+    v_sec = game_window.panel_view(lambda: off_hdr)
+    v_sdr = game_window.panel_view(lambda: sdr)
+    v_unk = game_window.panel_view(lambda: unk)
+    v_idle_on = game_window.panel_view(lambda: None, hdr_fn=lambda _dev: game_window.HDR_ON)
+    out["panel_view 正确返回三态 HDR 与主/副屏紧凑文案，未知与关闭均不误弹提示"] = (
+        v_on["hdr"] is True and v_on["hdr_status"] == "on" and v_on["hdr_hint"] == "主屏 3440×1440。"
+        and v_sec["hdr"] is True and v_sec["hdr_hint"] == "游戏副屏 1920×1080。"
+        and v_sdr["hdr"] is False and v_sdr["hdr_status"] == "off" and v_sdr["hdr_hint"] == ""
+        and v_unk["hdr"] is False and v_unk["hdr_status"] == "unknown" and v_unk["hdr_hint"] == ""
+        and v_idle_on["hdr"] is True and v_idle_on["hdr_status"] == "on"
+    )
+
+    logs = evo_log_list()
+    seq = iter([
+        {**ALONE, "hdr": game_window.HDR_OFF},
+        {**ALONE, "hdr": game_window.HDR_ON},
+        {**ALONE, "hdr": game_window.HDR_ON},
+        {**ALONE, "hdr": game_window.HDR_OFF},
+        {**ALONE, "hdr": game_window.HDR_ON},
+        {**ALONE, "hdr": game_window.HDR_UNKNOWN},
+    ])
+    watch = game_window.ScreenWatch(look=lambda _names: next(seq))
+    for _ in range(6):
+        watch.check()
+    watch.reset()
+    watch.look = lambda _names: {**ALONE, "hdr": game_window.HDR_ON}
+    watch.check()
+    out[f"ScreenWatch 仅在 HDR 状态变化时写高密度日志（{logs}）"] = (
+        len(logs) == 5
+        and "Windows HDR 已开启（主屏 1920×1080）｜" in logs[0]
+        and logs[1] == "Windows HDR 已关闭"
+        and "Windows HDR 已开启" in logs[2]
+        and logs[3] == "Windows HDR 状态未知"
+        and "Windows HDR 已开启" in logs[4]
+    )
+
+    client = panel_app.app.test_client()
+    look, read_hdr = game_window.game_screen, game_window.hdr_status
+    try:
+        game_window.game_screen = lambda names=None: on_hdr
+        ov_on = client.get("/").get_data(as_text=True)
+        pk_on = client.get("/packs").get_data(as_text=True)
+        api_on = client.get("/game/screen").get_json()
+        game_window.game_screen = lambda names=None: sdr
+        ov_off = client.get("/").get_data(as_text=True)
+        pk_off = client.get("/packs").get_data(as_text=True)
+        api_sdr = client.get("/game/screen").get_json()
+    finally:
+        game_window.game_screen, game_window.hdr_status = look, read_hdr
+    out["总览页与开箱页按 /game/screen 实时显示或隐藏 HDR 提示条"] = (
+        'role="alert" data-game-hdr>' in ov_on and "主屏 3440×1440。" in ov_on
+        and 'role="alert" data-game-hdr>' in pk_on and "Win + Alt + B" in pk_on
+        and api_on["hdr"] is True and api_on["hdr_status"] == "on"
+        and "data-game-hdr hidden>" in ov_off and "data-game-hdr hidden>" in pk_off
+        and api_sdr["hdr"] is False and api_sdr["hdr_status"] == "off"
+    )
+
+
 def main():
     print("Apex 的窗口开在哪块显示器上、有没有铺满（真的问 Windows、提示条那句话、窗口模式、日志、托盘程序、总览页）")
     db = panel_app.app.config["DB"]
@@ -468,6 +551,7 @@ def main():
         resolution_checks(out)
         foreground_gate_checks(out)
         offset_and_shifted_fullscreen_checks(out)
+        hdr_checks(out)
     finally:
         panel_app.app.config["DB"] = db
     return report(out)

@@ -1078,6 +1078,70 @@ def receipt_outside_transaction_checks(out, folder):
             and "开出传家宝碎片，保底进度已重置" in log_text)
 
 
+def hdr_watcher_checks(out, folder):
+    frame = BLACK[:1440, :2560].copy()
+    now = datetime(2026, 12, 31, 13, 25, 0)
+    state = {"hdr": "on", "tick": 0.0}
+    calls = []
+
+    def hdr_provider():
+        calls.append(state["tick"])
+        return state["hdr"]
+
+    log_path = folder / "hdr-packs.log"
+    with closing(storage.connect(folder / "hdr.db")) as conn:
+        watcher = PackWatcher(
+            None, conn, folder=folder / "hdr-shots", log_path=log_path,
+            hdr_provider=hdr_provider, clock=lambda: state["tick"],
+        )
+        for at, page in (
+            (0.0, Screen("chooser", None, UNKNOWN)),
+            (0.2, Screen("other")),
+            (1.0, Screen("batch")),
+            (1.2, Screen("batch")),
+        ):
+            state["tick"] = at
+            with patch.object(watcher.detector, "read", return_value=page):
+                watcher.update(frame, now + timedelta(seconds=at), player_name="P1", account_id=1, tick=at)
+        watcher.finish(now + timedelta(seconds=1.5))
+        first_batch = pack_storage.get_pack_batch(conn, 1)
+
+        state["hdr"] = "off"
+        state["tick"] = 5.0
+        for at, page in ((5.0, Screen("chooser", None, UNKNOWN)), (5.2, Screen("other")),
+                         (6.0, Screen("batch")), (6.2, Screen("batch"))):
+            state["tick"] = at
+            with patch.object(watcher.detector, "read", return_value=page):
+                watcher.update(frame, now + timedelta(seconds=at), player_name="P1", account_id=1, tick=at)
+        watcher.finish(now + timedelta(seconds=6.5))
+        second_batch = pack_storage.get_pack_batch(conn, 2)
+
+    log_text = log_path.read_text(encoding="utf-8")
+    out["HDR 开启时 packs.log 标明 HDR 开、待核对文案附带紧凑 HDR 说明，关闭后恢复正常且走缓存"] = (
+        "｜HDR 开" in log_text
+        and "Windows HDR 已开启｜截屏易过曝" in log_text
+        and "进入选择页（暂未读到数量，箱型 未识别类型，画面 2560×1440）｜HDR 开" in log_text
+        and first_batch is not None and "Windows HDR 已开启" in (first_batch["reason"] or "")
+        and "Windows HDR 已关闭" in log_text
+        and "进入选择页（暂未读到数量，箱型 未识别类型，画面 2560×1440）｜HDR 关" in log_text
+        and second_batch is not None and "Windows HDR" not in (second_batch["reason"] or "")
+        and len(calls) <= 4
+    )
+
+    unk_log = folder / "hdr-unk-packs.log"
+    with closing(storage.connect(folder / "hdr-unk.db")) as conn:
+        watcher = PackWatcher(
+            None, conn, folder=folder / "hdr-unk-shots", log_path=unk_log,
+            hdr_provider=lambda: (_ for _ in ()).throw(OSError("boom")),
+        )
+        with patch.object(watcher.detector, "read", return_value=Screen("chooser", None, UNKNOWN)):
+            watcher.update(frame, now, tick=0.0)
+    unk_text = unk_log.read_text(encoding="utf-8")
+    out["HDR 读取异常时降级为未知（不误判为关，不中断开箱采集）"] = (
+        "｜HDR 未知" in unk_text and "｜HDR 关" not in unk_text and "Windows HDR 已开启" not in unk_text
+    )
+
+
 def main():
     print("开箱状态机、采集桥接和日志")
     out = {}
@@ -1094,6 +1158,7 @@ def main():
     pack_log_rotation_checks(out, folder)
     account_resolve_error_checks(out, folder)
     receipt_outside_transaction_checks(out, folder)
+    hdr_watcher_checks(out, folder)
     return report(out)
 
 

@@ -39,6 +39,9 @@ OVERLAY_MAX_RATIO = 0.25  # 游戏未最小化时，主屏前台小窗宽高均�
 CAPTURE_KEY = "capture_method"
 CAPTURE_SCREEN, CAPTURE_WINDOW, CAPTURE_OBS = "screen", "window", "obs"  # 截整个屏幕（默认）、只抓 Apex 的窗口、从 OBS 截屏
 CAPTURE_CHOICES = (CAPTURE_SCREEN, CAPTURE_WINDOW, CAPTURE_OBS)
+HDR_ON, HDR_OFF, HDR_UNKNOWN = "on", "off", "unknown"
+HDR_STATUSES = (HDR_ON, HDR_OFF, HDR_UNKNOWN)
+HDR_LABELS = {HDR_ON: "开", HDR_OFF: "关", HDR_UNKNOWN: "未知"}
 RESOLUTION_KEY = "screen_resolution"
 RESOLUTION_AUTO = "auto"
 RESOLUTION_MIN, RESOLUTION_MAX = 640, 15360
@@ -160,7 +163,8 @@ def monitor_info(hmonitor):
     if _user32.EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, ctypes.byref(mode)):
         size = (mode.dmPelsWidth, mode.dmPelsHeight)
     r = info.rcMonitor
-    return {"primary": bool(info.dwFlags & MONITORINFOF_PRIMARY), "size": size, "rect": (r.left, r.top, r.right, r.bottom)}
+    return {"primary": bool(info.dwFlags & MONITORINFOF_PRIMARY), "size": size, "rect": (r.left, r.top, r.right, r.bottom),
+            "device": info.szDevice or None}
 
 
 def window_rect(hwnd):
@@ -240,10 +244,65 @@ def game_pid(names=game_detect.GAME_PROCESSES):
     return next((pid for pid, name in game_detect.processes() if name in wanted), None)
 
 
+def hdr_label(status):
+    """将三态 HDR 状态格式化为日志/文案标签：开 / 关 / 未知。"""
+    return HDR_LABELS.get(status, HDR_LABELS[HDR_UNKNOWN])
+
+
+def _normalize_hdr_text(text):
+    """把 pc_info._hdr() 的中文结果归一化为三态：on / off / unknown（读不到绝不误判为 off）。"""
+    if text == "开":
+        return HDR_ON
+    if text in ("关（支持 HDR）", "不支持"):
+        return HDR_OFF
+    return HDR_UNKNOWN
+
+
+def hdr_status(device=None, *, paths_fn=None):
+    """读取指定显示器（默认主显示器）的 Windows HDR 三态状态：on / off / unknown。
+    底层复用 pc_info.display_paths()（Win32 DisplayConfigGetDeviceInfo），全显卡通用且不注入游戏；
+    无法读取时返回 unknown，不误判为关闭。"""
+    try:
+        target = device
+        if target is None:
+            mon = primary_monitor()
+            target = mon.get("device") if mon else None
+        if not target:
+            return HDR_UNKNOWN
+        if paths_fn is None:
+            import pc_info
+            paths_fn = pc_info.display_paths
+        entry = paths_fn().get(target)
+        if not isinstance(entry, dict):
+            return HDR_UNKNOWN
+        return _normalize_hdr_text(entry.get("hdr"))
+    except (AttributeError, OSError, TypeError, ValueError):
+        return HDR_UNKNOWN
+
+
+def game_hdr_status(screen=None, *, look=None, status_fn=None):
+    """读取游戏所在显示器（游戏未运行时回退主显示器）的 Windows HDR 三态状态：on / off / unknown。"""
+    read_hdr = status_fn or hdr_status
+    if screen is None and look is not None:
+        try:
+            screen = look()
+        except OSError:
+            return HDR_UNKNOWN
+    if isinstance(screen, dict):
+        preset = screen.get("hdr")
+        if preset in HDR_STATUSES:
+            return preset
+        if "device" in screen:
+            return read_hdr(screen.get("device"))
+        return read_hdr(None) if status_fn is not None else HDR_UNKNOWN
+    return read_hdr(None)
+
+
 def game_screen(names=game_detect.GAME_PROCESSES):
     """Apex 的窗口在哪块显示器上：{"primary": 在不在主显示器上, "size": 那块的分辨率, "primary_size": 主显示器的,
     "monitors": 一共几块, "fills": 游戏画面铺没铺满那块显示器（最小化了、读不到为 None）, "game_size": 游戏画面多大,
-    "game_offset": 客户区左上角相对显示器左上角的像素偏移 (x, y)}。
+    "game_offset": 客户区左上角相对显示器左上角的像素偏移 (x, y), "device": 显示器设备名,
+    "hdr": 该显示器的 Windows HDR 三态状态（on / off / unknown）}。
     游戏没开、窗口还没出来返回 None。"""
     with physical_pixels():
         hwnd = find_window(game_pid(names))
@@ -252,10 +311,12 @@ def game_screen(names=game_detect.GAME_PROCESSES):
             return None
         primary = mon if mon["primary"] else (primary_monitor() or {"size": None})
         inner = client_rect(hwnd)
+    device = mon.get("device")
     return {"primary": mon["primary"], "size": mon["size"], "primary_size": primary["size"], "monitors": monitor_count(),
             "fills": None if inner is None else covers(inner, mon["rect"]),
             "game_size": None if inner is None else (inner[2] - inner[0], inner[3] - inner[1]),
-            "game_offset": None if inner is None else (inner[0] - mon["rect"][0], inner[1] - mon["rect"][1])}
+            "game_offset": None if inner is None else (inner[0] - mon["rect"][0], inner[1] - mon["rect"][1]),
+            "device": device, "hdr": hdr_status(device)}
 
 
 def video_mode(cfg=None):
@@ -317,18 +378,39 @@ def windowed_hint(screen):
     return f"游戏画面现在是 {size_text(screen['game_size'])}，主显示器是 {size_text(screen['primary_size'])}{offset}。"
 
 
-def panel_view(look=None, read_mode=None):
-    """总览页的提示条用：{"off_primary": 游戏开着、窗口不在主显示器上, "hint": sizes_hint,
-    "windowed": 在主显示器上但没铺满（windowed_mode）, "windowed_hint": windowed_hint}。读不到当作没事（不提示）。
+def hdr_hint(screen, status):
+    """总览页与开箱页 HDR 提示条的紧凑屏幕说明；非开启状态为空。"""
+    if status != HDR_ON:
+        return ""
+    if screen is not None and not screen.get("primary"):
+        size = size_text(screen.get("size")) if screen.get("size") else ""
+        return f"游戏副屏{f' {size}' if size else ''}。"
+    size = screen.get("size") if screen is not None else None
+    return f"主屏 {size_text(size)}。" if size else "主屏。"
+
+
+def panel_view(look=None, read_mode=None, hdr_fn=None):
+    """总览页与开箱页的提示条用：{"off_primary": 游戏开着、窗口不在主显示器上, "hint": sizes_hint,
+    "windowed": 在主显示器上但没铺满（windowed_mode）, "windowed_hint": windowed_hint,
+    "hdr": 是否确认开启 Windows HDR, "hdr_status": "on" / "off" / "unknown", "hdr_hint": hdr_hint}。
+    读不到当作没事（不提示，且 hdr_status 返回 unknown 不误判为 off）。
     look：默认 game_screen（运行时再取，测试可以换掉模块里的 game_screen）；read_mode：见 windowed_mode。"""
     try:
         screen = (look or game_screen)()
         small = windowed_mode(screen, read_mode) is not None
     except OSError:
-        screen, small = None, False
+        return {"off_primary": False, "hint": "", "windowed": False, "windowed_hint": "",
+                "hdr": False, "hdr_status": HDR_UNKNOWN, "hdr_hint": ""}
     off = screen is not None and not screen["primary"]
+    if screen is None:
+        hdr = (hdr_fn(None) if hdr_fn is not None else (hdr_status(None) if look is None else HDR_UNKNOWN))
+    else:
+        hdr = game_hdr_status(screen, status_fn=hdr_fn)
+    if hdr not in HDR_STATUSES:
+        hdr = HDR_UNKNOWN
     return {"off_primary": off, "hint": sizes_hint(screen) if off else "",
-            "windowed": small, "windowed_hint": windowed_hint(screen) if small else ""}
+            "windowed": small, "windowed_hint": windowed_hint(screen) if small else "",
+            "hdr": hdr == HDR_ON, "hdr_status": hdr, "hdr_hint": hdr_hint(screen, hdr)}
 
 
 _UNSET = object()
@@ -455,13 +537,14 @@ class ScreenWatch:
     def __init__(self, look=game_screen, read_mode=None, in_front=None):
         self.look, self.read_mode, self.in_front = look, read_mode, in_front
         self.last = None  # 上次看到的：None 还没看到窗口 / True 在主显示器上 / False 在副屏上
+        self.last_hdr = None  # 上次看到的游戏所在显示器 HDR 状态：None / "on" / "off" / "unknown"
         self.small = 0  # 连续几次在主显示器上没铺满
         self.small_logged = False  # 写过"没铺满"、还没写"铺满了"
         self.shifted_fullscreen = 0  # 全屏/无边框配置下连续未对齐次数
         self.shifted_fullscreen_logged = False  # 已记录全屏持续偏移诊断提示
 
     def reset(self):
-        self.last, self.small, self.small_logged = None, 0, False
+        self.last, self.last_hdr, self.small, self.small_logged = None, None, 0, False
         self.shifted_fullscreen, self.shifted_fullscreen_logged = 0, False
 
     def check(self, names=game_detect.GAME_PROCESSES):
@@ -481,7 +564,21 @@ class ScreenWatch:
             elif screen["monitors"] > 1:
                 EVO_LOGI("game_window", f"Apex 的窗口在主显示器上（一共 {screen['monitors']} 块显示器，Evo 只截主显示器）")
             self.last = screen["primary"]
+        self._check_hdr(screen)
         self._check_fill(screen, mode, names=names)
+
+    def _check_hdr(self, screen):
+        status = screen.get("hdr")
+        if status not in HDR_STATUSES or status == self.last_hdr:
+            return
+        if status == HDR_ON:
+            where = "主屏" if screen.get("primary", True) else "游戏副屏"
+            EVO_LOGW("game_window", f"Windows HDR 已开启（{where} {size_text(screen.get('size'))}）｜截屏易过曝，可能影响开箱与大厅识别（Win+Alt+B 开关）")
+        elif self.last_hdr == HDR_ON and status == HDR_OFF:
+            EVO_LOGI("game_window", "Windows HDR 已关闭")
+        elif self.last_hdr == HDR_ON and status == HDR_UNKNOWN:
+            EVO_LOGI("game_window", "Windows HDR 状态未知")
+        self.last_hdr = status
 
     def _fill_detail(self, screen):
         offset = _offset_text(screen)

@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Lock
 
+import game_window
 import pack_storage
 from evo_log import format_prefix
 from pack_counter import PackCounter
@@ -16,6 +17,8 @@ from storage import APP_VERSION
 
 PACK_LOG_MAX_BYTES = 1_000_000
 PACK_LOG_BACKUPS = 3
+HDR_CACHE_SECONDS = 2.0
+HDR_PENDING_NOTE = "（Windows HDR 已开启，截屏易过曝；Win+Alt+B 关闭）"
 _PACK_LOG_LOCK = Lock()
 _PACK_MODULE = Path(__file__).stem
 
@@ -56,7 +59,8 @@ def _append_pack_log(path, now, message, level="INFO", *, mono=None):
 class PackWatcher:
     """实战采集的开箱观察器，和对局记录共用引擎与数据库。"""
 
-    def __init__(self, engine, conn, *, folder=None, log_path=None, roi_resolver=None, auto_calibrator=None):
+    def __init__(self, engine, conn, *, folder=None, log_path=None, roi_resolver=None, auto_calibrator=None,
+                 hdr_provider=None, clock=time.monotonic):
         self.detector = PackScreenDetector(engine, roi_resolver=roi_resolver, auto_calibrator=auto_calibrator)
         self.counter = PackCounter(self.detector.cfg, self._save)
         self.conn = conn
@@ -68,8 +72,47 @@ class PackWatcher:
         self._seen_chooser = False
         self._logged_cold_reward = False
         self._frame_size = None
+        self._hdr_provider = hdr_provider or (lambda: game_window.game_hdr_status(look=game_window.game_screen))
+        self._clock = clock
+        self._hdr_cached = None
+        self._hdr_checked_at = None
+        self._last_hdr = None
         cal_mode = ("官方优先" if getattr(roi_resolver, "official_first", True) else "自定义优先") if roi_resolver is not None else "默认区域"
-        self._pack_log(datetime.now(), f"开箱计数器已启动，等待进入开箱页面（{cal_mode}）")
+        started_at = datetime.now()
+        hdr = self._read_hdr(force=True)
+        self._last_hdr = hdr
+        self._pack_log(started_at, f"开箱计数器已启动，等待进入开箱页面（{cal_mode}）｜HDR {game_window.hdr_label(hdr)}")
+        if hdr == game_window.HDR_ON:
+            self._pack_log(started_at, "Windows HDR 已开启｜截屏易过曝，可能影响数量/箱型识别（Win+Alt+B 关闭）", level="WARN")
+
+    def _read_hdr(self, *, force=False):
+        now_tick = self._clock()
+        if not force and self._hdr_cached is not None and self._hdr_checked_at is not None:
+            if now_tick - self._hdr_checked_at < HDR_CACHE_SECONDS:
+                return self._hdr_cached
+        try:
+            status = self._hdr_provider()
+        except Exception:  # noqa: BLE001 HDR 诊断读取异常绝不中断开箱主流程
+            status = game_window.HDR_UNKNOWN
+        if status not in game_window.HDR_STATUSES:
+            status = game_window.HDR_UNKNOWN
+        self._hdr_cached = status
+        self._hdr_checked_at = now_tick
+        return status
+
+    def _note_hdr_change(self, now):
+        status = self._read_hdr()
+        if status == self._last_hdr:
+            return status
+        prev = self._last_hdr
+        self._last_hdr = status
+        if status == game_window.HDR_ON:
+            self._pack_log(now, "Windows HDR 已开启｜截屏易过曝，可能影响数量/箱型识别（Win+Alt+B 关闭）", level="WARN")
+        elif prev == game_window.HDR_ON and status == game_window.HDR_OFF:
+            self._pack_log(now, "Windows HDR 已关闭")
+        elif prev == game_window.HDR_ON and status == game_window.HDR_UNKNOWN:
+            self._pack_log(now, "Windows HDR 状态未知")
+        return status
 
     @property
     def active(self):
@@ -103,7 +146,8 @@ class PackWatcher:
                 if self._frame_size:
                     hint.append(f"画面 {self._frame_size[0]}×{self._frame_size[1]}")
                 extra = f"，{'，'.join(hint)}" if hint else ""
-                self._pack_log(now, f"进入选择页（暂未读到数量{extra}）", level="WARN")
+                hdr = self._note_hdr_change(now)
+                self._pack_log(now, f"进入选择页（暂未读到数量{extra}）｜HDR {game_window.hdr_label(hdr)}", level="WARN")
             return
         if was_chooser:
             if screen.page == "outside":
@@ -155,6 +199,7 @@ class PackWatcher:
         try:
             if frame is not None and hasattr(frame, "shape") and len(frame.shape) >= 2:
                 self._frame_size = (int(frame.shape[1]), int(frame.shape[0]))
+            self._note_hdr_change(now)
             was_chooser = self.counter.chooser
             had_transition = self.counter.transition is not None
             detected = self.detector.read(frame, single_hint=self.counter.chaining_single)
@@ -190,8 +235,14 @@ class PackWatcher:
         # 凭证编码与落盘留在写事务外 避免持 SQLite 写锁做图像压缩与磁盘 IO
         qty_shot = save_receipt_webp(quantity_frame, self.folder)
         reward_shot = save_receipt_webp(reward_frame, self.folder)
+        reason = batch.reason
+        if batch.status == "pending" and self._read_hdr() == game_window.HDR_ON:
+            if reason and "Windows HDR" not in reason:
+                reason = f"{reason}{HDR_PENDING_NOTE}"
+            elif not reason:
+                reason = HDR_PENDING_NOTE.strip("（）")
         batch_id = pack_storage.insert_pack_batch(
-            self.conn, batch.quantity, batch.pack_type, status=batch.status, reason=batch.reason,
+            self.conn, batch.quantity, batch.pack_type, status=batch.status, reason=reason,
             qty_shot=qty_shot, reward_shot=reward_shot, recorded_at=recorded_at, player_name=player_name,
             account_id=account_id, heirloom=batch.heirloom, app_version=APP_VERSION,
         )
@@ -205,13 +256,13 @@ class PackWatcher:
         shots = "+".join(name for name, ok in (("数量图", bool(qty_shot)), ("奖励图", bool(reward_shot))) if ok) or "无截图"
         acct = f"｜账号 #{account_id}" if account_id is not None else ""
         if extra:
-            self._pack_log(recorded_at, f"库存核账：{batch.reason}{acct}",
+            self._pack_log(recorded_at, f"库存核账：{reason}{acct}",
                            level="INFO" if batch.status == "confirmed" else "WARN")
         if batch.status == "confirmed":
             self._pack_log(recorded_at, f"已记账：+{batch.quantity} {batch.pack_type}（{kind}，已确认，凭证：{shots}）{acct}")
         else:
             quantity = f"+{batch.quantity} " if batch.quantity is not None else ""
-            self._pack_log(recorded_at, f"待核对：{quantity}{batch.pack_type}（{kind}）— {batch.reason}（凭证：{shots}）{acct}",
+            self._pack_log(recorded_at, f"待核对：{quantity}{batch.pack_type}（{kind}）— {reason}（凭证：{shots}）{acct}",
                            level="WARN")
         if batch.heirloom:
             self._log_heirloom(recorded_at, batch.status, batch.pack_type)
