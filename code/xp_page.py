@@ -20,9 +20,10 @@ import numpy as np
 import game_lang
 import ranks
 from layout import cut
-from ocr import SMALL_CROP_PARAMS, create_engine, crop, load_config, load_image, read_lines
+from ocr import SMALL_CROP_PARAMS, create_engine, crop, load_config, load_image, normalize_hdr_frame, read_lines
 
 CONFIG_NAME = "xp.json"
+_ENTRY_FEE_MIN = -150  # 合法排位入场费下限 覆盖高段位与动态浮动对局
 ROMAN = {
     "Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III", "Ⅳ": "IV", "Ⅴ": "V",
     "1": "I", "l": "I", "|": "I", "!": "I", "！": "I", "i": "I", "v": "V",
@@ -200,10 +201,21 @@ def _read_progress_by_layout(engine, img, spec, cfg, next_text, pixel_roi=None):
 RP_FIELDS = ("rp_shown", "combat_total", "bonus_total", "placement_total")  # 顶部的数字和三个合计
 
 
+def _tolerate_entry_fee_misread(rp_closed, placement, placement_points, placement_total, fee):
+    """四格 RP 闭环且名次与定级分有效时，容忍入场费单格误读（如 -65 误读为 -85）。"""
+    if not rp_closed or placement is None or placement_points is None or placement_points < 0:
+        return False
+    if fee is None or fee >= 0:
+        return False
+    inferred_fee = placement_total - placement_points
+    return _ENTRY_FEE_MIN <= inferred_fee <= 0
+
+
 def read_rp(engine, img, cfg, field_rois=None):
     """只读 RP 那四格（顶部的数字和三个合计，约整页的四成时间）：三个合计加起来等于顶部的数字才算读到。
     返回 (RP 或 None, 这四格读到的原文：交给 read_xp 的 known，不用再读一遍)。
     "排位分数已记录"那一声先看它：读整页、存截图要将近一秒，玩家看到数字停了常常马上就走（2026-11-04）。"""
+    img = normalize_hdr_frame(img)
     raw = {name: read_field(engine, img, name, cfg["fields"][name], cfg, (field_rois or {}).get(name))
            for name in RP_FIELDS}
     parts = [re.match(cfg["patterns"]["points"], raw[name]) for name in RP_FIELDS[1:]]
@@ -217,6 +229,7 @@ def read_rp(engine, img, cfg, field_rois=None):
 def read_xp(engine, img, cfg, known=None, field_rois=None):
     """识别一张经验值页。返回 (结果, 问题列表)。结果里读不出的项为 None。
     known：已经读过的几格的原文（read_rp 读的那四格），不再读一遍。"""
+    img = normalize_hdr_frame(img)
     known = known or {}
     rois = field_rois or {}
     fields = cfg["fields"]
@@ -259,11 +272,19 @@ def read_xp(engine, img, cfg, known=None, field_rois=None):
     if placement is not None and not 1 <= placement <= 20:
         placement = placement_points = None
 
+    rp_closed = (
+        rp_shown is not None
+        and None not in (combat, bonus, placement_total)
+        and rp_shown == combat + bonus + placement_total
+    )
+
     problems = []
     if placement_total is None and placement_points is not None and fee is not None:
         placement_total = placement_points + fee  # 定级合计那一栏还没出现，用明细算
     elif None not in (placement_total, placement_points, fee) and placement_total != placement_points + fee:
-        problems.append(f"定级合计 {placement_total} ≠ 定级分 {placement_points} + 参赛花费 {fee}")
+        # 此处有意为之 四格 RP 严格闭环且反推入场费合法时 容忍入场费单格误读避免整页被拒
+        if not _tolerate_entry_fee_misread(rp_closed, placement, placement_points, placement_total, fee):
+            problems.append(f"定级合计 {placement_total} ≠ 定级分 {placement_points} + 参赛花费 {fee}")
 
     rp = None
     if None in (combat, bonus, placement_total):

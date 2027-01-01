@@ -26,7 +26,7 @@ import game_lang
 import ranks
 import storage
 from hud import Snip, read_name
-from ocr import crop, load_config, load_image
+from ocr import crop, load_config, load_image, normalize_hdr_frame
 
 CONFIG_NAME = "lobby.json"
 ROMAN = {"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III", "Ⅳ": "IV", "1": "I", "l": "I", "|": "I", "Ⅴ": "V"}
@@ -126,6 +126,7 @@ class LobbyReader:
     def read(self, frame, field_rois=None):
         """读一张大厅截图。返回字典：name、tier、division、progress、score（读不出的为 None），
         以及 text_division、emblem（文字和徽章各自读到的段，写日志用）。"""
+        frame = normalize_hdr_frame(frame)
         c = self.cfg
         rois = field_rois or {}
         out = {"name": None, "tier": None, "division": None, "progress": None, "score": None,

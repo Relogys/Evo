@@ -234,6 +234,85 @@ class XpPageRankAndProgressTests(unittest.TestCase):
                     expected,
                 )
 
+    def test_entry_fee_misread_tolerated_when_four_cell_rp_closed(self):
+        """四格 RP 闭环且名次与定级分有效时容忍入场费单格误读 保留总分名次与段位进度。"""
+        closed_cases = [
+            (
+                self.cfg_cn,
+                {
+                    "rp_shown": "+97",
+                    "combat_total": "42 排位点数",
+                    "bonus_total": "80 排位点数",
+                    "placement_total": "-25 排位点数",
+                    "kills": "2 42 排位点数",
+                    "assists": "0 0 排位点数",
+                    "placement": "第7 40 排位点数",
+                    "entry_fee": "-85 排位点数",
+                    "next_rank": "420 排位点数 ▶ 钻石 III",
+                    "progress": "580 排位点数",
+                },
+            ),
+            (
+                self.cfg_en,
+                {
+                    "rp_shown": "+97",
+                    "combat_total": "42 RP",
+                    "bonus_total": "80 RP",
+                    "placement_total": "-25 RP",
+                    "kills": "2 42 RP",
+                    "assists": "0 0 RP",
+                    "placement": "#7 40 RP",
+                    "entry_fee": "-85 RP",
+                    "next_rank": "420 RP ▶ DIAMOND III",
+                    "progress": "580 RP",
+                },
+            ),
+        ]
+        for cfg, known in closed_cases:
+            with self.subTest(lang=cfg.get("language", "zh-CN")):
+                reading, problems = xp_page.read_xp(None, None, cfg, known=known)
+                self.assertEqual(problems, [])
+                self.assertEqual(reading["rp_delta"], 97)
+                self.assertEqual(reading["placement"], 7)
+                self.assertEqual(
+                    (reading["rank_tier"], reading["rank_division"], reading["rank_progress"]),
+                    ("钻石", "IV", 580),
+                )
+
+    def test_entry_fee_tolerance_guards_reject_unclosed_or_invalid_cases(self):
+        """四格未闭环 动画中途缺项 非负入场费或反推入场费越界时仍返回阻塞 problems。"""
+        base = {
+            "rp_shown": "+97",
+            "combat_total": "42 排位点数",
+            "bonus_total": "80 排位点数",
+            "placement_total": "-25 排位点数",
+            "kills": "2 42 排位点数",
+            "assists": "0 0 排位点数",
+            "placement": "第7 40 排位点数",
+            "entry_fee": "-85 排位点数",
+            "next_rank": "420 排位点数 ▶ 钻石 III",
+            "progress": "580 排位点数",
+        }
+        guard_cases = [
+            ("rp_not_closed", {**base, "rp_shown": "+90"}),
+            ("animation_missing_fee_and_total", {**base, "placement_total": "", "entry_fee": ""}),
+            ("zero_entry_fee", {**base, "entry_fee": "0 排位点数"}),
+            ("positive_entry_fee", {**base, "entry_fee": "+65 排位点数"}),
+            (
+                "inferred_fee_positive",
+                {**base, "rp_shown": "+172", "placement_total": "+50 排位点数", "placement": "第7 40 排位点数"},
+            ),
+            (
+                "inferred_fee_below_min",
+                {**base, "rp_shown": "+2", "placement_total": "-120 排位点数", "placement": "第7 40 排位点数"},
+            ),
+            ("invalid_placement", {**base, "placement": ""}),
+        ]
+        for case_name, known in guard_cases:
+            with self.subTest(case=case_name):
+                _, problems = xp_page.read_xp(None, None, self.cfg_cn, known=known)
+                self.assertTrue(problems, f"{case_name} should still return blocking problems")
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
